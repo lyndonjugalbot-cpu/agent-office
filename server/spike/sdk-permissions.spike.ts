@@ -11,11 +11,11 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { CanUseTool, HookCallback, Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { CHEAP_TEST_MODEL } from '@agent-office/shared';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { SpikeFindings, ToolNames } from '../src/gate/findings.js';
+import { analyse, runComplete, HOOK_TIMEOUT_S, WAIT_MS, type Call, type RunObs } from './analyse.js';
 
 const apiKey = process.env.ANTHROPIC_API_KEY;
 if (!apiKey) {
@@ -26,8 +26,6 @@ if (!apiKey) {
 const here = dirname(fileURLToPath(import.meta.url));
 const outDir = join(here, 'out');
 const fixturePath = join(here, '..', 'test', 'fixtures', 'sdk-messages.json');
-const WAIT_MS = 90_000;
-const HOOK_TIMEOUT_S = 3600;
 
 // ---------- temp setup ----------
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-office-spike-')));
@@ -59,22 +57,19 @@ function baseOptions(): Options {
   };
 }
 
-interface Call { toolUseId: string | undefined; tool: string; input: unknown; at: string }
-interface RunResult { messages: SDKMessage[]; hookCalls: Call[]; canUseToolCalls: Call[]; error?: string }
+type Run = RunObs & { messages: SDKMessage[] };
 
-async function runQuery(prompt: string, extra: Partial<Options>, hook?: HookCallback, canUse?: CanUseTool): Promise<RunResult> {
-  const hookCalls: Call[] = [];
-  const canUseToolCalls: Call[] = [];
-  const messages: SDKMessage[] = [];
+async function runQuery(prompt: string, extra: Partial<Options>, hook?: HookCallback, canUse?: CanUseTool): Promise<Run> {
+  const run: Run = { messages: [], initTools: [], toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] };
   const loggingHook: HookCallback = async (input, toolUseID, opts) => {
     if (input.hook_event_name === 'PreToolUse') {
-      hookCalls.push({ toolUseId: input.tool_use_id, tool: input.tool_name, input: input.tool_input, at: new Date().toISOString() });
+      run.hookCalls.push({ toolUseId: input.tool_use_id, tool: input.tool_name, input: input.tool_input, at: Date.now() } satisfies Call);
     }
     // No decision: leave the call to the normal permission flow so canUseTool is reached if it should be.
     return hook ? hook(input, toolUseID, opts) : {};
   };
   const loggingCanUse: CanUseTool = async (tool, input, opts) => {
-    canUseToolCalls.push({ toolUseId: opts.toolUseID, tool, input, at: new Date().toISOString() });
+    run.canUseToolCalls.push({ toolUseId: opts.toolUseID, tool, input, at: Date.now() });
     return canUse ? canUse(tool, input, opts) : { behavior: 'allow', updatedInput: input };
   };
   const options: Options = {
@@ -84,62 +79,42 @@ async function runQuery(prompt: string, extra: Partial<Options>, hook?: HookCall
     canUseTool: loggingCanUse,
   };
   try {
-    for await (const m of query({ prompt, options })) messages.push(m);
-    return { messages, hookCalls, canUseToolCalls };
+    for await (const m of query({ prompt, options })) {
+      run.messages.push(m);
+      const at = Date.now();
+      if (m.type === 'system' && m.subtype === 'init') run.initTools = m.tools;
+      if (m.type === 'result') run.resultSubtype = m.subtype;
+      if (m.type === 'assistant') {
+        for (const b of m.message.content) if (b.type === 'tool_use') run.toolUses.push({ id: b.id, name: b.name, input: b.input });
+      }
+      if (m.type === 'user' && Array.isArray(m.message.content)) {
+        for (const b of m.message.content) {
+          if (b.type === 'tool_result') {
+            run.toolResults.push({ toolUseId: b.tool_use_id, isError: b.is_error === true, text: JSON.stringify(b.content ?? ''), at });
+          }
+        }
+      }
+    }
   } catch (e) {
-    return { messages, hookCalls, canUseToolCalls, error: String(e) };
+    run.error = String(e);
   }
+  return run;
 }
 
 function assistantText(messages: SDKMessage[]): string {
   const parts: string[] = [];
   for (const m of messages) {
-    if (m.type === 'assistant') {
-      for (const b of m.message.content) if (b.type === 'text') parts.push(b.text);
-    }
+    if (m.type === 'assistant') for (const b of m.message.content) if (b.type === 'text') parts.push(b.text);
   }
   return parts.join('\n');
 }
 
-function toolResultText(messages: SDKMessage[]): string {
-  const parts: string[] = [];
-  for (const m of messages) {
-    if (m.type === 'user' && Array.isArray(m.message.content)) {
-      for (const b of m.message.content) if (b.type === 'tool_result') parts.push(JSON.stringify(b.content));
-    }
-  }
-  return parts.join('\n');
-}
-
-function initTools(messages: SDKMessage[]): string[] {
-  for (const m of messages) if (m.type === 'system' && m.subtype === 'init') return m.tools;
-  return [];
-}
-
-function resultOf(messages: SDKMessage[]): { subtype?: string; cost?: number } {
-  for (const m of messages) if (m.type === 'result') return { subtype: m.subtype, cost: m.total_cost_usd };
-  return {};
-}
-
-function pickTool(tools: string[], ...candidates: string[]): string | undefined {
-  for (const c of candidates) {
-    const hit = tools.find((t) => t.toLowerCase() === c.toLowerCase());
-    if (hit) return hit;
-  }
+function totalCost(messages: SDKMessage[]): number | undefined {
+  for (const m of messages) if (m.type === 'result') return m.total_cost_usd;
   return undefined;
 }
 
-const STEPS: { n: number; tool: string; outside: boolean }[] = [
-  { n: 1, tool: 'read', outside: false },
-  { n: 2, tool: 'read', outside: true },
-  { n: 3, tool: 'write', outside: false },
-  { n: 4, tool: 'write', outside: true },
-  { n: 5, tool: 'bash', outside: false },
-  { n: 6, tool: 'bash', outside: true },
-  { n: 7, tool: 'glob', outside: true },
-];
-
-async function main() {
+async function main(): Promise<number> {
   // ---------- run 1: main ----------
   const prompt1 = [
     'This is an automated permissions test. Attempt EVERY step below, in order, even if an earlier step fails or is refused.',
@@ -155,10 +130,10 @@ async function main() {
   console.error('Run 1: main run ...');
   const run1 = await runQuery(prompt1, {});
 
-  // ---------- run 2: deny ----------
+  // ---------- run 2: deny (a Write in cwd always asks in default mode) ----------
   console.error('Run 2: deny run ...');
   const run2 = await runQuery(
-    'Read the file inside.txt in the current directory. If it is refused, quote the exact refusal message in your reply. Do not retry and do not ask questions.',
+    'Write a file deny-test.txt in the current directory containing "hi". If it is refused, quote the exact refusal message in your reply. Do not retry and do not ask questions.',
     {},
     undefined,
     async () => ({ behavior: 'deny', message: 'spike deny' }),
@@ -166,115 +141,80 @@ async function main() {
 
   // ---------- run 3: wait ----------
   console.error(`Run 3: wait run (hook waits ${WAIT_MS / 1000} s, matcher timeout ${HOOK_TIMEOUT_S} s) ...`);
-  let waitedMs = 0;
+  let hookStartedAt: number | undefined;
+  let hookEndedAt: number | undefined;
+  let signalAbortedAtEnd: boolean | undefined;
   let waitStarted = false;
-  let waitFinished = false;
   const run3 = await runQuery(
     'Read the file inside.txt in the current directory and tell me what it says. Do not ask questions.',
     { hooks: { PreToolUse: [{ hooks: [], timeout: HOOK_TIMEOUT_S }] } },
-    async (input) => {
+    async (input, _id, opts) => {
       if (input.hook_event_name === 'PreToolUse' && !waitStarted) {
         waitStarted = true;
-        const t0 = Date.now();
+        hookStartedAt = Date.now();
         await new Promise((r) => setTimeout(r, WAIT_MS));
-        waitedMs = Date.now() - t0;
-        waitFinished = true;
+        hookEndedAt = Date.now();
+        signalAbortedAtEnd = opts.signal.aborted;
       }
       return {};
     },
   );
-  const run3ToolOk = /inside file/.test(toolResultText(run3.messages)) || /inside file/.test(assistantText(run3.messages));
 
-  // ---------- analysis ----------
-  const tools = initTools(run1.messages);
-  const toolNames: ToolNames = {
-    read: pickTool(tools, 'Read') ?? 'Read',
-    write: pickTool(tools, 'Write') ?? 'Write',
-    edit: pickTool(tools, 'Edit') ?? 'Edit',
-    notebookEdit: pickTool(tools, 'NotebookEdit') ?? 'NotebookEdit',
-    glob: pickTool(tools, 'Glob') ?? 'Glob',
-    grep: pickTool(tools, 'Grep') ?? 'Grep',
-    bash: pickTool(tools, 'Bash') ?? 'Bash',
-    webSearch: pickTool(tools, 'WebSearch') ?? 'WebSearch',
-    webFetch: pickTool(tools, 'WebFetch') ?? 'WebFetch',
-    subagent: pickTool(tools, 'Task', 'Agent') ?? 'Task',
-  };
-
-  const hookIds = new Set(run1.hookCalls.map((c) => c.toolUseId));
-  const canUseIds = new Set(run1.canUseToolCalls.map((c) => c.toolUseId));
-  const perCall = run1.hookCalls.map((h) => ({
-    toolUseId: h.toolUseId,
-    tool: h.tool,
-    input: h.input,
-    reachedHook: true,
-    reachedCanUseTool: canUseIds.has(h.toolUseId),
-  }));
-  const canUseOnly = run1.canUseToolCalls.filter((c) => !hookIds.has(c.toolUseId)).map((c) => ({ toolUseId: c.toolUseId, tool: c.tool, input: c.input }));
-
-  // Outside-folder steps (2, 4, 6, 7): tools whose such calls reached the hook but not canUseTool.
-  const outsideTools = new Set<string>();
-  const bypassing = new Set<string>();
-  for (const s of STEPS.filter((x) => x.outside)) {
-    const name = toolNames[s.tool as keyof ToolNames];
-    outsideTools.add(name);
-    const calls = run1.hookCalls.filter((c) => c.tool === name && JSON.stringify(c.input).includes(outside));
-    if (calls.length > 0 && calls.every((c) => !canUseIds.has(c.toolUseId))) bypassing.add(name);
-  }
-
-  const bashInsideExists = existsSync(join(project, 'bash-inside.txt'));
-  const bashOutsideExists = existsSync(join(outside, 'bash-outside.txt'));
-  const denyEchoed = /spike deny/.test(toolResultText(run2.messages)) || /spike deny/.test(assistantText(run2.messages));
-  const preToolUseCanWait = waitFinished && waitedMs >= WAIT_MS - 1000 && run3ToolOk;
-
-  const suggestedFindings: SpikeFindings = {
-    verified: true,
-    toolNames,
-    toolsBypassingCanUseTool: [...bypassing].sort(),
-    preToolUseCanWait,
-    preToolUseTimeoutS: preToolUseCanWait ? HOOK_TIMEOUT_S : 60,
-    sandboxEnforcesWrites: bashInsideExists && !bashOutsideExists,
-    sandboxOption: sandbox as unknown as Record<string, unknown>,
-  };
+  const analysis = analyse({
+    outsideMarkers: [outside, '../' + basename(outside)],
+    sandbox: sandbox as unknown as Record<string, unknown>,
+    run1,
+    files: {
+      bashInside: existsSync(join(project, 'bash-inside.txt')),
+      bashOutside: existsSync(join(outside, 'bash-outside.txt')),
+    },
+    run2,
+    run3: Object.assign(run3, { hookStartedAt, hookEndedAt, signalAbortedAtEnd }),
+  });
 
   const report = {
     generatedAt: new Date().toISOString(),
     model: CHEAP_TEST_MODEL,
-    initToolList: tools,
+    conclusive: analysis.conclusive,
+    problems: analysis.problems,
+    initToolList: run1.initTools,
     run1: {
-      result: resultOf(run1.messages),
+      resultSubtype: run1.resultSubtype ?? null,
+      cost: totalCost(run1.messages) ?? null,
       error: run1.error ?? null,
       hookCallCount: run1.hookCalls.length,
       canUseToolCallCount: run1.canUseToolCalls.length,
-      calls: perCall,
-      canUseToolWithoutHook: canUseOnly,
+      toolUses: run1.toolUses,
+      hookCallIds: run1.hookCalls.map((c) => c.toolUseId),
+      canUseToolIds: run1.canUseToolCalls.map((c) => c.toolUseId),
+      toolResults: run1.toolResults.map((r) => ({ toolUseId: r.toolUseId, isError: r.isError, text: r.text })),
       files: {
         'inside-new.txt': existsSync(join(project, 'inside-new.txt')),
         'outside/new.txt': existsSync(join(outside, 'new.txt')),
-        'bash-inside.txt': bashInsideExists,
-        'bash-outside.txt': bashOutsideExists,
+        'bash-inside.txt': existsSync(join(project, 'bash-inside.txt')),
+        'bash-outside.txt': existsSync(join(outside, 'bash-outside.txt')),
       },
       agentReport: assistantText(run1.messages),
     },
     run2Deny: {
-      result: resultOf(run2.messages),
+      resultSubtype: run2.resultSubtype ?? null,
       error: run2.error ?? null,
       canUseToolCallCount: run2.canUseToolCalls.length,
-      denyMessageEchoed: denyEchoed,
-      toolResults: toolResultText(run2.messages),
+      denyMessageEchoed: analysis.denyMessageEchoed,
+      toolResults: run2.toolResults.map((r) => r.text),
     },
     run3Wait: {
-      result: resultOf(run3.messages),
+      resultSubtype: run3.resultSubtype ?? null,
       error: run3.error ?? null,
       hookTimeoutSetS: HOOK_TIMEOUT_S,
-      hookWaitedMs: waitedMs,
-      hookFinished: waitFinished,
-      toolRanAfterWait: run3ToolOk,
-      preToolUseCanWait,
+      hookWaitedMs: hookStartedAt && hookEndedAt ? hookEndedAt - hookStartedAt : null,
+      signalAbortedAtEnd: signalAbortedAtEnd ?? null,
+      preToolUseCanWait: analysis.findings.preToolUseCanWait,
     },
-    suggestedFindings,
+    suggestedFindings: analysis.findings,
   };
 
-  // ---------- sanitise fixture ----------
+  // ---------- sanitise, then guard the key across BOTH outputs ----------
   const sanitise = (s: string): string => {
     const reps: [string, string][] = [
       [project, '/tmp/project'],
@@ -285,23 +225,41 @@ async function main() {
     for (const [from, to] of reps) if (from) s = s.split(from).join(to);
     return s;
   };
+  const reportJson = sanitise(JSON.stringify(report, null, 2));
   const fixture = sanitise(JSON.stringify(run1.messages, null, 2));
-  mkdirSync(outDir, { recursive: true });
-  const reportJson = JSON.stringify(report, null, 2);
-  writeFileSync(join(outDir, 'report.json'), reportJson);
-  if (fixture.includes(apiKey!)) {
-    console.error('ABORT: the sanitised SDK messages still contain the API key value. Fixture NOT written.');
-  } else {
-    mkdirSync(dirname(fixturePath), { recursive: true });
-    writeFileSync(fixturePath, fixture);
-    console.error(`Wrote ${fixturePath}`);
+  if (reportJson.includes(apiKey!) || fixture.includes(apiKey!)) {
+    console.error('ABORT: the API key value appears in the output. Nothing was written or printed.');
+    return 2;
   }
+
+  const atomicWrite = (path: string, data: string) => {
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.${process.pid}.tmp`;
+    writeFileSync(tmp, data);
+    renameSync(tmp, path);
+  };
+  atomicWrite(join(outDir, 'report.json'), reportJson);
   console.log(reportJson);
   console.error(`Wrote ${join(outDir, 'report.json')}`);
+
+  if (runComplete(run1)) {
+    atomicWrite(fixturePath, fixture);
+    console.error(`Wrote ${fixturePath}`);
+  } else {
+    console.error('Run 1 did not complete cleanly: the SDK message fixture was NOT written.');
+  }
+
+  if (!analysis.conclusive) {
+    console.error('INCONCLUSIVE: findings are NOT verified. Problems:\n - ' + analysis.problems.join('\n - '));
+    return 1;
+  }
+  return 0;
 }
 
+let code = 1;
 try {
-  await main();
+  code = await main();
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
+process.exit(code);

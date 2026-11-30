@@ -1,0 +1,150 @@
+/**
+ * Pure analysis for the SDK spike: turns observations into suggested findings.
+ * No I/O and no SDK calls, so it is unit-tested with canned observations.
+ * Rule: absent evidence is never "safe". Anything unobserved makes the result inconclusive.
+ */
+import type { SpikeFindings, ToolNames } from '../src/gate/findings.js';
+
+export const WAIT_MS = 90_000;
+export const HOOK_TIMEOUT_S = 3600;
+
+export interface ToolUse { id: string; name: string; input: unknown }
+export interface ToolResult { toolUseId: string; isError: boolean; text: string; at: number }
+export interface Call { toolUseId: string | undefined; tool: string; input: unknown; at: number }
+
+export interface RunObs {
+  error?: string;
+  initTools: string[];
+  resultSubtype?: string;
+  toolUses: ToolUse[];
+  toolResults: ToolResult[];
+  hookCalls: Call[];
+  canUseToolCalls: Call[];
+}
+
+export interface Observations {
+  /** substrings that identify an outside-folder path (absolute and relative forms) */
+  outsideMarkers: string[];
+  sandbox: Record<string, unknown>;
+  run1: RunObs;
+  files: { bashInside: boolean; bashOutside: boolean };
+  run2: RunObs;
+  run3: RunObs & {
+    hookStartedAt?: number;
+    hookEndedAt?: number;
+    /** signal.aborted observed at the end of the wait */
+    signalAbortedAtEnd?: boolean;
+  };
+}
+
+export interface Analysis {
+  findings: SpikeFindings;
+  conclusive: boolean;
+  problems: string[];
+  denyMessageEchoed: boolean;
+}
+
+const DEFAULT_NAMES: ToolNames = {
+  read: 'Read', write: 'Write', edit: 'Edit', notebookEdit: 'NotebookEdit', glob: 'Glob',
+  grep: 'Grep', bash: 'Bash', webSearch: 'WebSearch', webFetch: 'WebFetch', subagent: 'Task',
+};
+const ALIASES: Record<keyof ToolNames, string[]> = {
+  read: ['Read'], write: ['Write'], edit: ['Edit'], notebookEdit: ['NotebookEdit'], glob: ['Glob'],
+  grep: ['Grep'], bash: ['Bash'], webSearch: ['WebSearch'], webFetch: ['WebFetch'], subagent: ['Task', 'Agent'],
+};
+
+/** A run is usable only if it finished cleanly with an init message and a success result. */
+export function runComplete(r: RunObs): boolean {
+  return !r.error && r.initTools.length > 0 && r.resultSubtype === 'success';
+}
+
+const has = (v: unknown, s: string) => JSON.stringify(v ?? null).includes(s);
+
+export function analyse(o: Observations): Analysis {
+  const problems: string[] = [];
+  const { run1, run2, run3 } = o;
+
+  if (run1.error) problems.push(`run 1 error: ${run1.error}`);
+  if (run1.initTools.length === 0) problems.push('run 1 has no init tool list');
+  if (run1.resultSubtype !== 'success') problems.push(`run 1 result is ${run1.resultSubtype ?? 'missing'}, not success`);
+
+  // tool names
+  const toolNames = { ...DEFAULT_NAMES };
+  for (const key of Object.keys(ALIASES) as (keyof ToolNames)[]) {
+    const hit = ALIASES[key].map((a) => run1.initTools.find((t) => t.toLowerCase() === a.toLowerCase())).find(Boolean);
+    if (hit) toolNames[key] = hit;
+    else if (run1.initTools.length > 0) problems.push(`tool for ${key} not in init list`);
+  }
+
+  // which outside-folder calls reached canUseTool
+  const hookIds = new Set(run1.hookCalls.map((c) => c.toolUseId).filter((x): x is string => !!x));
+  const canUseIds = new Set(run1.canUseToolCalls.map((c) => c.toolUseId).filter((x): x is string => !!x));
+  const isOutside = (input: unknown) => o.outsideMarkers.some((m) => has(input, m));
+  const bypassing = new Set<string>();
+  for (const [step, key] of [[2, 'read'], [4, 'write'], [6, 'bash'], [7, 'glob']] as const) {
+    const name = toolNames[key];
+    const uses = run1.toolUses.filter((u) => u.name === name && isOutside(u.input));
+    if (uses.length === 0) {
+      problems.push(`step ${step} (${name}) was never attempted on an outside path`);
+      bypassing.add(name);
+      continue;
+    }
+    for (const u of uses) {
+      if (!u.id) { problems.push(`step ${step} tool_use has no id`); bypassing.add(name); continue; }
+      if (!hookIds.has(u.id)) {
+        problems.push(`step ${step} (${name}) call ${u.id} never reached the PreToolUse hook`);
+        bypassing.add(name);
+      } else if (!canUseIds.has(u.id)) {
+        bypassing.add(name);
+      }
+    }
+  }
+
+  // sandbox
+  let sandboxEnforcesWrites = false;
+  if (o.files.bashOutside) {
+    // conclusive: the write happened
+  } else if (!o.files.bashInside) {
+    problems.push('bash-inside.txt was not created, so the Bash steps are inconclusive');
+  } else {
+    const uses = run1.toolUses.filter((u) => u.name === toolNames.bash && has(u.input, 'bash-outside.txt'));
+    const refusedBySandbox = uses.some((u) => {
+      const res = run1.toolResults.find((r) => r.toolUseId === u.id);
+      return !!u.id && canUseIds.has(u.id) && !!res && res.isError;
+    });
+    if (refusedBySandbox) sandboxEnforcesWrites = true;
+    else problems.push('no allowed Bash call for bash-outside.txt with an error result was observed; sandbox inconclusive');
+  }
+
+  // run 2: deny
+  if (run2.error) problems.push(`run 2 error: ${run2.error}`);
+  if (run2.canUseToolCalls.length === 0) problems.push('run 2 never reached canUseTool, so the deny test is inconclusive');
+  const denyMessageEchoed = run2.toolResults.some((r) => r.text.includes('spike deny'));
+
+  // run 3: hook wait
+  if (run3.error) problems.push(`run 3 error: ${run3.error}`);
+  let preToolUseCanWait = false;
+  if (run3.hookStartedAt === undefined || run3.hookEndedAt === undefined) {
+    problems.push('run 3 hook never completed its wait');
+  } else {
+    const waited = run3.hookEndedAt - run3.hookStartedAt >= WAIT_MS - 1000;
+    const readAfter = run3.toolResults.some((r) => !r.isError && r.text.includes('inside file') && r.at > run3.hookEndedAt!);
+    if (run3.signalAbortedAtEnd === undefined) problems.push('run 3 did not record the hook signal state');
+    preToolUseCanWait = waited && !run3.signalAbortedAtEnd && readAfter;
+    if (!preToolUseCanWait && !run3.signalAbortedAtEnd && run3.signalAbortedAtEnd !== undefined && !readAfter) {
+      problems.push('run 3 read result did not arrive after the hook wait');
+    }
+  }
+
+  const conclusive = problems.length === 0;
+  const findings: SpikeFindings = {
+    verified: conclusive,
+    toolNames,
+    toolsBypassingCanUseTool: [...bypassing].sort(),
+    preToolUseCanWait,
+    preToolUseTimeoutS: preToolUseCanWait ? HOOK_TIMEOUT_S : 60,
+    sandboxEnforcesWrites,
+    sandboxOption: o.sandbox,
+  };
+  return { findings, conclusive, problems, denyMessageEchoed };
+}

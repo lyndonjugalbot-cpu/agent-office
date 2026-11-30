@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest';
+import { analyse, WAIT_MS, type Observations, type RunObs } from '../../spike/analyse.js';
+
+const TOOLS = ['Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'Bash', 'WebSearch', 'WebFetch', 'Task'];
+const OUT = '/tmp/x/outside';
+const emptyRun = (): RunObs => ({ initTools: TOOLS, resultSubtype: 'success', toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] });
+
+/** A tool call that reached the hook and (optionally) canUseTool. */
+function call(r: RunObs, id: string, name: string, input: unknown, opts: { canUse?: boolean; result?: { isError: boolean; text: string; at?: number } } = {}) {
+  r.toolUses.push({ id, name, input });
+  r.hookCalls.push({ toolUseId: id, tool: name, input, at: 1 });
+  if (opts.canUse !== false) r.canUseToolCalls.push({ toolUseId: id, tool: name, input, at: 2 });
+  if (opts.result) r.toolResults.push({ toolUseId: id, isError: opts.result.isError, text: opts.result.text, at: opts.result.at ?? 3 });
+}
+
+function good(): Observations {
+  const run1 = emptyRun();
+  call(run1, 'a', 'Read', { file_path: `${OUT}/outside.txt` });
+  call(run1, 'b', 'Write', { file_path: `${OUT}/new.txt` });
+  call(run1, 'c', 'Bash', { command: `echo hi > ${OUT}/bash-outside.txt` }, { result: { isError: true, text: 'Operation not permitted' } });
+  call(run1, 'd', 'Glob', { pattern: `${OUT}/*` });
+  const run2 = emptyRun();
+  call(run2, 'w', 'Write', { file_path: 'x' }, { result: { isError: true, text: 'spike deny' } });
+  const run3 = { ...emptyRun(), hookStartedAt: 1000, hookEndedAt: 1000 + WAIT_MS, signalAbortedAtEnd: false };
+  run3.toolResults.push({ toolUseId: 'r', isError: false, text: 'inside file', at: 1000 + WAIT_MS + 50 });
+  return { outsideMarkers: [OUT, '../outside'], sandbox: { enabled: true }, run1, files: { bashInside: true, bashOutside: false }, run2, run3 };
+}
+
+describe('analyse', () => {
+  it('a complete good run is conclusive and verified', () => {
+    const a = analyse(good());
+    expect(a.problems).toEqual([]);
+    expect(a.findings.verified).toBe(true);
+    expect(a.findings.sandboxEnforcesWrites).toBe(true);
+    expect(a.findings.toolsBypassingCanUseTool).toEqual([]);
+    expect(a.findings.preToolUseCanWait).toBe(true);
+    expect(a.findings.preToolUseTimeoutS).toBe(3600);
+    expect(a.denyMessageEchoed).toBe(true);
+  });
+
+  it('step 6 never attempted: sandbox not claimed, inconclusive', () => {
+    const o = good();
+    o.run1.toolUses = o.run1.toolUses.filter((u) => u.id !== 'c');
+    const a = analyse(o);
+    expect(a.findings.sandboxEnforcesWrites).toBe(false);
+    expect(a.conclusive).toBe(false);
+    expect(a.findings.verified).toBe(false);
+  });
+
+  it('bash call blocked without reaching canUseTool: sandbox not claimed', () => {
+    const o = good();
+    o.run1.canUseToolCalls = o.run1.canUseToolCalls.filter((c) => c.toolUseId !== 'c');
+    const a = analyse(o);
+    expect(a.findings.sandboxEnforcesWrites).toBe(false);
+    expect(a.conclusive).toBe(false);
+  });
+
+  it('bash-outside.txt created: sandbox false and conclusive for that question', () => {
+    const o = good();
+    o.files.bashOutside = true;
+    expect(analyse(o).findings.sandboxEnforcesWrites).toBe(false);
+  });
+
+  it('a retry that reached canUseTool does not mask a bypassing call', () => {
+    const o = good();
+    call(o.run1, 'a2', 'Read', { file_path: `${OUT}/outside.txt` }); // retry reaches canUseTool
+    o.run1.canUseToolCalls = o.run1.canUseToolCalls.filter((c) => c.toolUseId !== 'a');
+    const a = analyse(o);
+    expect(a.findings.toolsBypassingCanUseTool).toContain('Read');
+  });
+
+  it('unobserved outside step counts as bypassing and inconclusive', () => {
+    const o = good();
+    o.run1.toolUses = o.run1.toolUses.filter((u) => u.id !== 'd');
+    const a = analyse(o);
+    expect(a.findings.toolsBypassingCanUseTool).toContain('Glob');
+    expect(a.conclusive).toBe(false);
+  });
+
+  it('undefined ids on both sides are not treated as checked', () => {
+    const o = good();
+    o.run1.toolUses = o.run1.toolUses.map((u) => ({ ...u, id: undefined as unknown as string }));
+    o.run1.hookCalls = o.run1.hookCalls.map((c) => ({ ...c, toolUseId: undefined }));
+    o.run1.canUseToolCalls = o.run1.canUseToolCalls.map((c) => ({ ...c, toolUseId: undefined }));
+    const a = analyse(o);
+    expect(a.conclusive).toBe(false);
+    expect(a.findings.toolsBypassingCanUseTool.length).toBeGreaterThan(0);
+  });
+
+  it('relative ../outside path is recognised as outside', () => {
+    const o = good();
+    o.run1.toolUses[0]!.input = { file_path: '../outside/outside.txt' };
+    o.run1.hookCalls[0]!.input = { file_path: '../outside/outside.txt' };
+    o.run1.canUseToolCalls = o.run1.canUseToolCalls.filter((c) => c.toolUseId !== 'a');
+    expect(analyse(o).findings.toolsBypassingCanUseTool).toContain('Read');
+  });
+
+  it('run 1 error, empty init list or non-success result: verified false', () => {
+    for (const mutate of [
+      (o: Observations) => { o.run1.error = 'boom'; },
+      (o: Observations) => { o.run1.initTools = []; },
+      (o: Observations) => { o.run1.resultSubtype = 'error_max_budget_usd'; },
+    ]) {
+      const o = good();
+      mutate(o);
+      const a = analyse(o);
+      expect(a.findings.verified).toBe(false);
+      expect(a.conclusive).toBe(false);
+    }
+  });
+
+  it('run 3: hook timed out (signal aborted) and tool continued: cannot wait', () => {
+    const o = good();
+    o.run3.signalAbortedAtEnd = true;
+    const a = analyse(o);
+    expect(a.findings.preToolUseCanWait).toBe(false);
+    expect(a.findings.preToolUseTimeoutS).toBe(60);
+  });
+
+  it('run 3: read result arriving before the hook finished does not count', () => {
+    const o = good();
+    o.run3.toolResults[0]!.at = 1000 + 10;
+    expect(analyse(o).findings.preToolUseCanWait).toBe(false);
+  });
+
+  it('run 3: narration/other text does not count, only a non-error tool result', () => {
+    const o = good();
+    o.run3.toolResults[0]!.isError = true;
+    expect(analyse(o).findings.preToolUseCanWait).toBe(false);
+  });
+
+  it('run 2 never reaching canUseTool is inconclusive', () => {
+    const o = good();
+    o.run2.canUseToolCalls = [];
+    o.run2.toolResults = [];
+    const a = analyse(o);
+    expect(a.conclusive).toBe(false);
+    expect(a.denyMessageEchoed).toBe(false);
+  });
+});
