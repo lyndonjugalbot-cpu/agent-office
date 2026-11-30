@@ -1,0 +1,190 @@
+import { z } from 'zod';
+import { DEFAULT_MODEL, MODELS, TASK_STATUSES } from './constants.js';
+
+const ModelSchema = z.enum(MODELS);
+const TaskStatusSchema = z.enum(TASK_STATUSES);
+
+export const Division = z.object({ slug: z.string(), label: z.string(), color: z.string(), order: z.number() });
+export type Division = z.infer<typeof Division>;
+
+export const RosterCard = z.object({
+  slug: z.string(),
+  name: z.string(),
+  description: z.string(),
+  emoji: z.string(),
+  color: z.string(),
+  vibe: z.string().nullable(),
+  division: z.string(),
+});
+export type RosterCard = z.infer<typeof RosterCard>;
+
+export const RosterAgent = RosterCard.extend({ persona: z.string() });
+export type RosterAgent = z.infer<typeof RosterAgent>;
+
+export const RosterStatus = z.object({
+  available: z.boolean(),
+  error: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+});
+export type RosterStatus = z.infer<typeof RosterStatus>;
+
+export const HiredAgent = z.object({
+  id: z.number(),
+  rosterSlug: z.string(),
+  division: z.string(),
+  nickname: z.string(),
+  emoji: z.string(),
+  color: z.string(),
+  model: ModelSchema,
+  personaHash: z.string(),
+  extraInstructions: z.string(),
+  deskIndex: z.number(),
+  hiredAt: z.string(),
+  firedAt: z.string().nullable(),
+  personaUpdateAvailable: z.boolean(),
+});
+export type HiredAgent = z.infer<typeof HiredAgent>;
+
+export const Department = z.object({
+  division: z.string(),
+  label: z.string(),
+  color: z.string(),
+  order: z.number(),
+  agentIds: z.array(z.number()),
+});
+export type Department = z.infer<typeof Department>;
+
+export const Project = z.object({
+  id: z.number(),
+  name: z.string(),
+  folderPath: z.string(),
+  brief: z.string(),
+  createdAt: z.string(),
+  folderExists: z.boolean(),
+  hasGit: z.boolean(),
+});
+export type Project = z.infer<typeof Project>;
+
+export const Task = z.object({
+  id: z.number(),
+  projectId: z.number(),
+  agentId: z.number(),
+  instructions: z.string(),
+  status: TaskStatusSchema,
+  budgetUsd: z.number(),
+  costUsd: z.number(),
+  sessionId: z.string().nullable(),
+  error: z.string().nullable(),
+  createdAt: z.string(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+  currentAction: z.string().nullable(),
+});
+export type Task = z.infer<typeof Task>;
+
+export const TaskEventKind = z.enum(['said', 'action', 'action_failed', 'approval', 'finished']);
+export type TaskEventKind = z.infer<typeof TaskEventKind>;
+
+export const TaskEvent = z.object({
+  id: z.number(),
+  taskId: z.number(),
+  seq: z.number(),
+  at: z.string(),
+  kind: TaskEventKind,
+  summary: z.string(),
+  detail: z.unknown(),
+});
+export type TaskEvent = z.infer<typeof TaskEvent>;
+
+export const Approval = z.object({
+  id: z.number(),
+  taskId: z.number(),
+  toolName: z.string(),
+  input: z.record(z.unknown()),
+  summary: z.string(),
+  rule: z.number(),
+  status: z.enum(['pending', 'approved', 'denied', 'cancelled']),
+  note: z.string().nullable(),
+  createdAt: z.string(),
+  resolvedAt: z.string().nullable(),
+});
+export type Approval = z.infer<typeof Approval>;
+
+export const SettingsView = z.object({
+  apiKeySet: z.boolean(),
+  defaultBudgetUsd: z.number(),
+  concurrency: z.number(),
+});
+export type SettingsView = z.infer<typeof SettingsView>;
+
+export const StateSnapshot = z.object({
+  team: z.array(HiredAgent),
+  departments: z.array(Department),
+  divisions: z.array(Division),
+  projects: z.array(Project),
+  tasks: z.array(Task),
+  approvals: z.array(Approval),
+  settings: SettingsView,
+  todaySpendUsd: z.number(),
+  roster: RosterStatus,
+});
+export type StateSnapshot = z.infer<typeof StateSnapshot>;
+
+// Request bodies
+const money = z.number().min(0.1).max(100);
+
+export const HireBody = z.object({
+  slug: z.string(),
+  nickname: z.string().optional(),
+  model: ModelSchema.default(DEFAULT_MODEL),
+  extraInstructions: z.string().default(''),
+});
+export type HireBody = z.infer<typeof HireBody>;
+
+export const EditAgentBody = z.object({
+  nickname: z.string().min(1).optional(),
+  model: ModelSchema.optional(),
+  extraInstructions: z.string().optional(),
+});
+export type EditAgentBody = z.infer<typeof EditAgentBody>;
+
+export const CreateProjectBody = z.object({
+  name: z.string().min(1),
+  folderPath: z.string().min(1),
+  brief: z.string().default(''),
+});
+export type CreateProjectBody = z.infer<typeof CreateProjectBody>;
+
+export const EditProjectBody = z.object({
+  name: z.string().optional(),
+  folderPath: z.string().optional(),
+  brief: z.string().optional(),
+});
+export type EditProjectBody = z.infer<typeof EditProjectBody>;
+
+export const CreateTaskBody = z.object({
+  agentId: z.number().int(),
+  projectId: z.number().int(),
+  instructions: z.string().min(1),
+  budgetUsd: money.optional(),
+});
+export type CreateTaskBody = z.infer<typeof CreateTaskBody>;
+
+export const ReplyBody = z.object({ text: z.string().min(1) });
+export type ReplyBody = z.infer<typeof ReplyBody>;
+
+export const ResumeBody = z.object({ extraBudgetUsd: money.optional() });
+export type ResumeBody = z.infer<typeof ResumeBody>;
+
+export const ApprovalDecisionBody = z.object({
+  decision: z.enum(['approve', 'deny']),
+  note: z.string().optional(),
+});
+export type ApprovalDecisionBody = z.infer<typeof ApprovalDecisionBody>;
+
+export const SettingsPutBody = z.object({
+  apiKey: z.string().min(1).optional(),
+  defaultBudgetUsd: money.optional(),
+  concurrency: z.number().int().min(1).max(4).optional(),
+});
+export type SettingsPutBody = z.infer<typeof SettingsPutBody>;

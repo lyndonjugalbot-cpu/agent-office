@@ -1,0 +1,14 @@
+{
+  "name": "agent-office",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "test:e2e": "pnpm --filter @agent-office/web test:e2e",
+    "test:smoke": "pnpm --filter @agent-office/server test:smoke",
+    "spike": "pnpm --filter @agent-office/server spike",
+    "start": "pnpm --filter @agent-office/web build && pnpm --filter @agent-office/server start"
+  }
+}

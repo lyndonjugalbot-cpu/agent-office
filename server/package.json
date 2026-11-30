@@ -1,0 +1,9 @@
+{
+  "name": "@agent-office/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit" },
+  "dependencies": { "@agent-office/shared": "workspace:*" },
+  "devDependencies": { "typescript": "^5.6.3", "vitest": "^2.1.4", "@types/node": "^22.9.0", "tsx": "^4.19.2" }
+}
