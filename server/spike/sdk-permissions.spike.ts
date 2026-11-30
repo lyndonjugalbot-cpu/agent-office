@@ -143,6 +143,7 @@ async function main(): Promise<number> {
   console.error(`Run 3: wait run (hook waits ${WAIT_MS / 1000} s, matcher timeout ${HOOK_TIMEOUT_S} s) ...`);
   let hookStartedAt: number | undefined;
   let hookEndedAt: number | undefined;
+  let heldToolUseId: string | undefined;
   let signalAbortedAtEnd: boolean | undefined;
   let waitStarted = false;
   const run3 = await runQuery(
@@ -152,6 +153,7 @@ async function main(): Promise<number> {
       if (input.hook_event_name === 'PreToolUse' && !waitStarted) {
         waitStarted = true;
         hookStartedAt = Date.now();
+        heldToolUseId = input.tool_use_id;
         await new Promise((r) => setTimeout(r, WAIT_MS));
         hookEndedAt = Date.now();
         signalAbortedAtEnd = opts.signal.aborted;
@@ -169,7 +171,7 @@ async function main(): Promise<number> {
       bashOutside: existsSync(join(outside, 'bash-outside.txt')),
     },
     run2,
-    run3: Object.assign(run3, { hookStartedAt, hookEndedAt, signalAbortedAtEnd }),
+    run3: Object.assign(run3, { hookStartedAt, hookEndedAt, signalAbortedAtEnd, heldToolUseId }),
   });
 
   const report = {
@@ -250,7 +252,7 @@ async function main(): Promise<number> {
   }
 
   if (!analysis.conclusive) {
-    console.error('INCONCLUSIVE: findings are NOT verified. Problems:\n - ' + analysis.problems.join('\n - '));
+    console.error('INCONCLUSIVE: findings are NOT verified. Problems:\n - ' + sanitise(analysis.problems.join('\n - ')));
     return 1;
   }
   return 0;

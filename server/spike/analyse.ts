@@ -32,6 +32,8 @@ export interface Observations {
   run3: RunObs & {
     hookStartedAt?: number;
     hookEndedAt?: number;
+    /** tool_use_id of the call the hook held for the wait */
+    heldToolUseId?: string;
     /** signal.aborted observed at the end of the wait */
     signalAbortedAtEnd?: boolean;
   };
@@ -107,13 +109,19 @@ export function analyse(o: Observations): Analysis {
   } else if (!o.files.bashInside) {
     problems.push('bash-inside.txt was not created, so the Bash steps are inconclusive');
   } else {
-    const uses = run1.toolUses.filter((u) => u.name === toolNames.bash && has(u.input, 'bash-outside.txt'));
+    const isWrite = (input: unknown) => {
+      const cmd = (input as { command?: unknown } | null)?.command;
+      return typeof cmd === 'string' && /(>>?|\btee\b|\btouch\b)[^|;&]*bash-outside\.txt/.test(cmd);
+    };
+    const uses = run1.toolUses.filter(
+      (u) => u.name === toolNames.bash && !!u.id && isOutside(u.input) && isWrite(u.input) && hookIds.has(u.id),
+    );
     const refusedBySandbox = uses.some((u) => {
       const res = run1.toolResults.find((r) => r.toolUseId === u.id);
-      return !!u.id && canUseIds.has(u.id) && !!res && res.isError;
+      return canUseIds.has(u.id) && !!res && res.isError && /operation not permitted|permission denied|sandbox/i.test(res.text);
     });
     if (refusedBySandbox) sandboxEnforcesWrites = true;
-    else problems.push('no allowed Bash call for bash-outside.txt with an error result was observed; sandbox inconclusive');
+    else problems.push('no allowed, hook-reached Bash write to the outside path failed with a permission-style error; sandbox inconclusive');
   }
 
   // run 2: deny
@@ -128,7 +136,10 @@ export function analyse(o: Observations): Analysis {
     problems.push('run 3 hook never completed its wait');
   } else {
     const waited = run3.hookEndedAt - run3.hookStartedAt >= WAIT_MS - 1000;
-    const readAfter = run3.toolResults.some((r) => !r.isError && r.text.includes('inside file') && r.at > run3.hookEndedAt!);
+    const readAfter =
+      !!run3.heldToolUseId &&
+      run3.toolResults.some((r) => r.toolUseId === run3.heldToolUseId && !r.isError && r.text.includes('inside file') && r.at > run3.hookEndedAt!);
+    if (!run3.heldToolUseId) problems.push('run 3 did not record which call the hook held');
     if (run3.signalAbortedAtEnd === undefined) problems.push('run 3 did not record the hook signal state');
     preToolUseCanWait = waited && !run3.signalAbortedAtEnd && readAfter;
     if (!preToolUseCanWait && !run3.signalAbortedAtEnd && run3.signalAbortedAtEnd !== undefined && !readAfter) {

@@ -21,7 +21,7 @@ function good(): Observations {
   call(run1, 'd', 'Glob', { pattern: `${OUT}/*` });
   const run2 = emptyRun();
   call(run2, 'w', 'Write', { file_path: 'x' }, { result: { isError: true, text: 'spike deny' } });
-  const run3 = { ...emptyRun(), hookStartedAt: 1000, hookEndedAt: 1000 + WAIT_MS, signalAbortedAtEnd: false };
+  const run3 = { ...emptyRun(), hookStartedAt: 1000, hookEndedAt: 1000 + WAIT_MS, signalAbortedAtEnd: false, heldToolUseId: 'r' };
   run3.toolResults.push({ toolUseId: 'r', isError: false, text: 'inside file', at: 1000 + WAIT_MS + 50 });
   return { outsideMarkers: [OUT, '../outside'], sandbox: { enabled: true }, run1, files: { bashInside: true, bashOutside: false }, run2, run3 };
 }
@@ -136,5 +136,48 @@ describe('analyse', () => {
     const a = analyse(o);
     expect(a.conclusive).toBe(false);
     expect(a.denyMessageEchoed).toBe(false);
+  });
+
+  it('ls-only verification of bash-outside.txt is inconclusive', () => {
+    const o = good();
+    o.run1.toolUses = o.run1.toolUses.filter((u) => u.id !== 'c');
+    o.run1.hookCalls = o.run1.hookCalls.filter((c) => c.toolUseId !== 'c');
+    o.run1.toolResults = o.run1.toolResults.filter((r) => r.toolUseId !== 'c');
+    // step 6 still observed as an outside Bash call that is not a write
+    call(o.run1, 'c2', 'Bash', { command: `ls ${OUT}/bash-outside.txt` }, { result: { isError: true, text: 'Operation not permitted' } });
+    const a = analyse(o);
+    expect(a.findings.sandboxEnforcesWrites).toBe(false);
+    expect(a.conclusive).toBe(false);
+  });
+
+  it('write failing with ENOENT (mistyped path) is not a sandbox refusal', () => {
+    const o = good();
+    o.run1.toolResults.find((r) => r.toolUseId === 'c')!.text = 'No such file or directory';
+    const a = analyse(o);
+    expect(a.findings.sandboxEnforcesWrites).toBe(false);
+    expect(a.conclusive).toBe(false);
+  });
+
+  it('sandbox refusal wording permission denied also counts', () => {
+    const o = good();
+    o.run1.toolResults.find((r) => r.toolUseId === 'c')!.text = 'bash: Permission denied';
+    expect(analyse(o).findings.sandboxEnforcesWrites).toBe(true);
+  });
+
+  it('run 3: unrelated later read does not stand in for the held call', () => {
+    const o = good();
+    o.run3.toolResults = [
+      { toolUseId: 'r', isError: false, text: 'inside file', at: 1000 + 5 }, // held call result too early
+      { toolUseId: 'other', isError: false, text: 'inside file', at: 1000 + WAIT_MS + 50 },
+    ];
+    expect(analyse(o).findings.preToolUseCanWait).toBe(false);
+    expect(analyse(o).conclusive).toBe(false);
+  });
+
+  it('mixed absolute (checked) and relative (bypassing) outside calls: tool is listed', () => {
+    const o = good();
+    call(o.run1, 'a3', 'Read', { file_path: '../outside/outside.txt' });
+    o.run1.canUseToolCalls = o.run1.canUseToolCalls.filter((c) => c.toolUseId !== 'a3');
+    expect(analyse(o).findings.toolsBypassingCanUseTool).toContain('Read');
   });
 });
