@@ -1,0 +1,138 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { HireBody, type RosterAgent } from '@agent-office/shared';
+import { ConflictError, NotFoundError } from '../../src/errors.js';
+import { EventBus } from '../../src/events/bus.js';
+import { openStore } from '../../src/store/store.js';
+import type { Store } from '../../src/store/types.js';
+import { Team } from '../../src/team/team.js';
+
+const DIVS = [
+  { slug: 'engineering', label: 'Engineering', color: '#111', order: 1 },
+  { slug: 'design', label: 'Design', color: '#222', order: 0 },
+  { slug: 'sales', label: 'Sales', color: '#333', order: 2 },
+];
+
+class FakeRoster {
+  agents = new Map<string, RosterAgent>();
+  add(slug: string, name: string, division: string, persona = 'v1') {
+    this.agents.set(slug, { slug, name, description: '', emoji: 'E', color: 'blue', vibe: null, division, persona });
+  }
+  setPersona(slug: string, persona: string) {
+    const a = this.agents.get(slug);
+    if (a) this.agents.set(slug, { ...a, persona });
+  }
+  get(slug: string) {
+    return this.agents.get(slug);
+  }
+  divisions() {
+    return [...DIVS];
+  }
+}
+
+describe('Team', () => {
+  let store: Store;
+  let roster: FakeRoster;
+  let team: Team;
+  let emitted: string[];
+  beforeEach(() => {
+    store = openStore(':memory:');
+    roster = new FakeRoster();
+    roster.add('eng-a', 'Eng A', 'engineering', 'v1');
+    roster.add('eng-b', 'Eng B', 'engineering');
+    roster.add('eng-c', 'Eng C', 'engineering');
+    roster.add('des-a', 'Des A', 'design');
+    const events = new EventBus();
+    emitted = [];
+    events.subscribe((e) => emitted.push(e.type));
+    team = new Team({ store, roster, events });
+  });
+  const hire = (slug: string) => team.hire(HireBody.parse({ slug }));
+  const queuedTask = (agentId: number, status: 'queued' | 'working' | 'waiting_for_you' | 'done' = 'queued') =>
+    store.tasks.insert({
+      projectId: store.projects.insert({ name: 'p', folderPath: '/x', brief: '', createdAt: 'now' }).id, agentId, instructions: 'x', status, budgetUsd: 1, costUsd: 0, sessionId: null,
+      error: null, createdAt: new Date().toISOString(), startedAt: null, finishedAt: null, nextPrompt: null,
+    });
+
+  it('hire defaults nickname and model, desk 0 then 1', () => {
+    const a = hire('eng-a');
+    expect(a).toMatchObject({ nickname: 'Eng A', model: 'claude-opus-5-5', deskIndex: 0, personaUpdateAvailable: false });
+    expect(team.hire(HireBody.parse({ slug: 'eng-b' })).deskIndex).toBe(1);
+  });
+  it('desks are per division', () => {
+    hire('eng-a');
+    expect(hire('des-a').deskIndex).toBe(0);
+  });
+  it('reuses a freed desk', () => {
+    const first = hire('eng-a');
+    hire('eng-b');
+    team.fire(first.id);
+    expect(hire('eng-c').deskIndex).toBe(0);
+  });
+  it('unknown slug -> NotFoundError', () => {
+    expect(() => hire('nope')).toThrow(NotFoundError);
+  });
+  it('snapshots the persona and hash at hire', () => {
+    const a = hire('eng-a');
+    expect(team.getRow(a.id).personaSnapshot).toBe('v1');
+    expect(a.personaHash).toMatch(/^[0-9a-f]{64}$/);
+  });
+  it('getRow throws NotFoundError for an unknown id', () => {
+    expect(() => team.getRow(99)).toThrow(NotFoundError);
+  });
+  it('flags and accepts persona updates', () => {
+    const id = hire('eng-a').id;
+    roster.setPersona('eng-a', 'v2\nnew line');
+    expect(team.list()[0].personaUpdateAvailable).toBe(true);
+    const d = team.personaDiff(id);
+    expect(d.patch).toContain('+new line');
+    expect(d.latest).toBe('v2\nnew line');
+    expect(d.current).toBe('v1');
+    team.acceptPersonaUpdate(id);
+    expect(team.list()[0].personaUpdateAvailable).toBe(false);
+    expect(team.getRow(id).personaSnapshot).toBe('v2\nnew line');
+  });
+  it('no update flag and a NotFoundError diff when the roster dropped the slug', () => {
+    const id = hire('eng-a').id;
+    roster.agents.delete('eng-a');
+    expect(team.list()[0].personaUpdateAvailable).toBe(false);
+    expect(() => team.personaDiff(id)).toThrow(NotFoundError);
+    expect(() => team.acceptPersonaUpdate(id)).toThrow(NotFoundError);
+  });
+  it('departments only for staffed divisions, in division order', () => {
+    hire('eng-a');
+    hire('des-a');
+    const deps = team.departments();
+    expect(deps.map((d) => d.division)).toEqual(['design', 'engineering']);
+    expect(deps[1].agentIds).toHaveLength(1);
+  });
+  it('list excludes fired agents', () => {
+    const a = hire('eng-a');
+    team.fire(a.id);
+    expect(team.list()).toEqual([]);
+    expect(team.departments()).toEqual([]);
+  });
+  it('edits nickname, model and instructions', () => {
+    const a = hire('eng-a');
+    const e = team.edit(a.id, { nickname: 'Zed', model: 'claude-haiku-5-5', extraInstructions: 'be brief' });
+    expect(e).toMatchObject({ nickname: 'Zed', model: 'claude-haiku-5-5', extraInstructions: 'be brief' });
+  });
+  it.each(['queued', 'working', 'waiting_for_you'] as const)('cannot fire with a %s task', (s) => {
+    const id = hire('eng-a').id;
+    queuedTask(id, s);
+    expect(() => team.fire(id)).toThrow(ConflictError);
+  });
+  it('can fire with only finished tasks', () => {
+    const id = hire('eng-a').id;
+    queuedTask(id, 'done');
+    team.fire(id);
+    expect(store.agents.get(id)?.firedAt).not.toBeNull();
+  });
+  it('emits team.updated on hire, edit, fire and accept', () => {
+    const a = hire('eng-a');
+    team.edit(a.id, { nickname: 'Q' });
+    roster.setPersona('eng-a', 'v3');
+    team.acceptPersonaUpdate(a.id);
+    team.fire(a.id);
+    expect(emitted.filter((t) => t === 'team.updated')).toHaveLength(4);
+  });
+});
