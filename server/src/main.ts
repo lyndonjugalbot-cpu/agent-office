@@ -26,7 +26,7 @@ async function main(): Promise<void> {
   process.on('exit', lock.release);
   // 2. Every service, wired.
   const deps = createApp();
-  // 3. Tasks left working by a previous run become interrupted; their approvals are cancelled.
+  // 3. Tasks left working by a previous run become interrupted; their approvals are cancelled. Nothing starts yet.
   deps.scheduler.recoverOnStartup();
   // 4. Clone the roster in the background; clients hear `roster.updated` when it is done.
   void syncRoster(deps, 'ensure').catch((err: unknown) => console.error('Roster sync failed:', err));
@@ -34,8 +34,10 @@ async function main(): Promise<void> {
   const app = await buildServer(deps, { port: PORT, dev, ...(dev ? {} : { webDist: WEB_DIST }) });
   await app.listen({ host: '127.0.0.1', port: PORT });
   console.log(`Agent Office is running at http://localhost:${PORT}`);
+  // 6. Only now start the tasks left queued (recovery starts nothing, so a failed start runs no agent).
+  deps.scheduler.kick();
 
-  // 6. Shutdown: stop the running agents, sweep pending approvals, then close (bounded by a short grace).
+  // 7. Shutdown: stop the running agents, sweep pending approvals, then close (bounded by a short grace).
   let closing = false;
   const onSignal = (signal: string): void => {
     if (closing) return;

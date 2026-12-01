@@ -185,7 +185,10 @@ export class TaskScheduler {
     }
   }
 
-  /** After a restart nothing is running: working tasks become interrupted, stale approvals are cancelled. */
+  /**
+   * After a restart nothing is running: working tasks become interrupted, stale approvals are cancelled. It starts
+   * nothing: main.ts calls kick() once the server is listening, so no agent runs if the server fails to start.
+   */
   recoverOnStartup(): void {
     const { store } = this.d;
     for (const t of store.tasks.list({ statuses: ACTIVE_STATUSES })) {
@@ -193,7 +196,6 @@ export class TaskScheduler {
       this.changed(t.id);
     }
     this.d.approvals.cancelAllPending();
-    this.pump();
   }
 
   onPendingChanged(taskId: number, pending: number): void {

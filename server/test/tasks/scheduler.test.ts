@@ -247,9 +247,12 @@ describe('TaskScheduler', () => {
     expect(store.approvals.list({ status: 'pending' })).toHaveLength(0);
   });
 
-  it('recovery starts tasks that were queued', () => {
+  it('M3: recovery does not start queued tasks; the kick() after listen does', () => {
     const q = row({ status: 'queued', nextPrompt: 'go', sessionId: null });
     sched.recoverOnStartup();
+    expect(status(q.id)).toBe('queued');
+    expect(engine.calls).toHaveLength(0);
+    sched.kick();
     expect(status(q.id)).toBe('working');
   });
 
@@ -261,7 +264,7 @@ describe('TaskScheduler', () => {
   it('a folder deleted while queued fails the task at pump time', () => {
     const p = store.projects.insert({ name: 'gone', folderPath: join(base, 'nope'), brief: '', createdAt: T });
     const q = row({ status: 'queued', nextPrompt: 'go', projectId: p.id });
-    sched.recoverOnStartup();
+    sched.kick();
     expect(sched.view(q.id)).toMatchObject({ status: 'failed', error: 'Project folder not found.' });
   });
 
