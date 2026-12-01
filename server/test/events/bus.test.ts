@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { EventBus } from '../../src/events/bus.js';
 
 describe('EventBus', () => {
@@ -10,5 +10,20 @@ describe('EventBus', () => {
     off();
     bus.emit({ type: 'roster.updated', roster: { available: false, error: 'x', updatedAt: null } });
     expect(seen).toEqual(['roster.updated']);
+  });
+
+  it('a throwing listener does not stop the others or throw out of emit', () => {
+    const bus = new EventBus();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const seen: string[] = [];
+    bus.subscribe(() => {
+      throw new Error('listener boom');
+    });
+    bus.subscribe((e) => seen.push(e.type));
+    expect(() => bus.emit({ type: 'roster.updated', roster: { available: true, error: null, updatedAt: null } })).not.toThrow();
+    expect(seen).toEqual(['roster.updated']);
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(String(err.mock.calls[0]?.join(' '))).toContain('listener boom');
+    err.mockRestore();
   });
 });
