@@ -1,6 +1,7 @@
 /**
  * Smoke test against the real Claude API (spec §13 items 6 and 9). It costs a few cents, so it is skipped unless
  * SMOKE=1 and ANTHROPIC_API_KEY are both set: run it with `pnpm test:smoke`. The default `pnpm test` excludes it.
+ * It also checks two unlock conditions for the Claude engine (spike doc): the F5 read-back and cumulative cost (I1).
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -117,22 +118,60 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the real API', () => {
       m.kind === 'tool_result' && m.toolUseId === pwdUse!.id);
     expect([project, realpathSync(project)]).toContain(pwdResult?.content.trim());
 
-    // F5 (observation only): can an oversized tool output, saved under CLAUDE_CONFIG_DIR inside the app's blocked
-    // root, be read back by the agent?
+    // F5 (unlock condition, Ruling R43): an oversized Bash output the agent then reads back must succeed. Soft, so
+    // the cost checks below still run and log when it fails.
     const configDirs = [paths.claudeConfigDir, realpathSync(paths.claudeConfigDir)];
     const mentionsConfig = seen.filter((m) => m.kind === 'tool_result' && configDirs.some((d) => m.content.includes(d)));
-    const readsOfConfig = seen.filter((m): m is Extract<EngineMessage, { kind: 'tool_use' }> =>
-      m.kind === 'tool_use' && configDirs.some((d) => JSON.stringify(m.input).includes(d)));
-    console.log('F5 observation:', {
-      toolResultsNamingConfigDir: mentionsConfig.length,
-      readAttempts: readsOfConfig.map((u) => {
-        const r = seen.find((m) => m.kind === 'tool_result' && m.toolUseId === u.id);
-        return { tool: u.toolName, input: u.input, isError: r?.kind === 'tool_result' ? r.isError : null, firstLine: r?.kind === 'tool_result' ? r.content.split('\n')[0] : null };
-      }),
-    });
+    const seqIndex = seen.findIndex((m) => m.kind === 'tool_use' && m.toolName === 'Bash' && /^seq 1 \d+$/.test(String(m.input.command ?? '').trim()));
+    const readBacks = seen
+      .slice(seqIndex + 1)
+      .filter((m): m is Extract<EngineMessage, { kind: 'tool_use' }> => m.kind === 'tool_use' && m.toolName === findings.toolNames.read)
+      .map((u) => {
+        const r = seen.find((m): m is Extract<EngineMessage, { kind: 'tool_result' }> => m.kind === 'tool_result' && m.toolUseId === u.id);
+        return { input: u.input, isError: r ? r.isError : null, firstLine: r ? r.content.split('\n')[0] : null };
+      });
+    console.log('F5:', { toolResultsNamingConfigDir: mentionsConfig.length, readBacks });
+    expect.soft(seqIndex, 'the agent ran seq').toBeGreaterThanOrEqual(0);
+    expect.soft(readBacks.length, 'the agent read the saved output back').toBeGreaterThan(0);
+    expect.soft(readBacks.every((r) => r.isError === false), 'every read-back succeeded').toBe(true);
     console.log('approvals:', all.map((a) => ({ rule: a.rule, status: a.status, summary: a.summary })));
     console.log('hello.txt:', JSON.stringify(readFileSync(join(project, 'hello.txt'), 'utf8')));
 
+    // I1 (Ruling R42): the SDK's total is cumulative for a session, also on resume. A reply resumes the session; its
+    // run must cost the difference between the two totals.
+    const { sessionCostUsd: totalAfterFirst, sessionId: sessionAfterFirst } = store.tasks.get(task.id)!;
+    const replied = await runner.run({
+      task: store.tasks.get(task.id)!, agent, project: proj, departmentLabel: 'Engineering', prompt: 'Reply with just the word OK.',
+    });
+    const afterReply = store.tasks.get(task.id)!;
+    console.log('I1 reply:', { totalAfterFirst, totalAfterReply: afterReply.sessionCostUsd, replyRunCost: replied.costUsd, outcome: replied.status });
+    expect(afterReply.sessionId).toBe(sessionAfterFirst);
+    expect(afterReply.sessionCostUsd).toBeGreaterThanOrEqual(totalAfterFirst);
+    expect(replied.costUsd).toBeCloseTo(afterReply.sessionCostUsd - totalAfterFirst, 6);
+
+    // Stop mid-run, then resume: a stopped run gets no result, so it records $0 (a known limitation); log the totals
+    // either side so the owner can see what the resumed session reports.
+    const beforeStop = store.tasks.get(task.id)!.sessionCostUsd;
+    const stopping = runner.run({
+      task: store.tasks.get(task.id)!, agent, project: proj, departmentLabel: 'Engineering',
+      prompt: 'Write a 1500-word story about a lighthouse keeper, as plain text, without using any tools.',
+    });
+    const unsubscribe = bus.subscribe((e) => {
+      if (e.type === 'task.event' && e.event.taskId === task.id && e.event.kind === 'said') runner.stop(task.id);
+    });
+    const stopTimer = setTimeout(() => runner.stop(task.id), 20_000);
+    const stopped = await stopping;
+    clearTimeout(stopTimer);
+    unsubscribe();
+    const resumed = await runner.run({
+      task: store.tasks.get(task.id)!, agent, project: proj, departmentLabel: 'Engineering', prompt: 'Reply with just the word OK.',
+    });
+    console.log('I1 stop/resume:', {
+      totalBeforeStop: beforeStop, stoppedStatus: stopped.status, stoppedRunCost: stopped.costUsd,
+      totalAfterResume: store.tasks.get(task.id)!.sessionCostUsd, resumedRunCost: resumed.costUsd, resumedStatus: resumed.status,
+    });
+    expect(stopped.status).toBe('stopped');
+
     store.close();
-  }, 300_000);
+  }, 600_000);
 });
