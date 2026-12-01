@@ -24,8 +24,9 @@ class FakeRoster {
   get(slug: string) {
     return this.agents.get(slug);
   }
+  divs = [...DIVS];
   divisions() {
-    return [...DIVS];
+    return [...this.divs];
   }
 }
 
@@ -134,5 +135,32 @@ describe('Team', () => {
     team.acceptPersonaUpdate(a.id);
     team.fire(a.id);
     expect(emitted.filter((t) => t === 'team.updated')).toHaveLength(4);
+  });
+  it.each([
+    ['edit', (id: number) => team.edit(id, { nickname: 'x' })],
+    ['acceptPersonaUpdate', (id: number) => team.acceptPersonaUpdate(id)],
+    ['fire', (id: number) => team.fire(id)],
+  ] as const)('%s on a fired agent -> ConflictError', (_n, f) => {
+    const id = hire('eng-a').id;
+    team.fire(id);
+    roster.setPersona('eng-a', 'v2');
+    expect(() => f(id)).toThrow(ConflictError);
+    expect(() => f(id)).toThrow('Agent has been fired');
+  });
+  it('departments include divisions of hired agents missing from the roster', () => {
+    const a = hire('eng-a');
+    hire('des-a');
+    roster.divs = [];
+    expect(team.departments()).toEqual([
+      { division: 'engineering', label: 'engineering', color: 'blue', order: 0, agentIds: [a.id] },
+      { division: 'design', label: 'design', color: 'blue', order: 1, agentIds: [a.id + 1] },
+    ]);
+  });
+  it('missing divisions come after the roster divisions', () => {
+    hire('eng-a');
+    hire('des-a');
+    roster.divs = DIVS.filter((d) => d.slug !== 'engineering');
+    expect(team.departments().map((d) => [d.division, d.label])).toEqual([['design', 'Design'], ['engineering', 'engineering']]);
+    expect(team.departments()[1].order).toBeGreaterThan(2);
   });
 });

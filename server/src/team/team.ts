@@ -33,10 +33,20 @@ export class Team {
     return this.store.agents.list().map((r) => this.view(r));
   }
 
+  /**
+   * Departments with at least one hired agent, in division order. A division the roster no longer lists (or a
+   * roster that failed to load) still shows: label = slug, colour = its first hired agent's, after the roster's.
+   */
   departments(): Department[] {
     const rows = this.store.agents.list();
-    return this.roster
-      .divisions()
+    const divs = this.roster.divisions();
+    let nextOrder = divs.reduce((m, d) => Math.max(m, d.order), -1) + 1;
+    const all = [...divs];
+    for (const r of rows) {
+      if (all.some((d) => d.slug === r.division)) continue;
+      all.push({ slug: r.division, label: r.division, color: r.color, order: nextOrder++ });
+    }
+    return all
       .map((d) => ({
         division: d.slug,
         label: d.label,
@@ -54,6 +64,13 @@ export class Team {
   getRow(id: number): AgentRow {
     const row = this.store.agents.get(id);
     if (!row) throw new NotFoundError('Agent not found');
+    return row;
+  }
+
+  /** The row of an agent that has not been fired. */
+  private activeRow(id: number): AgentRow {
+    const row = this.getRow(id);
+    if (row.firedAt !== null) throw new ConflictError('Agent has been fired');
     return row;
   }
 
@@ -86,7 +103,7 @@ export class Team {
   }
 
   edit(id: number, b: EditAgentBody): HiredAgent {
-    this.getRow(id);
+    this.activeRow(id);
     const patch: Partial<AgentRow> = {};
     if (b.nickname !== undefined) patch.nickname = b.nickname;
     if (b.model !== undefined) patch.model = b.model;
@@ -97,7 +114,7 @@ export class Team {
   }
 
   fire(id: number): void {
-    this.getRow(id);
+    this.activeRow(id);
     const busy = this.store.tasks.list({ agentId: id, statuses: ['queued', 'working', 'waiting_for_you'], limit: 1 });
     if (busy.length > 0) throw new ConflictError('Agent has queued or active tasks');
     this.store.agents.update(id, { firedAt: this.now().toISOString() });
@@ -116,7 +133,7 @@ export class Team {
   }
 
   acceptPersonaUpdate(id: number): HiredAgent {
-    const row = this.getRow(id);
+    const row = this.activeRow(id);
     const latest = this.roster.get(row.rosterSlug);
     if (!latest) throw new NotFoundError('That agent is no longer in the roster');
     const updated = this.store.agents.update(id, { personaSnapshot: latest.persona, personaHash: sha256(latest.persona) });
