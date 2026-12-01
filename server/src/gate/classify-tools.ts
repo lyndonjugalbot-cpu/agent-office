@@ -1,4 +1,4 @@
-import { isInside, resolvePath } from './paths.js';
+import { isInside, resolvePaths } from './paths.js';
 import type { Classification, GateContext, ToolCall } from './types.js';
 
 const ask11 = (toolName: string, reason: string): Classification => ({
@@ -12,6 +12,24 @@ const ask11 = (toolName: string, reason: string): Classification => ({
 function staticPrefix(pattern: string): string {
   const i = pattern.search(/[*?[{]/);
   return i === -1 ? pattern : pattern.slice(0, i);
+}
+
+const blockedResult = (p: string): Classification => ({
+  decision: 'block',
+  rule: 1,
+  reason: "Agents can't access the app's own data or your Claude settings.",
+  summary: `Blocked: access to a protected folder: ${p}`,
+});
+
+function findBlocked(raws: string[], ctx: GateContext): string | undefined {
+  return raws.flatMap((r) => resolvePaths(r, ctx)).find((p) => ctx.blockedRoots.some((b) => isInside(p, b)));
+}
+
+function pathLikeValues(input: Record<string, unknown>): string[] {
+  return Object.entries(input)
+    .filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== '')
+    .filter(([k, v]) => /path|file|dir/i.test(k) || /^[/~]/.test(v))
+    .map(([, v]) => v);
 }
 
 /** Classify every tool except Bash (spec §8.1 rules 1-4 and 11). */
@@ -32,25 +50,23 @@ export function classifyTool(call: ToolCall, ctx: GateContext): Classification {
   } else if (toolName === n.glob || toolName === n.grep) {
     const v = input.path;
     if (v !== undefined && typeof v !== 'string') return ask11(toolName, 'Invalid path.');
-    raws = [v === undefined || v === '' ? ctx.cwd : v];
-    if (toolName === n.glob && typeof input.pattern === 'string' && /^[/~]/.test(input.pattern)) {
-      raws.push(staticPrefix(input.pattern));
+    const searchPath = v === undefined || v === '' ? ctx.cwd : v;
+    raws = [searchPath];
+    // Grep's `glob` param only filters within the search path, so it needs no check.
+    if (toolName === n.glob && typeof input.pattern === 'string') {
+      const prefix = staticPrefix(input.pattern);
+      if (prefix !== '') raws.push(/^[/~]/.test(prefix) ? prefix : `${searchPath}/${prefix}`);
     }
   } else {
-    return ask11(toolName, 'No rule covers this tool, so the owner decides.');
+    // Unknown tool (MCP, subagent, Bash passed here): path-like string inputs still hit rule 1.
+    const hit = findBlocked(pathLikeValues(input), ctx);
+    return hit !== undefined ? blockedResult(hit) : ask11(toolName, 'No rule covers this tool, so the owner decides.');
   }
 
-  const resolved = raws.map((r) => resolvePath(r, ctx));
+  const resolved = raws.flatMap((r) => resolvePaths(r, ctx));
 
-  const blocked = resolved.find((p) => ctx.blockedRoots.some((b) => isInside(p, b)));
-  if (blocked !== undefined) {
-    return {
-      decision: 'block',
-      rule: 1,
-      reason: "Agents can't access the app's own data or your Claude settings.",
-      summary: `Blocked: access to a protected folder: ${blocked}`,
-    };
-  }
+  const blocked = findBlocked(raws, ctx);
+  if (blocked !== undefined) return blockedResult(blocked);
 
   const outside = resolved.find((p) => !isInside(p, ctx.projectRoot));
   if (outside !== undefined) {
