@@ -66,7 +66,8 @@ export class Roster {
   private async run(mode: SyncMode): Promise<RosterStatus> {
     try {
       if (!existsSync(join(this.dir, '.git'))) {
-        if (!isAbsolute(this.dir) || dirname(this.dir) === this.dir) throw new Error(`Bad roster folder: ${this.dir}`);
+        // A trailing slash would make rmSync follow a symlinked roster folder and empty its target.
+        if (!isAbsolute(this.dir) || this.dir.endsWith('/') || dirname(this.dir) === this.dir) throw new Error(`Bad roster folder: ${this.dir}`);
         // Only ever the roster folder itself; rmSync unlinks a symlink rather than emptying its target.
         if (exists(this.dir)) rmSync(this.dir, { recursive: true, force: true });
         mkdirSync(dirname(this.dir), { recursive: true });

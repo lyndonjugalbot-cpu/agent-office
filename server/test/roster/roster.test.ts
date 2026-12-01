@@ -179,6 +179,17 @@ describe('Roster', () => {
     await roster.ensureCloned();
     expect(existsSync(join(outside, 'keep.txt'))).toBe(true);
   });
+  it('a roster dir with a trailing slash is refused, never emptied through a symlink', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'roster-keep-'));
+    writeFileSync(join(outside, 'keep.txt'), 'x');
+    symlinkSync(outside, dir);
+    const r = new Roster({ dir: `${dir}/`, url: URL, git });
+    const st = await r.ensureCloned();
+    expect(st.available).toBe(false);
+    expect(st.error).toMatch(/Bad roster folder/);
+    expect(gitCalls).toEqual([]);
+    expect(existsSync(join(outside, 'keep.txt'))).toBe(true);
+  });
   it('concurrent updates share one git run', async () => {
     await roster.ensureCloned();
     gitCalls.length = 0;
