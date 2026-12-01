@@ -102,8 +102,9 @@ export class Runner {
   async run(r: RunRequest): Promise<RunOutcome> {
     if (!isDir(r.project.folderPath)) return { status: 'failed', costUsd: 0, error: FOLDER_NOT_FOUND };
     const outcome = await this.runInFolder(r);
-    // A folder that went away mid-run explains the failure (or stop) better than whatever error it caused.
-    if ((outcome.status === 'failed' || outcome.status === 'stopped') && !isDir(r.project.folderPath)) {
+    // A folder that went away mid-run explains a failure better than whatever error it caused. A stop stays a stop
+    // (the owner's Stop stays stopped, a shutdown stays interrupted).
+    if (outcome.status === 'failed' && !isDir(r.project.folderPath)) {
       return { status: 'failed', costUsd: outcome.costUsd, error: FOLDER_NOT_FOUND };
     }
     return outcome;

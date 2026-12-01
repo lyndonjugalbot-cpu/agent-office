@@ -265,13 +265,13 @@ describe('Runner fix round 1', () => {
     };
     expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0.2, error: 'Project folder not found.' });
   });
-  it('M12: so does a stopped run whose folder has gone', async () => {
+  it('M12 (round 2): a stopped run stays stopped even when its folder has gone', async () => {
     build([[{ waitForAbort: true }]]);
     const p = runner.run(req);
     await new Promise((r) => setTimeout(r, 5));
     rmSync(project.folderPath, { recursive: true });
     runner.stop(task.id);
-    expect(await p).toEqual({ status: 'failed', costUsd: 0, error: 'Project folder not found.' });
+    expect(await p).toEqual({ status: 'stopped', costUsd: 0, error: null });
   });
   it('M12: a done run is left alone even if the folder has gone', async () => {
     build([[]]);

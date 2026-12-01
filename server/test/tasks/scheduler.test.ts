@@ -490,6 +490,16 @@ describe('TaskScheduler', () => {
     expect(status(t2.id)).toBe('queued');
   });
 
+  it('round 2: a shutdown stays interrupted even when the project folder has gone', async () => {
+    const t = sched.create(body(0));
+    expect(status(t.id)).toBe('working');
+    rmSync(folder, { recursive: true });
+    sched.stopAll();
+    await settle();
+    expect(sched.view(t.id)).toMatchObject({ status: 'interrupted', error: null });
+    mkdirSync(folder);
+  });
+
   it('round 2: a throw after an is_error 401 result pauses the queue as a rejected key', async () => {
     build([[]]);
     engine.run = async function* () {
