@@ -157,9 +157,10 @@ export function openStore(file: string): Store {
           conds.push(`status IN (${o.statuses.map(() => '?').join(',')})`);
           args.push(...o.statuses);
         }
-        let tail = 'ORDER BY id';
-        if (o.limit !== undefined) { tail += ' LIMIT ?'; args.push(o.limit); }
-        return listWhere(taskT, 'tasks', conds, args, tail);
+        // With a limit, the newest n tasks, still returned in ascending id order (as events.list).
+        if (o.limit === undefined) return listWhere(taskT, 'tasks', conds, args, 'ORDER BY id');
+        args.push(o.limit);
+        return listWhere(taskT, 'tasks', conds, args, 'ORDER BY id DESC LIMIT ?').reverse();
       },
     },
     events: {

@@ -105,6 +105,12 @@ describe('tasks', () => {
     expect(s.tasks.list({ projectId: 1, agentId: 1, limit: 1 })).toHaveLength(1);
     expect(s.tasks.list({ projectId: 2 })).toEqual([]);
   });
+  it('list limit takes the newest tasks, ascending', () => {
+    s.tasks.insert(task());
+    s.tasks.insert(task());
+    expect(s.tasks.list({ limit: 2 }).map((x) => x.id)).toEqual([3, 4]);
+    expect(s.tasks.list({ limit: 10 }).map((x) => x.id)).toEqual([1, 2, 3, 4]);
+  });
 });
 
 describe('events', () => {
