@@ -35,6 +35,8 @@ function migrate(db: Db): void {
 function table<Row extends { id: number }>(
   db: Db,
   name: string,
+  /** What a row is called in the owner's words, for "… not found". */
+  label: string,
   cols: string[],
   fromDb: (r: Rec) => Row = (r) => r as unknown as Row,
   toDb: (r: Rec) => Rec = (r) => r,
@@ -62,7 +64,7 @@ function table<Row extends { id: number }>(
       return get(Number(res.lastInsertRowid))!;
     },
     update(id: number, patch: Rec): Row {
-      if (!get(id)) throw new NotFoundError(`${name} ${id} not found`);
+      if (!get(id)) throw new NotFoundError(`${label} not found`);
       const { keys, values } = prep(patch);
       if (keys.length) db.prepare(`UPDATE ${name} SET ${keys.map((k) => `${snake(k)} = ?`).join(',')} WHERE id = ?`).run(...values, id);
       return get(id)!;
@@ -76,18 +78,19 @@ export function openStore(file: string): Store {
   db.pragma('foreign_keys = ON');
   migrate(db);
 
-  const agentT = table<AgentRow>(db, 'hired_agents', [
+  const agentT = table<AgentRow>(db, 'hired_agents', 'Agent', [
     'rosterSlug', 'division', 'nickname', 'emoji', 'color', 'model', 'personaSnapshot', 'personaHash',
     'extraInstructions', 'deskIndex', 'hiredAt', 'firedAt',
   ]);
-  const projectT = table<ProjectRow>(db, 'projects', ['name', 'folderPath', 'brief', 'createdAt']);
-  const taskT = table<TaskRow>(db, 'tasks', [
+  const projectT = table<ProjectRow>(db, 'projects', 'Project', ['name', 'folderPath', 'brief', 'createdAt']);
+  const taskT = table<TaskRow>(db, 'tasks', 'Task', [
     'projectId', 'agentId', 'instructions', 'status', 'budgetUsd', 'costUsd', 'sessionId', 'error',
     'createdAt', 'startedAt', 'finishedAt', 'nextPrompt', 'sessionCostUsd',
   ]);
   const approvalT = table<Approval>(
     db,
     'approvals',
+    'Approval',
     ['taskId', 'toolName', 'inputJson', 'summary', 'rule', 'status', 'note', 'createdAt', 'resolvedAt'],
     (r) => {
       const { inputJson, ...rest } = r;
@@ -183,7 +186,7 @@ export function openStore(file: string): Store {
       insert: (a) => approvalT.insert(a),
       get: (id) => approvalT.get(id),
       resolve: (id, status, note, at) => {
-        if (!approvalT.get(id)) throw new NotFoundError(`approval ${id} not found`);
+        if (!approvalT.get(id)) throw new NotFoundError('Approval not found');
         const res = db.prepare("UPDATE approvals SET status = ?, note = ?, resolved_at = ? WHERE id = ? AND status = 'pending'").run(status, note, at, id);
         if (res.changes === 0) throw new ConflictError('Approval already resolved');
         return approvalT.get(id)!;

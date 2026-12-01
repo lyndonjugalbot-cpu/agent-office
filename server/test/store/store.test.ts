@@ -67,6 +67,15 @@ describe('migrations', () => {
   });
 });
 
+describe('M10: friendly not-found messages', () => {
+  it('name the thing, not the table or id', () => {
+    expect(() => s.agents.update(99, { nickname: 'x' })).toThrow(new NotFoundError('Agent not found'));
+    expect(() => s.projects.update(99, { name: 'x' })).toThrow(new NotFoundError('Project not found'));
+    expect(() => s.tasks.update(99, { status: 'working' })).toThrow(new NotFoundError('Task not found'));
+    expect(() => s.approvals.resolve(99, 'approved', null, 'x')).toThrow(new NotFoundError('Approval not found'));
+  });
+});
+
 describe('settings', () => {
   it('get/set/overwrite', () => {
     expect(s.settings.get('a')).toBeNull();
