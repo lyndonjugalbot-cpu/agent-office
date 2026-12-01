@@ -32,7 +32,10 @@ export class TaskScheduler {
   /** Tasks whose run is in flight (status working or waiting_for_you), by task id -> agent id. */
   private active = new Map<number, number>();
   private readonly now: () => Date;
-  /** Set after the API key was rejected: queued tasks wait until kick() (a new key was saved). */
+  /**
+   * Set after the API key was rejected: queued tasks wait until apiKeyChanged() (a new key was saved). Nothing else
+   * lifts it, not even a run that ends `done`: the settings' rejected flag stays the source of truth.
+   */
   private paused = false;
   /** Set by stopAll() at shutdown: nothing new starts again in this process. */
   private halted = false;
@@ -268,7 +271,6 @@ export class TaskScheduler {
         });
         this.changed(taskId);
       }
-      if (outcome.status === 'done') this.paused = false; // the key evidently works
       if (outcome.error === API_KEY_REJECTED_MESSAGE) {
         this.paused = true;
         this.d.onApiKeyRejected?.();

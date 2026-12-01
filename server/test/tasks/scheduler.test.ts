@@ -442,7 +442,7 @@ describe('TaskScheduler', () => {
     expect(status(t2.id)).toBe('working');
   });
 
-  it('a successful run clears the key-rejection pause', async () => {
+  it('M2: a successful run does not lift the key-rejection pause; only apiKeyChanged() does', async () => {
     concurrency = 2;
     let finishT2: (o: { status: 'done'; costUsd: number; error: null }) => void = () => {};
     vi.spyOn(runner, 'run')
@@ -454,8 +454,11 @@ describe('TaskScheduler', () => {
     await vi.waitFor(() => expect(status(t1.id)).toBe('failed'));
     expect(status(t3.id)).toBe('queued');
     finishT2({ status: 'done', costUsd: 0.1, error: null });
-    await vi.waitFor(() => expect(status(t3.id)).toBe('working'));
-    expect(status(t2.id)).toBe('done');
+    await vi.waitFor(() => expect(status(t2.id)).toBe('done'));
+    await settle();
+    expect(status(t3.id)).toBe('queued');
+    sched.apiKeyChanged();
+    expect(status(t3.id)).toBe('working');
   });
 
   it('cost is added on a stopped or failed outcome that reports cost', async () => {
