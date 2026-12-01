@@ -32,6 +32,8 @@ const JS_INSTALL = new Set([
   'cit', 'link',
 ]);
 const DOWNLOAD_RUN = new Set(['npx', 'bunx', 'pnpx', 'uvx']);
+/** npm subcommands that take a script name, so a later `x` is not `npm x` (exec). */
+const NPM_SCRIPT_RUNNERS = new Set(['run', 'run-script', 'rum', 'urn', 'test', 't', 'tst', 'start', 'stop', 'restart']);
 const GH_READ = new Set(['view', 'list', 'status', 'diff', 'checks']);
 const GH_API_WRITE = /^(-X|-f|-F|--method|--field|--raw-field|--input)/;
 const GIT_ARG_FLAGS = new Set(['-C', '--git-dir', '--work-tree', '--namespace', '--super-prefix']);
@@ -155,6 +157,19 @@ function candidatesOf(s: string, forced: boolean, bad: () => void): string[] {
   if (m) return valueCands(s.slice(m[0].length), bad);
   out.push(...valueCands(s, bad));
   if (forced && fileUrlPath(s) === undefined && !out.includes(s)) out.push(s);
+  return out;
+}
+
+/**
+ * Paths hidden behind a `:` (docker -v src:dst, PATH-style lists, rsync host:path): each part of the word and of
+ * its candidates. These are only checked against blocked roots (rule 1); the whole word keeps its usual checks.
+ */
+function colonParts(s: string, cands: string[]): string[] {
+  const out: string[] = [];
+  for (const c of [s, ...cands]) {
+    if (!c.includes(':')) continue;
+    for (const part of c.split(':')) if (part !== '') out.push(...valueCands(part, () => {}));
+  }
   return out;
 }
 
@@ -314,8 +329,10 @@ function analyze(ws: string[], sig: Signals, nested: boolean, piped = false): vo
   } else if (base === 'git') analyzeGit(args, sig);
   else if (base === 'gh') analyzeGh(args, sig);
   else if (JS_PMS.has(base)) {
+    const x = args.indexOf('x');
     if (args.some((a) => JS_INSTALL.has(a)) || ((base === 'npm' || base === 'pnpm') && args.includes('exec')) ||
-      (base === 'bun' && args.includes('x'))) sig.r7 = true;
+      (base === 'bun' && x !== -1) ||
+      (base === 'npm' && x !== -1 && !args.slice(0, x).some((a) => NPM_SCRIPT_RUNNERS.has(a)))) sig.r7 = true;
     if (base === 'yarn' && !args.some((a) => !a.startsWith('-'))) sig.r7 = true;
     if (args.includes('publish')) sig.r8 = true;
   } else if (DOWNLOAD_RUN.has(base) || base === 'brew') sig.r7 = true;
@@ -325,17 +342,22 @@ function analyze(ws: string[], sig: Signals, nested: boolean, piped = false): vo
     const m = args.indexOf('-m');
     if (m !== -1 && /^pip[\d.]*$/.test(args[m + 1] ?? '') && args.includes('install')) sig.r7 = true;
   } else if (base === 'deno') {
-    if (args.includes('install') || args.some((a) => a.startsWith('npm:') || a.startsWith('jsr:'))) sig.r7 = true;
+    if (args.includes('install') || args.some((a) => /^(npm:|jsr:|https?:\/\/)/i.test(a))) sig.r7 = true;
   } else if (base === 'pipx') {
     if (args.some((a) => a === 'install' || a === 'run')) sig.r7 = true;
   } else if (base === 'uv') {
     if (args.some((a) => a === 'add' || a === 'sync' || a === 'install')) sig.r7 = true;
+    const tool = args.indexOf('tool');
+    if (tool !== -1 && args.slice(tool + 1).includes('run')) sig.r7 = true;
   } else if (base === 'poetry') {
     if (args.some((a) => a === 'add' || a === 'install')) sig.r7 = true;
   } else if (base === 'gem' || base === 'cargo') {
     if (args.includes('install')) sig.r7 = true;
   } else if (base === 'go') {
     if (args.some((a) => a === 'install' || a === 'get')) sig.r7 = true;
+    // go run pkg@version downloads and builds a module.
+    const run = args.indexOf('run');
+    if (run !== -1 && args.slice(run + 1).some((a) => !a.startsWith('-') && a.includes('@'))) sig.r7 = true;
   }
 }
 
@@ -372,6 +394,12 @@ function analyzeGit(args: string[], sig: Signals): void {
 
 function analyzeGh(args: string[], sig: Signals): void {
   const positional = args.filter((a) => !a.startsWith('-'));
+  if (positional[0] === 'auth') {
+    if (positional[1] === 'token' || (positional[1] === 'status' && args.some((a) => a.startsWith('--show-token') || /^-[A-Za-z]*t[A-Za-z]*$/.test(a)))) {
+      sig.r5 ??= 'This gh auth command prints a credential.';
+      return;
+    }
+  }
   if (positional[0] === 'api') {
     if (args.some((a) => GH_API_WRITE.test(a))) sig.r8 = true;
     return;
@@ -390,6 +418,7 @@ function processCommand(
 ): void {
   const cwds = state.cwds;
   const raws: string[] = [];
+  const blockOnly: string[] = [];
   const expandInto = (pattern: string) => {
     const segs = pattern.split('/');
     const first = segs.findIndex((s) => /[*?[{]/.test(s));
@@ -415,6 +444,7 @@ function processCommand(
       sig.r5 ??= 'A file: URL with a remote host or bad escapes cannot be checked.';
     });
     raws.push(...cands);
+    blockOnly.push(...colonParts(w.s, cands));
     if (BRACE_EXPANSION.test(w.s) && (cands.length > 0 || w.s.includes('..'))) sig.r5 ??= 'A brace expansion cannot be checked.';
     if (cands.length === 0 && !w.s.startsWith('-') && w.s !== '' && !w.s.includes('\0')) {
       for (const cwd of cwds) if (isSymlink(path.join(cwd, w.s))) raws.push(w.s);
@@ -455,6 +485,7 @@ function processCommand(
       sig.blocked ??= firstBlocked(res, ctx);
       if (res.some((p) => !isInside(p, ctx.projectRoot))) sig.r9 = true;
     }
+    for (const raw of blockOnly) sig.blocked ??= firstBlocked(resolvePaths(raw, { cwd, home: ctx.home }), ctx);
   }
 
   if (cdNoArg || cdTarget !== undefined) {
