@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,7 +101,12 @@ describe('Roster', () => {
     git = async (args) => {
       gitCalls.push(args);
       if (failGit) throw new Error('network down');
-      if (args[0] === 'clone') cpSync(FIX, args[args.length - 1]!, { recursive: true });
+      if (args[0] === 'clone') {
+        const dest = args[args.length - 1]!;
+        if (existsSync(dest)) throw new Error(`destination path '${dest}' already exists`);
+        cpSync(FIX, dest, { recursive: true });
+        mkdirSync(join(dest, '.git'));
+      }
     };
     roster = new Roster({ dir, url: URL, git, now: () => new Date('2026-11-30T00:00:00.000Z') });
   });
@@ -141,18 +147,63 @@ describe('Roster', () => {
     expect(st.error).toMatch(/network down/);
   });
   it('malformed divisions.json reports error and unavailable', async () => {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(dir, '.git'), { recursive: true });
     writeFileSync(join(dir, 'divisions.json'), 'garbage');
     const st = await roster.ensureCloned();
     expect(st.available).toBe(false);
     expect(st.error).toMatch(/divisions\.json/);
     expect(existsSync(dir)).toBe(true);
   });
+  it('an offline first run is fixed by a later update, which clones', async () => {
+    failGit = true;
+    expect((await roster.ensureCloned()).available).toBe(false);
+    failGit = false;
+    gitCalls.length = 0;
+    const st = await roster.update();
+    expect(gitCalls).toEqual([['clone', '--depth', '1', URL, dir]]);
+    expect(st).toMatchObject({ available: true, error: null });
+    expect(roster.list().length).toBeGreaterThan(0);
+  });
+  it('an existing folder without .git is replaced by a clone', async () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'stale.txt'), 'x');
+    const st = await roster.ensureCloned();
+    expect(gitCalls[0]?.[0]).toBe('clone');
+    expect(st.available).toBe(true);
+    expect(existsSync(join(dir, 'stale.txt'))).toBe(false);
+  });
+  it('a roster dir that is a symlink is unlinked, never emptied through', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'roster-keep-'));
+    writeFileSync(join(outside, 'keep.txt'), 'x');
+    symlinkSync(outside, dir);
+    await roster.ensureCloned();
+    expect(existsSync(join(outside, 'keep.txt'))).toBe(true);
+  });
+  it('concurrent updates share one git run', async () => {
+    await roster.ensureCloned();
+    gitCalls.length = 0;
+    const [a, b] = await Promise.all([roster.update(), roster.update()]);
+    expect(gitCalls).toEqual([['pull', '--ff-only']]);
+    expect(a).toEqual(b);
+  });
+  it('an update during the first clone runs after it', async () => {
+    const first = roster.ensureCloned();
+    const second = roster.update();
+    await Promise.all([first, second]);
+    expect(gitCalls).toEqual([['clone', '--depth', '1', URL, dir], ['pull', '--ff-only']]);
+  });
 });
 
 describe('execGit', () => {
-  it('rejects non-https URLs before running git', async () => {
-    await expect(execGit(['clone', '--depth', '1', 'file:///etc', '/tmp/x'])).rejects.toThrow(/https/);
-    await expect(execGit(['clone', '--depth', '1', '--upload-pack=x', '/tmp/x'])).rejects.toThrow(/https/);
+  it('rejects URLs other than https:// and file:// before running git', async () => {
+    for (const url of ['ssh://host/x', 'git@host:a/b', 'ext::sh -c x', '-u x', '--upload-pack=x', 'http://host/x', '/tmp/repo']) {
+      await expect(execGit(['clone', '--depth', '1', url, '/tmp/x'])).rejects.toThrow(/https/);
+    }
+  });
+  it('accepts a file:// URL', async () => {
+    const t = mkdtempSync(join(tmpdir(), 'roster-git-'));
+    execFileSync('git', ['init', '-q', join(t, 'src')]);
+    await execGit(['clone', '--depth', '1', `file://${join(t, 'src')}`, join(t, 'dest')]);
+    expect(existsSync(join(t, 'dest', '.git'))).toBe(true);
   });
 });
