@@ -129,7 +129,7 @@ export class Runner {
             this.emit(task.id, 'said', m.text);
             break;
           case 'tool_use': {
-            const summary = summarizeToolUse(m.toolName, m.input, [project.folderPath, ctx.projectRoot], d.findings.toolNames);
+            const summary = this.redact(summarizeToolUse(m.toolName, m.input, [project.folderPath, ctx.projectRoot], d.findings.toolNames));
             this.actions.set(task.id, summary);
             this.emit(task.id, 'action', summary, { toolName: m.toolName, toolUseId: m.id });
             this.notifyChanged(task.id);
@@ -153,10 +153,9 @@ export class Runner {
       return { status: 'failed', costUsd, error: subtype ?? 'The agent ended without a result.' };
     } catch (err) {
       if ((err as { name?: unknown } | null)?.name === 'AbortError' || controller.signal.aborted) {
-        d.approvals.cancelForTask(task.id);
-        return { status: 'stopped', costUsd, error: null };
+        return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally
       }
-      return { status: 'failed', costUsd, error: explainError(err) || 'The agent stopped with an unexpected error.' };
+      return { status: 'failed', costUsd, error: this.redact(explainError(err)) || 'The agent stopped with an unexpected error.' };
     } finally {
       controller.abort();
       d.approvals.cancelForTask(task.id);

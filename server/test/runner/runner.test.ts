@@ -132,7 +132,7 @@ describe('Runner', () => {
     await new Promise((r) => setTimeout(r, 5));
     runner.stop(task.id);
     expect(await p).toEqual({ status: 'stopped', costUsd: 0, error: null });
-    expect(calls).toContain(task.id);
+    expect(calls).toEqual([task.id]);
     expect((await runner.run(req)).status).toBe('done');
   });
 
@@ -243,6 +243,13 @@ describe('Runner fix round 1', () => {
     const all = JSON.stringify(store.events.list(task.id)) + JSON.stringify(emitted);
     expect(all).not.toContain('sk-test');
     expect(store.events.list(task.id)[0]!.summary).toBe('my key is [redacted] ok');
+  });
+  it('M5: the current action and the outcome error are redacted too', async () => {
+    let during: string | null = null;
+    bus.subscribe((e) => { if (e.type === 'task.event' && e.event.kind === 'action') during = runner.currentAction(task.id); });
+    const out = await runFake([{ tool: 'Glob', input: { pattern: 'sk-test' } }, { throw: 'bad key sk-test' }]);
+    expect(during).toBe('Searched files for “[redacted]”');
+    expect(out.error).not.toContain('sk-test');
   });
   it('M8: action and action_failed carry the tool use id', async () => {
     await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { tool: 'Read', input: { file_path: join(home, '.claude.json') } }, { result: { costUsd: 0 } }]);
