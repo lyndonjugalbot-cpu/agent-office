@@ -86,6 +86,24 @@ describe('Projects', () => {
     expect(projects.edit(p.id, { name: 'q', folderPath: other, brief: 'z' })).toMatchObject({ name: 'q', folderPath: other, brief: 'z' });
     expect(projects.edit(p.id, { brief: 'only' }).folderPath).toBe(other);
   });
+  it('a blocked root that does not exist yet still rejects the home folder', () => {
+    const p2 = new Projects({
+      store: openStore(':memory:'),
+      events: new EventBus(),
+      git: async () => {},
+      blockedRoots: [join(home, '.not-yet')],
+      home,
+    });
+    expect(() => p2.create({ name: 'p', folderPath: home, brief: '' })).toThrow(BLOCKED_MSG);
+    expect(p2.create({ name: 'p', folderPath: dir, brief: '' }).folderPath).toBe(dir);
+  });
+  it('edit that changes only the folder to a symlink of home is rejected', () => {
+    const p = projects.create({ name: 'p', folderPath: dir, brief: '' });
+    const link = join(tmp, 'home-link');
+    symlinkSync(home, link);
+    expect(() => projects.edit(p.id, { folderPath: link })).toThrow(BLOCKED_MSG);
+    expect(projects.get(p.id).folderPath).toBe(dir);
+  });
   it('get throws NotFoundError', () => {
     expect(() => projects.get(9)).toThrow(NotFoundError);
     expect(() => projects.edit(9, { name: 'x' })).toThrow(NotFoundError);
