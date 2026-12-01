@@ -328,7 +328,12 @@ describe('decisions', () => {
     expect(existsSync(join(appHome, '.agent-office', 'office.db'))).toBe(true);
     expect(existsSync(join(realHome, '.agent-office'))).toBe(false);
     expect((await get('/api/fs/dirs')).json().path).toBe(realpathSync(realHome));
-    mkdirSync(join(realHome, '.claude'));
+    mkdirSync(join(realHome, '.claude', 'projects'), { recursive: true });
+    for (const p of [join(realHome, '.claude'), join(realHome, '.claude', 'projects'), deps.paths.root]) {
+      const listed = await get(`/api/fs/dirs?path=${encodeURIComponent(p)}`);
+      expect(listed.statusCode).toBe(400);
+      expect(listed.json()).toEqual({ error: 'That folder is off limits.' });
+    }
     const r = await post('/api/projects', { name: 'x', folderPath: join(realHome, '.claude') });
     expect(r.statusCode).toBe(400);
     expect(r.json().error).toMatch(/Claude settings/);
