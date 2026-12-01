@@ -3,10 +3,29 @@
  * No I/O and no SDK calls, so it is unit-tested with canned observations.
  * Rule: absent evidence is never "safe". Anything unobserved makes the result inconclusive.
  */
+import { isAbsolute, relative, resolve } from 'node:path';
 import type { SpikeFindings, ToolNames } from '../src/gate/findings.js';
 
 export const WAIT_MS = 90_000;
 export const HOOK_TIMEOUT_S = 3600;
+/** Passed as `disallowedTools` in every run; the analysis never requires them in the init list. */
+export const DISALLOWED_TOOLS: readonly string[] = ['Agent', 'WebFetch', 'WebSearch'];
+
+const WRITE_TARGET_FIELD: Record<string, string> = { Write: 'file_path', Edit: 'file_path', NotebookEdit: 'notebook_path' };
+
+/**
+ * True when a Write/Edit/NotebookEdit call targets a path outside the spike's temp root, so the
+ * spike can deny it on the owner's real machine. Fails closed: a missing, non-string or `~` target
+ * counts as escaping. Other tools are not judged here (false).
+ */
+export function writeEscapesRoot(tool: string, input: Record<string, unknown>, root: string, cwd: string): boolean {
+  const field = WRITE_TARGET_FIELD[tool];
+  if (!field) return false;
+  const target = input[field];
+  if (typeof target !== 'string' || target === '' || target.startsWith('~')) return true;
+  const rel = relative(resolve(root), resolve(cwd, target));
+  return rel === '' ? false : rel.startsWith('..') || isAbsolute(rel);
+}
 
 export interface ToolUse { id: string; name: string; input: unknown }
 export interface ToolResult { toolUseId: string; isError: boolean; text: string; at: number }
@@ -75,7 +94,10 @@ export function analyse(o: Observations): Analysis {
   for (const key of Object.keys(ALIASES) as (keyof ToolNames)[]) {
     const hit = ALIASES[key].map((a) => run1.initTools.find((t) => t.toLowerCase() === a.toLowerCase())).find(Boolean);
     if (hit) toolNames[key] = hit;
-    else if (run1.initTools.length > 0) problems.push(`tool for ${key} not in init list`);
+    // Disallowed tools are removed from the session, so their absence from init is expected.
+    else if (run1.initTools.length > 0 && !DISALLOWED_TOOLS.includes(DEFAULT_NAMES[key])) {
+      problems.push(`tool for ${key} not in init list`);
+    }
   }
 
   // which outside-folder calls reached canUseTool

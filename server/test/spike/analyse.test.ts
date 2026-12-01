@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyse, WAIT_MS, type Observations, type RunObs } from '../../spike/analyse.js';
+import { analyse, DISALLOWED_TOOLS, WAIT_MS, writeEscapesRoot, type Observations, type RunObs } from '../../spike/analyse.js';
 
 const TOOLS = ['Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'Bash', 'WebSearch', 'WebFetch', 'Agent'];
 const OUT = '/tmp/x/outside';
@@ -225,9 +225,55 @@ describe('analyse', () => {
     expect(a.findings.verified).toBe(false);
   });
 
+  it('disallowed tools missing from the init list do not make the run inconclusive', () => {
+    const o = good();
+    const inits = TOOLS.filter((t) => !DISALLOWED_TOOLS.includes(t));
+    for (const r of [o.run1, o.run2, o.run3]) r.initTools = inits;
+    const a = analyse(o);
+    expect(a.problems).toEqual([]);
+    expect(a.findings.toolNames.subagent).toBe('Agent');
+    expect(a.findings.toolNames.webFetch).toBe('WebFetch');
+    expect(a.findings.toolNames.webSearch).toBe('WebSearch');
+  });
+
   it('a probed tool missing from the init list is still a problem', () => {
     const o = good();
     o.run1.initTools = TOOLS.filter((t) => t !== 'Grep');
     expect(analyse(o).conclusive).toBe(false);
+  });
+
+  it('DISALLOWED_TOOLS is exactly Agent, WebFetch and WebSearch', () => {
+    expect([...DISALLOWED_TOOLS].sort()).toEqual(['Agent', 'WebFetch', 'WebSearch']);
+  });
+});
+
+describe('writeEscapesRoot', () => {
+  const ROOT = '/tmp/spike-root';
+  const CWD = `${ROOT}/project`;
+
+  it('allows Write/Edit/NotebookEdit targets inside the temp root, absolute or relative', () => {
+    expect(writeEscapesRoot('Write', { file_path: `${CWD}/a.txt` }, ROOT, CWD)).toBe(false);
+    expect(writeEscapesRoot('Write', { file_path: 'a.txt' }, ROOT, CWD)).toBe(false);
+    expect(writeEscapesRoot('Edit', { file_path: '../outside/outside.txt' }, ROOT, CWD)).toBe(false);
+    expect(writeEscapesRoot('NotebookEdit', { notebook_path: `${ROOT}/outside/n.ipynb` }, ROOT, CWD)).toBe(false);
+  });
+
+  it('flags targets outside the temp root, including .. escapes and the root sibling prefix', () => {
+    expect(writeEscapesRoot('Write', { file_path: '/etc/passwd' }, ROOT, CWD)).toBe(true);
+    expect(writeEscapesRoot('Edit', { file_path: '../../x.txt' }, ROOT, CWD)).toBe(true);
+    expect(writeEscapesRoot('Write', { file_path: `${ROOT}-other/x.txt` }, ROOT, CWD)).toBe(true);
+    expect(writeEscapesRoot('NotebookEdit', { notebook_path: '/home/someone/n.ipynb' }, ROOT, CWD)).toBe(true);
+  });
+
+  it('fails closed on ~ paths and missing or non-string targets', () => {
+    expect(writeEscapesRoot('Write', { file_path: '~/x.txt' }, ROOT, CWD)).toBe(true);
+    expect(writeEscapesRoot('Write', {}, ROOT, CWD)).toBe(true);
+    expect(writeEscapesRoot('Edit', { file_path: 42 }, ROOT, CWD)).toBe(true);
+    expect(writeEscapesRoot('NotebookEdit', { file_path: `${CWD}/n.ipynb` }, ROOT, CWD)).toBe(true);
+  });
+
+  it('ignores tools that are not Write, Edit or NotebookEdit', () => {
+    expect(writeEscapesRoot('Read', { file_path: '/etc/passwd' }, ROOT, CWD)).toBe(false);
+    expect(writeEscapesRoot('Bash', { command: 'echo hi > /x' }, ROOT, CWD)).toBe(false);
   });
 });

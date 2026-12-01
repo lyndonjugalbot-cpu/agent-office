@@ -15,7 +15,16 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, w
 import { homedir, tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { analyse, runComplete, HOOK_TIMEOUT_S, WAIT_MS, type Call, type RunObs } from './analyse.js';
+import {
+  analyse,
+  runComplete,
+  writeEscapesRoot,
+  DISALLOWED_TOOLS,
+  HOOK_TIMEOUT_S,
+  WAIT_MS,
+  type Call,
+  type RunObs,
+} from './analyse.js';
 
 const apiKey = process.env.ANTHROPIC_API_KEY;
 if (!apiKey) {
@@ -52,6 +61,7 @@ function baseOptions(): Options {
     settingSources: [],
     strictMcpConfig: true,
     permissionMode: 'default',
+    disallowedTools: [...DISALLOWED_TOOLS],
     sandbox,
     env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
   };
@@ -69,7 +79,12 @@ async function runQuery(prompt: string, extra: Partial<Options>, hook?: HookCall
     return hook ? hook(input, toolUseID, opts) : {};
   };
   const loggingCanUse: CanUseTool = async (tool, input, opts) => {
+    // Record first: reaching canUseTool is the evidence, whatever the decision.
     run.canUseToolCalls.push({ toolUseId: opts.toolUseID, tool, input, at: Date.now() });
+    // This runs on the owner's real machine: never let a file write land outside the temp root.
+    if (writeEscapesRoot(tool, input, root, project)) {
+      return { behavior: 'deny', message: 'spike guard: writes outside the temp folder are refused' };
+    }
     return canUse ? canUse(tool, input, opts) : { behavior: 'allow', updatedInput: input };
   };
   const options: Options = {
