@@ -254,6 +254,33 @@ describe('Runner fix round 1', () => {
     };
     expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'The operation was aborted' });
   });
+  it('M12: a run that fails after the project folder vanished says so, keeping its cost', async () => {
+    build([[{ result: { costUsd: 0.2 } }, { throw: 'ENOENT: no such file or directory, uv_cwd' }]]);
+    const orig = engine.run.bind(engine);
+    engine.run = async function* (p) {
+      for await (const m of orig(p)) {
+        if (m.kind === 'result') rmSync(project.folderPath, { recursive: true });
+        yield m;
+      }
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0.2, error: 'Project folder not found.' });
+  });
+  it('M12: so does a stopped run whose folder has gone', async () => {
+    build([[{ waitForAbort: true }]]);
+    const p = runner.run(req);
+    await new Promise((r) => setTimeout(r, 5));
+    rmSync(project.folderPath, { recursive: true });
+    runner.stop(task.id);
+    expect(await p).toEqual({ status: 'failed', costUsd: 0, error: 'Project folder not found.' });
+  });
+  it('M12: a done run is left alone even if the folder has gone', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      rmSync(project.folderPath, { recursive: true });
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect((await runner.run(req)).status).toBe('done');
+  });
   it('I2: a throwing onTaskChanged never fails the run', async () => {
     onChanged = () => { throw new Error('ui down'); };
     const o = await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { result: { costUsd: 0 } }]);

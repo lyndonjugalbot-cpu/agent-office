@@ -34,6 +34,8 @@ export function hasBudgetLeft(budgetUsd: number, costUsd: number): boolean {
   return Math.round((budgetUsd - costUsd) * 1e6) / 1e6 >= MIN_BUDGET_LEFT_USD;
 }
 
+const FOLDER_NOT_FOUND = 'Project folder not found.';
+
 const isDir = (p: string): boolean => {
   try {
     return statSync(p).isDirectory();
@@ -98,9 +100,18 @@ export class Runner {
   }
 
   async run(r: RunRequest): Promise<RunOutcome> {
+    if (!isDir(r.project.folderPath)) return { status: 'failed', costUsd: 0, error: FOLDER_NOT_FOUND };
+    const outcome = await this.runInFolder(r);
+    // A folder that went away mid-run explains the failure (or stop) better than whatever error it caused.
+    if ((outcome.status === 'failed' || outcome.status === 'stopped') && !isDir(r.project.folderPath)) {
+      return { status: 'failed', costUsd: outcome.costUsd, error: FOLDER_NOT_FOUND };
+    }
+    return outcome;
+  }
+
+  private async runInFolder(r: RunRequest): Promise<RunOutcome> {
     const { task, agent, project } = r;
     const d = this.d;
-    if (!isDir(project.folderPath)) return { status: 'failed', costUsd: 0, error: 'Project folder not found.' };
 
     const remaining = task.budgetUsd - task.costUsd;
     if (!hasBudgetLeft(task.budgetUsd, task.costUsd)) return { status: 'budget_reached', costUsd: 0, error: null };
