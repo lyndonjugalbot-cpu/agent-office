@@ -1,3 +1,4 @@
+import { blockedResult, firstBlocked } from './blocked.js';
 import { isInside, resolvePaths } from './paths.js';
 import type { Classification, GateContext, ToolCall } from './types.js';
 
@@ -14,15 +15,8 @@ function staticPrefix(pattern: string): string {
   return i === -1 ? pattern : pattern.slice(0, i);
 }
 
-const blockedResult = (p: string): Classification => ({
-  decision: 'block',
-  rule: 1,
-  reason: "Agents can't access the app's own data or your Claude settings.",
-  summary: `Blocked: access to a protected folder: ${p}`,
-});
-
 function findBlocked(raws: string[], ctx: GateContext): string | undefined {
-  return raws.flatMap((r) => resolvePaths(r, ctx)).find((p) => ctx.blockedRoots.some((b) => isInside(p, b)));
+  return firstBlocked(raws.flatMap((r) => resolvePaths(r, ctx)), ctx);
 }
 
 function pathLikeValues(input: Record<string, unknown>): string[] {

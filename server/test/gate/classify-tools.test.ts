@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
+import { makeGateFixture } from './fixture.js';
 import { classifyTool } from '../../src/gate/classify-tools.js';
 import { isInside, UNRESOLVABLE } from '../../src/gate/paths.js';
 import { makeGateContext, type GateContext } from '../../src/gate/types.js';
@@ -13,24 +14,7 @@ let realOutside: string;
 let ctx: GateContext;
 
 beforeEach(() => {
-  base = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-'));
-  home = path.join(base, 'home');
-  fs.mkdirSync(path.join(home, 'proj', 'My Folder'), { recursive: true });
-  fs.writeFileSync(path.join(home, 'proj', 'My Folder', 'Café.md'), 'x');
-  fs.mkdirSync(path.join(home, 'outside'));
-  fs.writeFileSync(path.join(home, 'outside', 'a.txt'), 'x');
-  fs.symlinkSync('../outside', path.join(home, 'proj', 'link-out'));
-  fs.mkdirSync(path.join(home, '.agent-office'));
-  fs.writeFileSync(path.join(home, '.agent-office', 'config.json'), '{}');
-  fs.mkdirSync(path.join(home, '.claude'));
-  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), '{}');
-  realOutside = fs.realpathSync(path.join(home, 'outside'));
-  ctx = makeGateContext({
-    projectFolder: path.join(home, 'proj'),
-    home,
-    blockedRoots: [path.join(home, '.agent-office'), path.join(home, '.claude')],
-    findings: SPIKE_FINDINGS,
-  });
+  ({ base, home, realOutside, ctx } = makeGateFixture());
 });
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
