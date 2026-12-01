@@ -258,3 +258,24 @@ describe('fix round 3', () => {
       ['NPM_CONFIG_SCRIPT_SHELL=x npm test', 5], ['env GH_PAGER=x ls', 5], ['FOO=1 ls', 10]]);
   });
 });
+
+describe('fix round 4', () => {
+  describe('R26 POSIX bracket globs (x/h links to home)', () => {
+    beforeEach(() => {
+      fs.mkdirSync(`${home}/proj/x`, { recursive: true });
+      fs.symlinkSync(home, `${home}/proj/x/h`);
+    });
+    table([['cat []x]/h/.claude/settings.json', 1], ['cat [!]y]/h/.claude/settings.json', 1],
+      ['cat []x]*/h/.claude/settings.json', 1], ['cat [!]y]*/h/.claude/settings.json', 1],
+      ['cat [x]/h/.claude/settings.json', 1], ['cat [[:alpha:]]/h/.claude/x', 5],
+      // Shell globs are case-sensitive: [!X] matches x, so a case-insensitive negated class would miss it.
+      ['cat [!X]/h/.claude/settings.json', 1], ['cat [^X]*/h/.claude/settings.json', 1],
+      // Ranges outside a-z, A-Z or 0-9 follow the locale's collation order, which cannot be checked.
+      ['cat [!+-.]/h/.claude/x', 5], ['cat [!0-z]/h/.claude/x', 5],
+      // [\]x] is the class ]x; [\\]x] reaches the matcher with a backslash, which cannot be read with confidence.
+      ['cat [\\]x]/h/.claude/settings.json', 1], ['cat [\\\\]x]/h/.claude/x', 5]]);
+  });
+  describe('R26 plain tree', () => {
+    table([['ls [a-c]*.md', 10], ['echo [', 10], ['echo [] [!]', 10], ['grep -E "[0-9]+" a.txt', 10], ['ls [!a-z]*', 10]]);
+  });
+});

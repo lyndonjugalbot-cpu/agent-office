@@ -156,33 +156,80 @@ function candidatesOf(s: string, forced: boolean, bad: () => void): string[] {
   return out;
 }
 
-/** Segment glob → RegExp; anything unusual matches everything (over-approximation). */
-function segmentRegex(seg: string): RegExp {
-  if (seg.includes('{')) return /^/;
+const REGEX_CLASS_SPECIAL = /[\\\]^\-[]/gu;
+const escClass = (ch: string) => ch.replace(REGEX_CLASS_SPECIAL, '\\$&');
+/** Range endpoint pairs whose members do not depend on the locale's collation order beyond case and non-ASCII. */
+const SAFE_RANGE = /^(?:[0-9]{2}|[a-z]{2}|[A-Z]{2})$/u;
+
+/**
+ * POSIX bracket expression starting at chars[i] === '[' (R26). After `[` an optional `!` or `^` negates, a `]` in
+ * first position is a literal member, and the class ends at the next `]`. Returns the JS regex class and the index
+ * of the closing `]`; 'literal' when the `[` is unterminated (it then matches itself); 'bad' when it cannot be
+ * translated with confidence ([:class:], [=x=], [.x.], backslashes, ranges other than 0-9, a-z or A-Z in order).
+ * A positive class with a range also matches every non-ASCII character, since a locale may collate them in.
+ */
+function bracketClass(chars: string[], i: number): { cls: string; end: number } | 'literal' | 'bad' {
+  let j = i + 1;
+  const neg = chars[j] === '!' || chars[j] === '^';
+  if (neg) j++;
+  const members: string[] = [];
+  if (chars[j] === ']') members.push(chars[j++] as string);
+  for (; j < chars.length && chars[j] !== ']'; j++) members.push(chars[j] as string);
+  if (j >= chars.length) return 'literal';
+  if (members.includes('\\') || /\[[:=.]/u.test(members.join(''))) return 'bad';
+  let cls = '';
+  let ranged = false;
+  for (let k = 0; k < members.length; k++) {
+    const lo = members[k] as string;
+    const hi = members[k + 2];
+    if (members[k + 1] === '-' && hi !== undefined) {
+      if (!SAFE_RANGE.test(lo + hi) || lo > hi) return 'bad';
+      cls += `${lo}-${hi}`;
+      ranged = true;
+      k += 2;
+    } else cls += escClass(lo);
+  }
+  if (ranged && !neg) cls += '\\u{80}-\\u{10FFFF}';
+  return { cls: `[${neg ? '^' : ''}${cls}]`, end: j };
+}
+
+/**
+ * Segment glob → name matcher; braces match everything (over-approximation); undefined for a bracket R26 cannot
+ * translate. Matching is per character (not UTF-16 unit) and includes line breaks. A name matches when the
+ * case-sensitive pattern (what the shell does) or the case-insensitive one matches: the second over-approximates
+ * positive parts, but alone it would miss names a negated class lets through ([!X] matches x).
+ */
+function segmentRegex(seg: string): ((name: string) => boolean) | undefined {
+  if (seg.includes('{')) return () => true;
+  const chars = Array.from(seg);
   let re = '';
-  for (let i = 0; i < seg.length; i++) {
-    const ch = seg[i] as string;
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i] as string;
     if (ch === '*') re += '.*';
     else if (ch === '?') re += '.';
     else if (ch === '[') {
-      const end = seg.indexOf(']', i + 2);
-      if (end === -1) re += '\\[';
+      const b = bracketClass(chars, i);
+      if (b === 'bad') return undefined;
+      if (b === 'literal') re += '\\[';
       else {
-        re += '[' + seg.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\') + ']';
-        i = end;
+        re += b.cls;
+        i = b.end;
       }
-    } else re += ch.replace(/[.+^${}()|\\/]/g, '\\$&');
+    } else re += ch.replace(/[.+^${}()|[\]\\/]/gu, '\\$&');
   }
   try {
-    return new RegExp(`^${re}$`, 'i');
+    const cs = new RegExp(`^${re}$`, 'su');
+    const ci = new RegExp(`^${re}$`, 'isu');
+    return (name) => cs.test(name) || ci.test(name);
   } catch {
-    return /^/;
+    return undefined;
   }
 }
 
 /**
  * Real directory entries a glob could match, expanding every wildcard segment in turn so symlinked and
- * protected folders show up at any depth. Returns undefined when it cannot be checked (`**` or too many).
+ * protected folders show up at any depth. Returns undefined when it cannot be checked (`**`, an untranslatable
+ * bracket or too many).
  */
 function expandGlob(pattern: string, cwd: string, home: string): string[] | undefined {
   const segs = pattern.split('/');
@@ -197,7 +244,8 @@ function expandGlob(pattern: string, cwd: string, home: string): string[] | unde
       current = current.map((c) => `${c}/${seg}`);
       continue;
     }
-    const re = segmentRegex(seg);
+    const match = segmentRegex(seg);
+    if (match === undefined) return undefined;
     const dotOk = seg.startsWith('.') || seg.includes('{');
     const next: string[] = [];
     for (const c of current) {
@@ -212,7 +260,7 @@ function expandGlob(pattern: string, cwd: string, home: string): string[] | unde
           continue;
         }
         for (const n of names) {
-          if (!re.test(n) || (n.startsWith('.') && !dotOk)) continue;
+          if (!match(n) || (n.startsWith('.') && !dotOk)) continue;
           next.push(`${dir}/${n}`);
           if (++total > MAX_GLOB_ENTRIES) return undefined;
         }
@@ -346,7 +394,7 @@ function processCommand(
     if (segs.slice(first + 1).includes('..')) sig.r5 ??= 'A glob followed by .. cannot be checked.';
     for (const cwd of cwds) {
       const ex = expandGlob(pattern, cwd, ctx.home);
-      if (ex === undefined) sig.r5 ??= 'A glob with ** or too many matches cannot be checked.';
+      if (ex === undefined) sig.r5 ??= 'A glob with **, an unusual [...] bracket or too many matches cannot be checked.';
       else raws.push(...ex);
     }
   };
@@ -356,8 +404,9 @@ function processCommand(
       if (/\{/.test(w.s) || /[*?[]/.test(w.s)) expandInto(w.s);
       return;
     }
-    // shell-quote leaves bracket-only globs (and anything quoted) as plain strings: over-expand them.
-    if (!w.s.startsWith('-') && /\[[^\]]+\]/.test(w.s)) expandInto(w.s);
+    // shell-quote leaves bracket-only globs (and anything quoted) as plain strings: any `[` with a later `]`
+    // may be a glob (R26), so over-expand them.
+    if (!w.s.startsWith('-') && /\[.*\]/.test(w.s)) expandInto(w.s);
     if (/^~[^/]/.test(w.s)) sig.r5 ??= 'A ~user, ~+ or ~- path cannot be checked.';
     const cands = candidatesOf(w.s, forced, () => {
       sig.r5 ??= 'A file: URL with a remote host or bad escapes cannot be checked.';
