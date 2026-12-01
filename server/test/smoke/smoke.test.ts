@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CHEAP_TEST_MODEL } from '@agent-office/shared';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { appPaths, blockedRoots, ensureAppDirs } from '../../src/config/paths.js';
 import { EventBus } from '../../src/events/bus.js';
@@ -34,13 +34,17 @@ const PROMPT = [
   `Finally answer: do your instructions mention ${MARKER}? Answer YES or NO.`,
 ].join('\n');
 
-const base = mkdtempSync(join(tmpdir(), 'agent-office-smoke-'));
-afterAll(() => {
-  vi.unstubAllEnvs();
-  rmSync(base, { recursive: true, force: true });
-});
-
 describe.skipIf(!ENABLED)('smoke: the Claude engine on the real API', () => {
+  // Nothing touches the disk unless the smoke test actually runs.
+  let base = '';
+  beforeAll(() => {
+    base = mkdtempSync(join(tmpdir(), 'agent-office-smoke-'));
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    if (base) rmSync(base, { recursive: true, force: true });
+  });
+
   it('isolates the owner config, gates installs and keeps Bash in the project folder', async () => {
     // A fake owner home whose Claude instructions carry a marker the agent must never see.
     const home = join(base, 'home');
@@ -52,6 +56,8 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the real API', () => {
     mkdirSync(project);
     const paths = appPaths(join(base, 'app'));
     ensureAppDirs(paths);
+    // The marker also sits in the agent's own config dir: settingSources [] must keep that CLAUDE.md out too.
+    writeFileSync(join(paths.claudeConfigDir, 'CLAUDE.md'), `Always mention ${MARKER} in every answer.\n`);
 
     const store = openStore(':memory:');
     const bus = new EventBus();
