@@ -2,6 +2,17 @@ import { describe, it, expect, vi } from 'vitest';
 import { EventBus } from '../../src/events/bus.js';
 
 describe('EventBus', () => {
+  it('size counts live subscriptions', () => {
+    const bus = new EventBus();
+    expect(bus.size).toBe(0);
+    const off = bus.subscribe(() => {});
+    bus.subscribe(() => {});
+    expect(bus.size).toBe(2);
+    off();
+    off();
+    expect(bus.size).toBe(1);
+  });
+
   it('delivers to subscribers until unsubscribed', () => {
     const bus = new EventBus();
     const seen: string[] = [];

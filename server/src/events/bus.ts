@@ -16,6 +16,11 @@ export class EventBus {
     }
   }
 
+  /** Number of live subscriptions. */
+  get size(): number {
+    return this.listeners.size;
+  }
+
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
     return () => {

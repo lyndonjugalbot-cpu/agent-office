@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import WebSocket from 'ws';
 import { devMode } from '../../src/api/guards.js';
 import { buildServer } from '../../src/api/server.js';
+import { MAX_BUFFERED_BYTES, sendEvent } from '../../src/api/ws.js';
 import { createApp, type AppDeps } from '../../src/app.js';
 import { FakeEngine, type FakeScript } from '../../src/runner/fake-engine.js';
 
@@ -480,20 +481,47 @@ describe('WebSocket', () => {
     expect(msgs.map((m) => m.type)).toContain('task.updated');
   });
 
-  it('ws rejects a foreign Host; allows no Origin; stops sending after close', async () => {
+  it('ws rejects a foreign Host; allows no Origin; unsubscribes from the bus on close', async () => {
     const { url, port } = await listening();
+    const baseline = deps.events.size;
     await expect(openWs(url, { host: 'evil.com' })).rejects.toThrow(/403/);
     await expect(openWs(url, { host: `localhost:${port}`, origin: 'http://localhost:7421' })).rejects.toThrow(/403/);
+    expect(deps.events.size).toBe(baseline);
     const ws = await openWs(url, {});
+    await waitFor(() => deps.events.size === baseline + 1);
     const got: unknown[] = [];
     ws.on('message', (d) => got.push(JSON.parse(String(d))));
     await post('/api/roster/update');
     await waitFor(() => got.length > 0);
     ws.close();
-    await new Promise((r) => ws.once('close', r));
-    await new Promise((r) => setTimeout(r, 20));
-    const before = emitted.length;
+    await waitFor(() => deps.events.size === baseline);
     deps.events.emit({ type: 'project.updated', projects: [] }); // must not throw with no live sockets
-    expect(emitted.length).toBe(before + 1);
+  });
+
+  it('GET /ws without an upgrade → 404 with { error }', async () => {
+    const r = await get('/ws');
+    expect(r.statusCode).toBe(404);
+    expect(r.json()).toHaveProperty('error');
+  });
+
+  it('sendEvent: sends JSON to an open socket; terminates one that is too far behind or closed', () => {
+    const e: ServerEvent = { type: 'project.updated', projects: [] };
+    const mk = (o: { readyState?: number; bufferedAmount?: number }) => {
+      const sock = { OPEN: 1, readyState: 1, bufferedAmount: 0, sent: [] as string[], terminated: false, ...o,
+        send(d: string) { this.sent.push(d); }, terminate() { this.terminated = true; } };
+      return sock;
+    };
+    const ok = mk({});
+    expect(sendEvent(ok, e)).toBe(true);
+    expect(ok.sent).toEqual([JSON.stringify(e)]);
+    const slow = mk({ bufferedAmount: MAX_BUFFERED_BYTES + 1 });
+    expect(sendEvent(slow, e)).toBe(false);
+    expect(slow.sent).toEqual([]);
+    expect(slow.terminated).toBe(true);
+    const atLimit = mk({ bufferedAmount: MAX_BUFFERED_BYTES });
+    expect(sendEvent(atLimit, e)).toBe(true);
+    const closed = mk({ readyState: 3 });
+    expect(sendEvent(closed, e)).toBe(false);
+    expect(closed.sent).toEqual([]);
   });
 });
