@@ -210,6 +210,18 @@ describe('buildQueryOptions', () => {
       });
     });
 
+    it('M7: drops the fields that weaken the sandbox from the spike value', () => {
+      const weakening = {
+        ...fromSpike, excludedCommands: ['git *'], ignoreViolations: { '*': ['/'] }, enableWeakerNestedSandbox: true,
+        enableWeakerNetworkIsolation: true, allowNestedUserNamespaces: true, allowAppleEvents: true,
+      };
+      const o = buildQueryOptions(params, { ...deps, findings: { ...findings, sandboxEnforcesWrites: true, sandboxOption: weakening } });
+      for (const k of ['excludedCommands', 'ignoreViolations', 'enableWeakerNestedSandbox', 'enableWeakerNetworkIsolation', 'allowNestedUserNamespaces', 'allowAppleEvents']) {
+        expect(o.sandbox).not.toHaveProperty(k);
+      }
+      expect(o.sandbox).toMatchObject({ network: { allowLocalBinding: true }, filesystem: { allowWrite: ['/extra'] } });
+    });
+
     it('still enforces the fields when the spike recorded no value', () => {
       const o = buildQueryOptions(params, {
         ...deps, blockedRoots: ['/b'], findings: { ...findings, sandboxEnforcesWrites: true, sandboxOption: null },

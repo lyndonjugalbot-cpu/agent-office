@@ -93,7 +93,14 @@ export function agentTools(t: ToolNames): string[] {
 
 /** The spike's sandbox value with the fields the gate relies on forced on top (F1). */
 function enforcedSandbox(fromSpike: Record<string, unknown> | null, blockedRoots: readonly string[]): SandboxSettings {
-  const base = (fromSpike ?? {}) as SandboxSettings;
+  // Fields that weaken the sandbox are never passed on from the spike value (the SDK documents each as reducing
+  // security): commands run outside it, ignored violations, the weaker nested/network modes, user namespaces and
+  // Apple Events.
+  const {
+    excludedCommands: _excluded, ignoreViolations: _ignored, enableWeakerNestedSandbox: _nested,
+    enableWeakerNetworkIsolation: _network, allowNestedUserNamespaces: _userns, allowAppleEvents: _appleEvents,
+    ...base
+  } = (fromSpike ?? {}) as SandboxSettings;
   // `filesystem.disabled` would switch the read denies off, so it is never passed on.
   const { disabled: _disabled, ...filesystem } = base.filesystem ?? {};
   const credentials = base.credentials ?? {};
