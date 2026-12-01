@@ -42,6 +42,7 @@ export function classifyTool(call: ToolCall, ctx: GateContext): Classification {
   }
 
   let raws: string[];
+  let dotdotPattern = false;
   if (toolName === n.read || toolName === n.write || toolName === n.edit || toolName === n.notebookEdit) {
     const field = toolName === n.notebookEdit ? 'notebook_path' : 'file_path';
     const v = input[field];
@@ -54,6 +55,7 @@ export function classifyTool(call: ToolCall, ctx: GateContext): Classification {
     raws = [searchPath];
     // Grep's `glob` param only filters within the search path, so it needs no check.
     if (toolName === n.glob && typeof input.pattern === 'string') {
+      dotdotPattern = /(^|[/{,])\.\.([/},]|$)/.test(input.pattern);
       const prefix = staticPrefix(input.pattern);
       if (prefix !== '') raws.push(/^[/~]/.test(prefix) ? prefix : `${searchPath}/${prefix}`);
     }
@@ -75,6 +77,15 @@ export function classifyTool(call: ToolCall, ctx: GateContext): Classification {
       rule: 3,
       reason: 'A path resolves outside the project folder.',
       summary: `Read or change a file outside the project: ${outside}`,
+    };
+  }
+
+  if (dotdotPattern) {
+    return {
+      decision: 'ask',
+      rule: 3,
+      reason: 'The glob pattern contains a .. segment, so it may reach outside the project folder.',
+      summary: `Read or change a file outside the project: ${String(input.pattern)}`,
     };
   }
 

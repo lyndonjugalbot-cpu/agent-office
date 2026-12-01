@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
 import { classifyTool } from '../../src/gate/classify-tools.js';
+import { isInside, UNRESOLVABLE } from '../../src/gate/paths.js';
 import { makeGateContext, type GateContext } from '../../src/gate/types.js';
 
 let base: string;
@@ -124,6 +125,32 @@ describe('classifyTool', () => {
     it('unknown tool with blocked path → block r1', () => {
       expect(c('mcp__fs__read', { path: '~/.claude/settings.json' })).toMatchObject({ decision: 'block', rule: 1 });
       expect(c('mcp__fs__read', { target: '/x', n: 1 })).toMatchObject({ decision: 'ask', rule: 11 });
+    });
+  });
+
+  describe('fix round 2', () => {
+    it('isInside is false for the sentinel', () => {
+      expect(isInside(UNRESOLVABLE, UNRESOLVABLE)).toBe(false);
+      expect(isInside(UNRESOLVABLE, '/')).toBe(false);
+    });
+    it('a NUL-byte path asks, never allows', () =>
+      expect(c('Read', { file_path: 'a\0b' }).decision).toBe('ask'));
+    it.skipIf(process.getuid?.() === 0)('unresolvable project folder throws', () => {
+      const locked = path.join(base, 'locked');
+      fs.mkdirSync(path.join(locked, 'p'), { recursive: true });
+      fs.chmodSync(locked, 0o000);
+      try {
+        expect(() => makeGateContext({ projectFolder: path.join(locked, 'p'), home, blockedRoots: [], findings: SPIKE_FINDINGS }))
+          .toThrow(/project folder/);
+      } finally {
+        fs.chmodSync(locked, 0o755);
+      }
+    });
+    it('glob with .. after the prefix asks', () => {
+      expect(c('Glob', { pattern: '{..,x}/.claude/**' })).toMatchObject({ decision: 'ask', rule: 3 });
+      expect(c('Glob', { pattern: '*/../../.claude/**' })).toMatchObject({ decision: 'ask', rule: 3 });
+      expect(c('Glob', { pattern: '**/*.md' }).decision).toBe('allow');
+      expect(c('Glob', { pattern: 'src/**/x..y.ts' }).decision).toBe('allow');
     });
   });
 });

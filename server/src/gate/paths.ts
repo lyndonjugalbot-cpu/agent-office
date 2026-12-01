@@ -5,7 +5,7 @@ import type { GateContext } from './types.js';
 type PathCtx = Pick<GateContext, 'cwd' | 'home'>;
 
 /** Guaranteed to be outside every root, so a call that resolves here always asks. */
-const UNRESOLVABLE = '/\0unresolvable';
+export const UNRESOLVABLE = '/\0unresolvable';
 const MAX_HOPS = 40;
 
 /**
@@ -104,5 +104,7 @@ export function resolvePath(raw: string, ctx: PathCtx): string {
 }
 
 export function isInside(p: string, root: string): boolean {
+  // The sentinel is never inside anything (and nothing is inside it), so it cannot fail open.
+  if (p === UNRESOLVABLE || root === UNRESOLVABLE) return false;
   return p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 }

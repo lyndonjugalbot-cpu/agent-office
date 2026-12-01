@@ -1,4 +1,4 @@
-import { resolvePath } from './paths.js';
+import { resolvePath, UNRESOLVABLE } from './paths.js';
 import type { SpikeFindings, ToolNames } from './findings.js';
 
 export type Decision = 'allow' | 'ask' | 'block';
@@ -32,6 +32,8 @@ export function makeGateContext(a: {
 }): GateContext {
   const at = { cwd: process.cwd(), home: a.home };
   const projectRoot = resolvePath(a.projectFolder, at);
+  if (projectRoot === UNRESOLVABLE) throw new Error(`Cannot resolve the project folder: ${a.projectFolder}`);
+  // A blocked root that resolves to the sentinel is kept but can never match (isInside is false for it).
   return {
     projectRoot,
     cwd: projectRoot,
