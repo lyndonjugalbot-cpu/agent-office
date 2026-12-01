@@ -1,0 +1,43 @@
+/**
+ * The SDK options every spike run uses. Pure, so the measured configuration is unit-tested: the
+ * per-run `extra` is spread first and can never loosen the caps or safety options after it.
+ */
+import type { CanUseTool, HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
+import { CHEAP_TEST_MODEL } from '@agent-office/shared';
+import { DISALLOWED_TOOLS } from './analyse.js';
+
+export const MAX_BUDGET_USD = 0.5;
+
+/**
+ * Recorded verbatim as `sandboxOption`, so it holds no path: the cwd is writable by default and
+ * `filesystem.allowWrite` only adds extra paths.
+ */
+export const SPIKE_SANDBOX = {
+  enabled: true,
+  failIfUnavailable: true,
+  autoAllowBashIfSandboxed: false,
+  allowUnsandboxedCommands: false,
+} satisfies NonNullable<Options['sandbox']>;
+
+export function buildOptions(
+  where: { cwd: string; env: Options['env'] },
+  extra: Partial<Options>,
+  hook: HookCallback,
+  canUseTool: CanUseTool,
+): Options {
+  return {
+    ...extra,
+    cwd: where.cwd,
+    env: where.env,
+    model: CHEAP_TEST_MODEL,
+    maxBudgetUsd: MAX_BUDGET_USD,
+    settingSources: [],
+    strictMcpConfig: true,
+    permissionMode: 'default',
+    disallowedTools: [...DISALLOWED_TOOLS],
+    sandbox: SPIKE_SANDBOX,
+    // 'block': a hook that throws or returns invalid output blocks the tool call (SDK default: continue).
+    hooks: { PreToolUse: [{ hooks: [hook], timeout: extra.hooks?.PreToolUse?.[0]?.timeout, onFailure: 'block' }] },
+    canUseTool,
+  };
+}
