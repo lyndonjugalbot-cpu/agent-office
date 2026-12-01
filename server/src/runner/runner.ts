@@ -182,9 +182,8 @@ export class Runner {
       });
       return { status: 'failed', costUsd, error: this.redact(error) };
     } catch (err) {
-      if ((err as { name?: unknown } | null)?.name === 'AbortError' || controller.signal.aborted) {
-        return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally
-      }
+      // Stopped only when this run was stopped: an AbortError from anywhere else is a failure.
+      if (controller.signal.aborted) return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally
       return { status: 'failed', costUsd, error: this.redact(explainError(err)) || 'The agent stopped with an unexpected error.' };
     } finally {
       controller.abort();

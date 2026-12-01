@@ -246,6 +246,14 @@ describe('Runner fix round 1', () => {
     expect(await runner.run({ ...req, task: t })).toEqual({ status: 'budget_reached', costUsd: 0, error: null });
     expect(engine.calls).toHaveLength(0);
   });
+  it('M4: an AbortError when nobody stopped the run is a failure, not a stop', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+      yield undefined as never;
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'The operation was aborted' });
+  });
   it('I2: a throwing onTaskChanged never fails the run', async () => {
     onChanged = () => { throw new Error('ui down'); };
     const o = await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { result: { costUsd: 0 } }]);
