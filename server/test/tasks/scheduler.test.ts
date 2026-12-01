@@ -445,4 +445,19 @@ describe('TaskScheduler', () => {
     await settle();
     expect(sched.view(t.id).costUsd).toBeCloseTo(0.3);
   });
+
+  it('stopAll stops every running task and starts nothing new afterwards', async () => {
+    concurrency = 1;
+    const t1 = sched.create(body(0));
+    const t2 = sched.create(body(1));
+    expect(sched.activeCount()).toBe(1);
+    sched.stopAll();
+    await settle();
+    expect(status(t1.id)).toBe('stopped');
+    expect(status(t2.id)).toBe('queued');
+    expect(sched.activeCount()).toBe(0);
+    sched.kick();
+    sched.apiKeyChanged();
+    expect(status(t2.id)).toBe('queued');
+  });
 });

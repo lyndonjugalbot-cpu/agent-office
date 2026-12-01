@@ -33,6 +33,8 @@ export class TaskScheduler {
   private readonly now: () => Date;
   /** Set after the API key was rejected: queued tasks wait until kick() (a new key was saved). */
   private paused = false;
+  /** Set by stopAll() at shutdown: nothing new starts again in this process. */
+  private halted = false;
 
   constructor(
     private d: {
@@ -153,6 +155,17 @@ export class TaskScheduler {
     return this.view(taskId);
   }
 
+  /** Number of tasks whose run is in flight. */
+  activeCount(): number {
+    return this.active.size;
+  }
+
+  /** Shutdown: aborts every running task and never starts another one. Queued tasks stay queued for the next start. */
+  stopAll(): void {
+    this.halted = true;
+    for (const taskId of [...this.active.keys()]) this.d.runner.stop(taskId);
+  }
+
   /** After a restart nothing is running: working tasks become interrupted, stale approvals are cancelled. */
   recoverOnStartup(): void {
     const { store } = this.d;
@@ -182,7 +195,7 @@ export class TaskScheduler {
   private pump(): void {
     const { store } = this.d;
     for (;;) {
-      if (this.paused || this.active.size >= this.d.settings().concurrency) return;
+      if (this.halted || this.paused || this.active.size >= this.d.settings().concurrency) return;
       const busy = new Set(this.active.values());
       const next = store.tasks.list({ statuses: ['queued'] }).find((t) => !busy.has(t.agentId));
       if (!next) return;
