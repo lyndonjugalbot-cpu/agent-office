@@ -5,7 +5,7 @@ import { devMode } from './api/guards.js';
 import { buildServer } from './api/server.js';
 import { createApp, syncRoster } from './app.js';
 import { appPaths, ensureAppDirs } from './config/paths.js';
-import { acquireLock } from './lock.js';
+import { acquireLock, alreadyRunningMessage } from './lock.js';
 import { shutdown } from './shutdown.js';
 
 const WEB_DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');
@@ -17,9 +17,10 @@ async function main(): Promise<void> {
   const paths = appPaths();
   ensureAppDirs(paths);
   // One server per data folder (R39): a second one must not recover or run the first one's tasks.
-  const lock = acquireLock(join(paths.root, 'server.lock'));
+  const lockFile = join(paths.root, 'server.lock');
+  const lock = acquireLock(lockFile);
   if (!lock.ok) {
-    console.error(`Agent Office is already running (pid ${lock.pid}).`);
+    console.error(alreadyRunningMessage(lock.pid, lockFile));
     process.exit(1);
   }
   process.on('exit', lock.release);
