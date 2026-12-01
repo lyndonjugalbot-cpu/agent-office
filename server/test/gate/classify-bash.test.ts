@@ -312,4 +312,17 @@ describe('group B fixes', () => {
       expect(bash('ls', { dangerouslyDisableSandbox: 1 })).toMatchObject({ decision: 'ask', rule: 10 });
     });
   });
+  describe('I2 builtins the classifier does not model', () => {
+    beforeEach(() => fs.mkdirSync(`${home}/proj/sub`));
+    table([
+      ["trap 'rm -rf ~' EXIT", 5], ["emulate sh -c 'rm x'", 5], ['emulate -L zsh', 5],
+      // zsh two-argument cd rewrites $PWD by substitution.
+      ['cd proj .claude && cat settings.json', 5], ['cd -P a b', 5], ['cd sub', 10], ['cd -P sub', 10], ['cd -- sub', 10],
+      ['cd s* && cat x', 5], ['cd [s]ub && ls', 5], ['cd su? && ls', 5],
+      ['noglob rm -rf sub', 6], ['nocorrect git push', 8], ['- rm -rf sub', 6], ['noglob ls', 10], ['noglob sudo ls', 5],
+      ['repeat 1 npm install x', 5], ['foreach f (a b) rm $f; end', 5], ['end', 5], ['always', 5],
+      ['dd if=~someuser/.claude/settings.json of=x', 5], ['dd of=~+/../.claude/x', 5], ['ls --dir=~-/x', 5], ['scp h:~u/x .', 5],
+      ['dd if=~/.claude/settings.json of=x', 1], ['dd if=~/outside/a.txt of=x', 9], ['git log HEAD~1', 10], ['git show HEAD~2:a.txt', 10],
+    ]);
+  });
 });

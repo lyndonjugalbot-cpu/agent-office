@@ -11,16 +11,18 @@ const MAX_CWDS = 16;
 const MAX_GLOB_ENTRIES = 2000;
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'csh', 'tcsh']);
-const RULE5_WORDS = new Set(['eval', 'source', '.', 'exec', 'sudo', 'doas', 'su', 'pkexec', 'pushd', 'popd', 'shopt', 'setopt', ...SHELLS]);
+const RULE5_WORDS = new Set([
+  'eval', 'source', '.', 'exec', 'sudo', 'doas', 'su', 'pkexec', 'pushd', 'popd', 'shopt', 'setopt', 'trap', 'emulate', ...SHELLS,
+]);
 const RESERVED = new Set([
   '{', '}', '!', 'if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'for', 'case', 'esac',
-  'select', 'function', 'coproc',
+  'select', 'function', 'coproc', 'repeat', 'foreach', 'end', 'always',
 ]);
 /** Commands that run another command; every later word is also checked as a command word. */
 const WRAPPERS = new Set([
   'env', 'command', 'builtin', 'nohup', 'time', 'nice', 'timeout', 'xargs', 'stdbuf', 'ionice', 'setsid',
   'caffeinate', 'watch', 'chronic', 'unbuffer', 'parallel', 'strace', 'ltrace', 'script', 'flock', 'busybox',
-  'chroot', 'taskset', 'cpulimit', 'trickle', 'corepack',
+  'chroot', 'taskset', 'cpulimit', 'trickle', 'corepack', 'noglob', 'nocorrect', '-',
 ]);
 const DELETE_WORDS = new Set(['rm', 'rmdir', 'unlink', 'trash', 'shred', 'truncate']);
 const INTERPRETERS = /^(python[\d.]*|node|perl|ruby|php|osascript|deno|bun|lua[\d.]*|pwsh|tclsh|rscript)$/;
@@ -407,7 +409,8 @@ function processCommand(
     // shell-quote leaves bracket-only globs (and anything quoted) as plain strings: any `[` with a later `]`
     // may be a glob (R26), so over-expand them.
     if (!w.s.startsWith('-') && /\[.*\]/.test(w.s)) expandInto(w.s);
-    if (/^~[^/]/.test(w.s)) sig.r5 ??= 'A ~user, ~+ or ~- path cannot be checked.';
+    // ~user, ~+ and ~- also expand after = or : inside a word (zsh, and bash in assignments).
+    if (/(^|[=:])~[^/]/.test(w.s)) sig.r5 ??= 'A ~user, ~+ or ~- path cannot be checked.';
     const cands = candidatesOf(w.s, forced, () => {
       sig.r5 ??= 'A file: URL with a remote host or bad escapes cannot be checked.';
     });
@@ -437,6 +440,8 @@ function processCommand(
         state.cdSeen = true;
       }
       else if (args[0].s === '-') sig.r5 ??= 'cd - goes to an unknown previous folder.';
+      else if (args.length > 1) sig.r5 ??= 'cd with two arguments substitutes text in the working folder path.';
+      else if (args[0].glob || /[*?[]/.test(args[0].s)) sig.r5 ??= 'A cd target with a glob cannot be tracked.';
       else cdTarget = args[0];
       state.cdSeen = true;
     }
