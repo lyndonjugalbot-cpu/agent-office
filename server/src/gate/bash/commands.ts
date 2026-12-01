@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'csh', 'tcsh']);
 const RULE5_WORDS = new Set([
-  'eval', 'source', '.', 'exec', 'sudo', 'doas', 'su', 'pkexec', 'pushd', 'popd', 'shopt', 'setopt', 'trap', 'emulate', ...SHELLS,
+  'eval', 'source', '.', 'exec', 'sudo', 'doas', 'su', 'pkexec', 'pushd', 'popd', 'shopt', 'setopt', 'trap', 'emulate', 'chdir', ...SHELLS,
 ]);
 const RESERVED = new Set([
   '{', '}', '!', 'if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'for', 'case', 'esac',

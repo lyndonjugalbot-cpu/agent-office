@@ -348,4 +348,13 @@ describe('group B fixes', () => {
       ['gh auth token', 5], ['gh auth status --show-token', 5], ['gh auth status -t', 5], ['gh auth status --show-token=true', 5], ['gh auth status -at', 5], ['gh auth status', 10], ['gh auth login', 8],
     ]);
   });
+  describe('fix round 2', () => {
+    beforeEach(() => {
+      fs.mkdirSync(`${home}/proj/sub`, { recursive: true });
+      fs.symlinkSync(`${home}/.claude`, `${home}/proj/sub/lnk`);
+    });
+    table([
+      ['chdir proj .claude && cat settings.json', 5], ['chdir sub && cat lnk/settings.json', 5], ['builtin chdir sub', 5],
+    ]);
+  });
 });
