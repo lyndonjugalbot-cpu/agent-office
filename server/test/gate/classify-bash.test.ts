@@ -284,4 +284,32 @@ describe('group B fixes', () => {
   describe('R31 ~/.claude.json', () => {
     table([['cat ~/.claude.json', 1], ['cat $HOME/.claude.json', 1], ['echo x > ~/.claude.json', 1], ['cat ~/.claude.jsonx', 9]]);
   });
+  describe('I1 dangerouslyDisableSandbox', () => {
+    const bash = (command: string, extra: object, c: GateContext = ctx) =>
+      classify({ toolName: 'Bash', input: { command, ...extra } }, c);
+    it('turns an allow into ask rule 10', () => {
+      expect(bash('ls', { dangerouslyDisableSandbox: true })).toEqual({
+        decision: 'ask',
+        rule: 10,
+        reason: 'The command asks to run outside the sandbox.',
+        summary: 'Run a command outside the sandbox: `ls`',
+      });
+    });
+    it('truncates the summary like the others', () => {
+      const long = `echo ${'a'.repeat(300)}`;
+      expect(bash(long, { dangerouslyDisableSandbox: true }).summary).toBe(`Run a command outside the sandbox: \`${long.slice(0, 200)}…\``);
+    });
+    it('leaves ask and block results alone', () => {
+      expect(bash('rm x', { dangerouslyDisableSandbox: true })).toMatchObject({ decision: 'ask', rule: 6, summary: 'Delete files: `rm x`' });
+      expect(bash('cat ~/.claude/settings.json', { dangerouslyDisableSandbox: true })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(bash('ls', { dangerouslyDisableSandbox: true }, { ...ctx, bashDefault: 'ask' }))
+        .toMatchObject({ decision: 'ask', rule: 10, summary: 'Run a command: `ls`' });
+    });
+    it('false or absent changes nothing; any other value is treated as true', () => {
+      expect(bash('ls', { dangerouslyDisableSandbox: false })).toMatchObject({ decision: 'allow', rule: 10 });
+      expect(bash('ls', {})).toMatchObject({ decision: 'allow', rule: 10 });
+      expect(bash('ls', { dangerouslyDisableSandbox: 'true' })).toMatchObject({ decision: 'ask', rule: 10 });
+      expect(bash('ls', { dangerouslyDisableSandbox: 1 })).toMatchObject({ decision: 'ask', rule: 10 });
+    });
+  });
 });

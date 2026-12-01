@@ -59,7 +59,7 @@ interface Signals {
   blocked?: string;
 }
 
-const summarize = (cmd: string) => (cmd.length > 200 ? `${cmd.slice(0, 200)}…` : cmd);
+export const summarize = (cmd: string) => (cmd.length > 200 ? `${cmd.slice(0, 200)}…` : cmd);
 
 /** Detects unbalanced quotes (shell-quote is lenient about them) and unquoted line breaks. */
 function scanQuotes(raw: string): { unbalanced: boolean; lineBreak: boolean; oddHash: boolean } {
