@@ -150,3 +150,23 @@ describe('Approvals', () => {
     await expect(p2).rejects.toThrow(AbortError);
   });
 });
+
+describe('Approvals group C minors', () => {
+  it('M5: a listener that resolves synchronously on approval.created settles the request', async () => {
+    const bus = new EventBus();
+    const a: Approvals = new Approvals({ store, events: bus, now: () => new Date(T), onPendingChanged: () => {} });
+    bus.subscribe((e) => { if (e.type === 'approval.created') a.resolve(e.approval.id, 'approve'); });
+    const settled = await Promise.race([a.request(1, call, ask, sig), new Promise((r) => setTimeout(() => r('hung'), 50))]);
+    expect(settled).toEqual({ approved: true, note: null });
+  });
+
+  it('M5: so does an onPendingChanged that denies synchronously', async () => {
+    const bus = new EventBus();
+    const a: Approvals = new Approvals({
+      store, events: bus, now: () => new Date(T),
+      onPendingChanged: (taskId, n) => { if (n > 0) a.resolve(store.approvals.list({ status: 'pending', taskId })[0]!.id, 'deny', 'no'); },
+    });
+    const settled = await Promise.race([a.request(1, call, ask, sig), new Promise((r) => setTimeout(() => r('hung'), 50))]);
+    expect(settled).toEqual({ approved: false, note: 'no' });
+  });
+});

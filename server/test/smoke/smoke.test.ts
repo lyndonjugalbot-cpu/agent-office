@@ -68,7 +68,7 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the real API', () => {
       const a = e.approval;
       const command = typeof a.input.command === 'string' ? a.input.command.trim() : '';
       const approve = a.toolName === 'Bash' && APPROVED_COMMANDS.some((r) => r.test(command));
-      // Resolve after the waiter is registered (approval.created is emitted before it).
+      // The waiter is registered before approval.created is emitted, so this could answer at once; a tick keeps it async.
       setTimeout(() => approvals.resolve(a.id, approve ? 'approve' : 'deny', approve ? undefined : 'Not in this test.'), 0);
     });
 

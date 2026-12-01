@@ -43,31 +43,35 @@ export class Approvals {
       createdAt: this.now().toISOString(),
       resolvedAt: null,
     });
-    events.emit({ type: 'approval.created', approval: row });
-    this.notify(taskId);
-
-    return new Promise<ApprovalResult>((resolve, reject) => {
-      const onAbort = () => {
-        // Never let an exception escape the listener, and always fail the waiter.
-        try {
-          // The row may already be resolved by the owner a moment earlier; then there is nothing to cancel.
-          this.cancelRows(store.approvals.get(row.id)?.status === 'pending' ? [row.id] : []);
-        } catch (e) {
-          console.error('Approvals: cancelling on abort failed:', e);
-        } finally {
-          const w = this.waiters.get(row.id);
-          this.waiters.delete(row.id);
-          w?.fail(new AbortError('Approval cancelled'));
-        }
-      };
-      const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const onAbort = () => {
+      // Never let an exception escape the listener, and always fail the waiter.
+      try {
+        // The row may already be resolved by the owner a moment earlier; then there is nothing to cancel.
+        this.cancelRows(store.approvals.get(row.id)?.status === 'pending' ? [row.id] : []);
+      } catch (e) {
+        console.error('Approvals: cancelling on abort failed:', e);
+      } finally {
+        const w = this.waiters.get(row.id);
+        this.waiters.delete(row.id);
+        w?.fail(new AbortError('Approval cancelled'));
+      }
+    };
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    // The waiter is registered before anyone hears of the approval, so a listener that answers it at once is heard.
+    const answer = new Promise<ApprovalResult>((resolve, reject) => {
       this.waiters.set(row.id, {
         settle: (r) => { cleanup(); resolve(r); },
         fail: (e) => { cleanup(); reject(e); },
       });
+    });
+    events.emit({ type: 'approval.created', approval: row });
+    this.notify(taskId);
+    // Still waiting (nobody answered while being told): follow the signal.
+    if (this.waiters.has(row.id)) {
       if (signal.aborted) onAbort();
       else signal.addEventListener('abort', onAbort, { once: true });
-    });
+    }
+    return answer;
   }
 
   resolve(id: number, decision: 'approve' | 'deny', note?: string): Approval {
