@@ -56,12 +56,15 @@ const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'obj
 const isAbortError = (e: unknown): boolean => (e as { name?: unknown } | null)?.name === 'AbortError';
 const deny = (message: string): PermissionDecision => ({ behavior: 'deny', message });
 
-/** Variables never inherited from the server: all of Claude's own settings, credentials and routing. */
-const OWNER_ENV_PATTERN = /^(ANTHROPIC_|CLAUDE_)/;
+/**
+ * Variables never inherited from the server: all of Claude's own settings, credentials and routing, plus the
+ * markers a Claude Code session sets for the processes it starts (CLAUDECODE, AI_AGENT, CCR_*).
+ */
+const OWNER_ENV_PATTERN = /^(ANTHROPIC_|CLAUDE_|CCR_)|^CLAUDECODE$|^AI_AGENT$/;
 
 /**
- * The agent process environment: the server's environment without any ANTHROPIC_* or CLAUDE_* variable (nor the
- * Bedrock bearer token), plus only the app's own values. The spike builds its env with this too.
+ * The agent process environment: the server's environment without any ANTHROPIC_*, CLAUDE_* or CCR_* variable,
+ * CLAUDECODE, AI_AGENT or the Bedrock bearer token, plus only the app's own values. The spike builds its env with this too.
  */
 export function agentEnv(apiKey: string, claudeConfigDir: string): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};

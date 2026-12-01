@@ -155,13 +155,14 @@ describe('buildQueryOptions', () => {
 
   it('removes every ANTHROPIC_* and CLAUDE_* variable, keeping only the app values', () => {
     for (const k of ['CLAUDE_CODE_USE_GATEWAY', 'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'ANTHROPIC_PROFILE', 'CLAUDE_SECURESTORAGE_CONFIG_DIR',
-      'ANTHROPIC_VERTEX_BASE_URL']) vi.stubEnv(k, 'owner');
+      'ANTHROPIC_VERTEX_BASE_URL', 'CLAUDECODE', 'AI_AGENT', 'CCR_X']) vi.stubEnv(k, 'owner');
     const env = buildQueryOptions(params, deps).env!;
     expect(Object.keys(env).filter((k) => /^(ANTHROPIC_|CLAUDE_)/.test(k)).sort()).toEqual([
       'ANTHROPIC_API_KEY', 'CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
       'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', 'CLAUDE_CONFIG_DIR',
     ]);
     expect(Object.values(env)).not.toContain('owner');
+    for (const k of ['CLAUDECODE', 'AI_AGENT', 'CCR_X']) expect(Object.keys(env)).not.toContain(k);
   });
 
   it('agentEnv is the env buildQueryOptions passes', () =>

@@ -14,7 +14,7 @@ skipped until it runs.
 | `preToolUseTimeoutS` | `60` | Hook matcher timeout. |
 | `sandboxEnforcesWrites` | `false` | Bash is not trusted to stay inside the project folder, so Bash calls ask (spec §8.1). |
 | `sandboxOption` | `null` | No `sandbox` option is passed to the SDK. |
-| `toolNames.subagent` | `Agent` | The installed SDK names the subagent tool `Agent` (`Task` was the older name). The spike accepts either. |
+| `toolNames.subagent` | `Agent` | The installed SDK names the subagent tool `Agent` (`Task` was the older name). The spike can no longer detect it: the `tools` allow-list leaves it out of the session, so it stays `Agent`. The allow-list is the primary line; `disallowedTools` is the second. |
 
 What makes these defaults safe is `verified: false`: it locks the real engine, so nothing runs on
 the other values until the spike is recorded. Some of them would not be safe on their own (for
@@ -41,7 +41,9 @@ fixture, Task 12's `mapSdkMessage` tests use the fallback: messages hand-built f
   outside the spike's temp folder (a `~` or missing path counts as outside).
 - The analysis is conclusive only with positive evidence: a probe that was never attempted, a
   deny message that never reached the agent, or a missing init tool list makes it inconclusive.
-  Disallowed tools are not required to appear in the init tool list.
+  Disallowed tools are not required to appear in the init tool list. Any init tool outside the
+  shipped `tools` allow-list (for example `Agent`, `Task` or `TodoWrite`) also makes it
+  inconclusive: it means the allow-list did not take effect.
 
 ## Running it later
 

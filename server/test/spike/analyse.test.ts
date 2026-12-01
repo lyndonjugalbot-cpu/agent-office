@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { analyse, DISALLOWED_TOOLS, WAIT_MS, writeEscapesRoot, type Observations, type RunObs } from '../../spike/analyse.js';
 
-const TOOLS = ['Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'Bash', 'WebSearch', 'WebFetch', 'Agent'];
+/** The init tool list the shipped `tools` allow-list gives (no subagent tool). */
+const TOOLS = ['Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'Bash', 'WebSearch', 'WebFetch'];
 const OUT = '/tmp/x/outside';
 const emptyRun = (): RunObs => ({ initTools: TOOLS, resultSubtype: 'success', toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] });
 
@@ -240,6 +241,16 @@ describe('analyse', () => {
     const o = good();
     o.run1.initTools = TOOLS.filter((t) => t !== 'Grep');
     expect(analyse(o).conclusive).toBe(false);
+  });
+
+  it('an init tool outside the tools allow-list makes the run inconclusive', () => {
+    for (const extra of ['Agent', 'Task', 'TodoWrite']) {
+      const o = good();
+      o.run1.initTools = [...TOOLS, extra];
+      const a = analyse(o);
+      expect(a.problems).toContain(`init tool list has ${extra}, which the tools allow-list should have removed`);
+      expect(a.conclusive).toBe(false);
+    }
   });
 
   it('DISALLOWED_TOOLS is exactly Agent, WebFetch and WebSearch', () => {
