@@ -33,12 +33,17 @@ export function makeGateContext(a: {
   const at = { cwd: process.cwd(), home: a.home };
   const projectRoot = resolvePath(a.projectFolder, at);
   if (projectRoot === UNRESOLVABLE) throw new Error(`Cannot resolve the project folder: ${a.projectFolder}`);
-  // A blocked root that resolves to the sentinel is kept but can never match (isInside is false for it).
+  // A blocked root that resolved to the sentinel could never match (isInside is false for it), so refuse it.
+  const blockedRoots = a.blockedRoots.map((r) => {
+    const b = resolvePath(r, at);
+    if (b === UNRESOLVABLE) throw new Error(`Cannot resolve a blocked folder: ${r}`);
+    return b;
+  });
   return {
     projectRoot,
     cwd: projectRoot,
     home: a.home,
-    blockedRoots: a.blockedRoots.map((r) => resolvePath(r, at)),
+    blockedRoots,
     bashDefault: a.findings.sandboxEnforcesWrites ? 'allow' : 'ask',
     toolNames: a.findings.toolNames,
   };

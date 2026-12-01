@@ -15,6 +15,55 @@ function staticPrefix(pattern: string): string {
   return i === -1 ? pattern : pattern.slice(0, i);
 }
 
+const MAX_BRACE_EXPANSIONS = 256;
+const SIMPLE_RANGE = /^(?:-?\d+\.\.-?\d+|[A-Za-z]\.\.[A-Za-z])(?:\.\.-?\d+)?$/;
+
+/**
+ * Brace expansions of a glob pattern (as the Glob tool's matcher builds them), over-approximated for finding `..`
+ * segments: undefined when there are too many or a group is a range other than digits or letters. Unbalanced
+ * braces stay literal.
+ */
+function expandBraces(p: string, out: string[] = []): string[] | undefined {
+  let open = -1;
+  let depth = 0;
+  for (let i = 0; i < p.length; i++) {
+    if (p[i] === '{') {
+      if (depth++ === 0) open = i;
+    } else if (p[i] === '}' && depth > 0 && --depth === 0) {
+      const body = p.slice(open + 1, i);
+      const alts: string[] = [];
+      let d = 0;
+      let start = 0;
+      for (let j = 0; j < body.length; j++) {
+        if (body[j] === '{') d++;
+        else if (body[j] === '}') d--;
+        else if (body[j] === ',' && d === 0) {
+          alts.push(body.slice(start, j));
+          start = j + 1;
+        }
+      }
+      alts.push(body.slice(start));
+      if (alts.length === 1 && body.includes('..') && !SIMPLE_RANGE.test(body)) return undefined;
+      const head = p.slice(0, open);
+      const tail = p.slice(i + 1);
+      // A group without a comma is literal (or a range); dropping its braces over-approximates either.
+      for (const alt of alts) {
+        if (expandBraces(head + alt + tail, out) === undefined || out.length > MAX_BRACE_EXPANSIONS) return undefined;
+      }
+      return out;
+    }
+  }
+  out.push(p);
+  return out;
+}
+
+/** A Glob pattern that may build a `..` segment (directly, through braces) or hides one behind an escape. */
+function mayReachUp(pattern: string): boolean {
+  if (pattern.includes('\\')) return true;
+  const all = expandBraces(pattern);
+  return all === undefined || all.some((x) => /(^|\/)\.\.(\/|$)/.test(x));
+}
+
 function findBlocked(raws: string[], ctx: GateContext): string | undefined {
   return firstBlocked(raws.flatMap((r) => resolvePaths(r, ctx)), ctx);
 }
@@ -49,7 +98,7 @@ export function classifyTool(call: ToolCall, ctx: GateContext): Classification {
     raws = [searchPath];
     // Grep's `glob` param only filters within the search path, so it needs no check.
     if (toolName === n.glob && typeof input.pattern === 'string') {
-      dotdotPattern = /(^|[/{,])\.\.([/},]|$)/.test(input.pattern);
+      dotdotPattern = /(^|[/{,])\.\.([/},]|$)/.test(input.pattern) || mayReachUp(input.pattern);
       const prefix = staticPrefix(input.pattern);
       if (prefix !== '') raws.push(/^[/~]/.test(prefix) ? prefix : `${searchPath}/${prefix}`);
     }
@@ -78,7 +127,7 @@ export function classifyTool(call: ToolCall, ctx: GateContext): Classification {
     return {
       decision: 'ask',
       rule: 3,
-      reason: 'The glob pattern contains a .. segment, so it may reach outside the project folder.',
+      reason: 'The glob pattern may contain a .. segment, so it may reach outside the project folder.',
       summary: `Read or change a file outside the project: ${String(input.pattern)}`,
     };
   }

@@ -118,6 +118,27 @@ describe('classifyTool', () => {
       expect(c('Write', { file_path: `${home}/.claude.json` })).toMatchObject({ decision: 'block', rule: 1 });
       expect(c('Read', { file_path: '~/.claude.jsonx' })).toMatchObject({ decision: 'ask', rule: 3 });
     });
+    it.skipIf(process.getuid?.() === 0)('M1: an unresolvable blocked root throws', () => {
+      const locked = path.join(base, 'locked');
+      fs.mkdirSync(path.join(locked, 'b'), { recursive: true });
+      fs.chmodSync(locked, 0o000);
+      try {
+        expect(() => makeGateContext({ projectFolder: path.join(home, 'proj'), home, blockedRoots: [path.join(locked, 'b')], findings: SPIKE_FINDINGS }))
+          .toThrow(/blocked folder/);
+      } finally {
+        fs.chmodSync(locked, 0o755);
+      }
+    });
+    it('T3: a Glob pattern with a backslash or a brace next to a dot asks', () => {
+      for (const pattern of ['.{.,x}/.claude/**', '{.,x}./.claude/**', '.{.,x}/outside/**', '\\.\\./x', 'a\\b', '{.,}{.,}/x',
+        '{a,{.,b}}./x', '{.....}/x']) {
+        expect(c('Glob', { pattern })).toMatchObject({ decision: 'ask', rule: 3 });
+      }
+      expect(c('Glob', { pattern: '~/.claude/{a,b}.json' })).toMatchObject({ decision: 'block', rule: 1 });
+      for (const pattern of ['**/*.{ts,tsx}', 'src/{a,b}/*.md', '*.{json,md}', '{1..3}.txt', 'x.{a..c}', '**/*.md']) {
+        expect(c('Glob', { pattern })).toMatchObject({ decision: 'allow', rule: 2 });
+      }
+    });
   });
 
   describe('fix round 2', () => {
