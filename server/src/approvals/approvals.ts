@@ -1,5 +1,5 @@
 import type { Approval } from '@agent-office/shared';
-import { AbortError, NotFoundError } from '../errors.js';
+import { AbortError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Classification, ToolCall } from '../gate/types.js';
 import type { Store } from '../store/types.js';
@@ -48,10 +48,17 @@ export class Approvals {
 
     return new Promise<ApprovalResult>((resolve, reject) => {
       const onAbort = () => {
-        // The row may already be resolved by the owner a moment earlier; then there is nothing to cancel.
-        this.cancelRows(store.approvals.get(row.id)?.status === 'pending' ? [row.id] : []);
-        this.waiters.get(row.id)?.fail(new AbortError('Approval cancelled'));
-        this.waiters.delete(row.id);
+        // Never let an exception escape the listener, and always fail the waiter.
+        try {
+          // The row may already be resolved by the owner a moment earlier; then there is nothing to cancel.
+          this.cancelRows(store.approvals.get(row.id)?.status === 'pending' ? [row.id] : []);
+        } catch (e) {
+          console.error('Approvals: cancelling on abort failed:', e);
+        } finally {
+          const w = this.waiters.get(row.id);
+          this.waiters.delete(row.id);
+          w?.fail(new AbortError('Approval cancelled'));
+        }
       };
       const cleanup = () => signal.removeEventListener('abort', onAbort);
       this.waiters.set(row.id, {
@@ -65,14 +72,13 @@ export class Approvals {
 
   resolve(id: number, decision: 'approve' | 'deny', note?: string): Approval {
     const { store, events } = this.d;
-    if (!store.approvals.get(id)) throw new NotFoundError(`approval ${id} not found`);
-    // The store only changes a still-pending row, so two concurrent resolves cannot both win.
+    // The store throws NotFoundError for an unknown id and only changes a still-pending row (else ConflictError), so two concurrent resolves cannot both win.
     const row = store.approvals.resolve(id, decision === 'approve' ? 'approved' : 'denied', note ?? null, this.now().toISOString());
-    events.emit({ type: 'approval.resolved', approval: row });
-    this.notify(row.taskId);
     const w = this.waiters.get(id);
     this.waiters.delete(id);
     w?.settle({ approved: decision === 'approve', note: row.note });
+    events.emit({ type: 'approval.resolved', approval: row });
+    this.notify(row.taskId);
     return row;
   }
 
@@ -101,16 +107,20 @@ export class Approvals {
     }
     const tasks = new Set<number>();
     for (const a of cancelled) {
-      events.emit({ type: 'approval.resolved', approval: a });
       tasks.add(a.taskId);
       const w = this.waiters.get(a.id);
       this.waiters.delete(a.id);
       w?.fail(new AbortError('Approval cancelled'));
     }
+    for (const a of cancelled) events.emit({ type: 'approval.resolved', approval: a });
     for (const t of tasks) this.notify(t);
   }
 
   private notify(taskId: number): void {
-    this.d.onPendingChanged(taskId, this.d.store.approvals.list({ status: 'pending', taskId }).length);
+    try {
+      this.d.onPendingChanged(taskId, this.d.store.approvals.list({ status: 'pending', taskId }).length);
+    } catch (e) {
+      console.error('Approvals: onPendingChanged failed:', e);
+    }
   }
 }

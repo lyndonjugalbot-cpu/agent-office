@@ -7,6 +7,7 @@ import type { GateContext } from './types.js';
 
 const CANT_APPROVE = "This action can't be approved safely yet, so it was blocked.";
 const TIMED_OUT = 'No answer came in time, so this action was blocked.';
+export const STOPPED_MESSAGE = 'This task was stopped, so this action was blocked.';
 const FAILED = "This action couldn't be checked safely, so it was blocked.";
 
 const deny = (message: string): PermissionDecision => ({ behavior: 'deny', message });
@@ -21,7 +22,7 @@ export function createPermissionHandlers(a: {
   const { ctx, approvals, taskId, findings } = a;
 
   const decide = (r: { approved: boolean; note: string | null }): PermissionDecision =>
-    r.approved ? { behavior: 'allow' } : deny(r.note ?? DENY_DEFAULT_MESSAGE);
+    r.approved ? { behavior: 'allow' } : deny(r.note?.trim() || DENY_DEFAULT_MESSAGE);
 
   return {
     async canUseTool(toolName, input, o) {
@@ -40,6 +41,7 @@ export function createPermissionHandlers(a: {
         if (c.decision === 'block') return deny(c.reason);
         if (c.decision !== 'ask' || !findings.toolsBypassingCanUseTool.includes(toolName)) return null;
         if (!findings.preToolUseCanWait) return deny(CANT_APPROVE);
+        if (o.signal.aborted) return deny(STOPPED_MESSAGE);
 
         // Answer on our own before the hook's timeout would kill the wait.
         const own = new AbortController();
@@ -54,7 +56,7 @@ export function createPermissionHandlers(a: {
         try {
           return decide(await approvals.request(taskId, call, c, own.signal));
         } catch (e) {
-          return deny(timedOut ? TIMED_OUT : e instanceof Error && e.name === 'AbortError' ? DENY_DEFAULT_MESSAGE : FAILED);
+          return deny(timedOut ? TIMED_OUT : e instanceof Error && e.name === 'AbortError' ? STOPPED_MESSAGE : FAILED);
         } finally {
           clearTimeout(timer);
           o.signal.removeEventListener('abort', relay);

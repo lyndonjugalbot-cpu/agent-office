@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerEvent } from '@agent-office/shared';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { AbortError, ConflictError, NotFoundError } from '../../src/errors.js';
@@ -17,6 +17,7 @@ let pendingCalls: [number, number][];
 let approvals: Approvals;
 let ac: AbortController;
 let sig: AbortSignal;
+let throwNotify = false;
 
 beforeEach(() => {
   store = openStore(':memory:');
@@ -35,14 +36,15 @@ beforeEach(() => {
   events = [];
   bus.subscribe((e) => events.push(e));
   pendingCalls = [];
+  throwNotify = false;
   approvals = new Approvals({
     store, events: bus, now: () => new Date(T),
-    onPendingChanged: (t, n) => pendingCalls.push([t, n]),
+    onPendingChanged: (t, n) => { if (throwNotify) throw new Error('cb'); pendingCalls.push([t, n]); },
   });
   ac = new AbortController();
   sig = ac.signal;
 });
-afterEach(() => store.close());
+afterEach(() => { vi.restoreAllMocks(); store.close(); });
 
 describe('Approvals', () => {
   it('request → pending → approve resolves', async () => {
@@ -126,5 +128,25 @@ describe('Approvals', () => {
   it('resolving a row with no live waiter (stale) still resolves it', () => {
     const row = store.approvals.insert({ taskId: 1, toolName: 'Bash', input: {}, summary: 's', rule: 1, status: 'pending', note: null, createdAt: T, resolvedAt: null });
     expect(approvals.resolve(row.id, 'deny').status).toBe('denied');
+  });
+
+  it('abort still rejects the waiter when the store throws', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const p = approvals.request(1, call, ask, sig);
+    vi.spyOn(store.approvals, 'resolve').mockImplementation(() => { throw new Error('db'); });
+    expect(() => ac.abort()).not.toThrow();
+    await expect(p).rejects.toThrow(AbortError);
+  });
+
+  it('a throwing onPendingChanged cannot strand a waiter or fail resolve', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    throwNotify = true;
+    const p = approvals.request(1, call, ask, sig);
+    expect(approvals.pending()).toHaveLength(1);
+    expect(() => approvals.resolve(approvals.pending()[0]!.id, 'approve')).not.toThrow();
+    await expect(p).resolves.toEqual({ approved: true, note: null });
+    const p2 = approvals.request(1, call, ask, sig);
+    approvals.cancelAllPending();
+    await expect(p2).rejects.toThrow(AbortError);
   });
 });

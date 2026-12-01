@@ -3,7 +3,7 @@ import { Approvals } from '../../src/approvals/approvals.js';
 import { AbortError } from '../../src/errors.js';
 import { EventBus } from '../../src/events/bus.js';
 import { SPIKE_FINDINGS, type SpikeFindings } from '../../src/gate/findings.js';
-import { createPermissionHandlers } from '../../src/gate/handlers.js';
+import { createPermissionHandlers, STOPPED_MESSAGE } from '../../src/gate/handlers.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store } from '../../src/store/types.js';
 import { makeGateFixture } from './fixture.js';
@@ -117,5 +117,45 @@ describe('preToolUse', () => {
     const boom = { request: () => { throw new Error('db down'); } } as unknown as Approvals;
     const hb = createPermissionHandlers({ ctx, approvals: boom, taskId: 1, findings: waitFindings });
     expect(await hb.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal })).toMatchObject({ behavior: 'deny' });
+  });
+
+  it('an already-aborted signal denies without creating a row', async () => {
+    ac.abort();
+    expect(await hWait.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal })).toEqual({ behavior: 'deny', message: STOPPED_MESSAGE });
+    expect(store.approvals.list()).toHaveLength(0);
+  });
+  it('cancelForTask during a waiting preToolUse → stopped message', async () => {
+    const r = hWait.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal });
+    approvals.cancelForTask(1);
+    expect(await r).toEqual({ behavior: 'deny', message: STOPPED_MESSAGE });
+  });
+  it('after approval the deadline timer is gone: nothing cancelled, no listener left', async () => {
+    vi.useFakeTimers();
+    let added = 0;
+    let removed = 0;
+    const a = signal.addEventListener.bind(signal);
+    const rm = signal.removeEventListener.bind(signal);
+    signal.addEventListener = ((...x: Parameters<typeof a>) => { added++; return a(...x); }) as typeof a;
+    signal.removeEventListener = ((...x: Parameters<typeof rm>) => { removed++; return rm(...x); }) as typeof rm;
+    const r = hWait.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal });
+    const id = approvals.pending()[0]!.id;
+    approvals.resolve(id, 'approve');
+    expect(await r).toEqual({ behavior: 'allow' });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(store.approvals.get(id)!.status).toBe('approved');
+    expect(removed).toBe(added);
+  });
+  it('whitespace-only notes fall back to the default message', async () => {
+    const r = hWait.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal });
+    approvals.resolve(approvals.pending()[0]!.id, 'deny', '   ');
+    expect(await r).toEqual({ behavior: 'deny', message: 'The owner denied this action.' });
+    const r2 = h.canUseTool('Bash', { command: 'npm i x' }, { signal });
+    approvals.resolve(approvals.pending()[0]!.id, 'deny', ' ');
+    expect(await r2).toEqual({ behavior: 'deny', message: 'The owner denied this action.' });
+  });
+  it('canUseTool rejects (never allows) when request throws a non-abort error', async () => {
+    const boom = { request: () => Promise.reject(new Error('db down')) } as unknown as Approvals;
+    const hb = createPermissionHandlers({ ctx, approvals: boom, taskId: 1, findings: SPIKE_FINDINGS });
+    await expect(hb.canUseTool('Bash', { command: 'npm i x' }, { signal })).rejects.toThrow('db down');
   });
 });
