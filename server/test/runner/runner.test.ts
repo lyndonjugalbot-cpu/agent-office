@@ -81,7 +81,7 @@ describe('Runner', () => {
     expect(store.events.list(task.id).map((e) => e.kind)).toEqual(['said', 'action', 'finished']);
     expect(store.tasks.get(task.id)!.sessionId).toBe('fake-session-1');
     expect(store.events.list(task.id)[1]!.summary).toBe('Wrote a.txt (1 lines)');
-    expect(store.events.list(task.id)[2]!.detail).toEqual({ costUsd: 0.12, numTurns: 1, durationMs: 1, subtype: 'success' });
+    expect(store.events.list(task.id)[2]!.detail).toEqual({ costUsd: 0.12, sessionTotalUsd: 0.12, numTurns: 1, durationMs: 1, subtype: 'success' });
   });
 
   it('emits task.event on the bus for each persisted event, stamped with now()', async () => {
@@ -256,5 +256,34 @@ describe('Runner fix round 1', () => {
     const ev = store.events.list(task.id);
     expect(ev.find((e) => e.kind === 'action')!.detail).toEqual({ toolName: 'Read', toolUseId: 'fake-tool-1' });
     expect(ev.find((e) => e.kind === 'action_failed')!.detail).toMatchObject({ toolUseId: 'fake-tool-2' });
+  });
+});
+
+describe('Runner cost accounting (I1, Ruling R42)', () => {
+  it('a resumed session reports cumulative totals: the run costs the difference and the new total is stored', async () => {
+    const t = store.tasks.update(task.id, { sessionCostUsd: 1.0 });
+    build([[{ result: { costUsd: 1.5 } }]]);
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'done', costUsd: 0.5, error: null });
+    expect(store.tasks.get(task.id)!.sessionCostUsd).toBe(1.5);
+    const fin = store.events.list(task.id).find((e) => e.kind === 'finished')!;
+    expect(fin.detail).toMatchObject({ costUsd: 0.5, sessionTotalUsd: 1.5 });
+  });
+
+  it('a lower total means a fresh session: the whole total is the run cost', async () => {
+    const t = store.tasks.update(task.id, { sessionCostUsd: 2.0 });
+    build([[{ result: { costUsd: 0.3 } }]]);
+    expect((await runner.run({ ...req, task: t })).costUsd).toBeCloseTo(0.3);
+    expect(store.tasks.get(task.id)!.sessionCostUsd).toBe(0.3);
+  });
+
+  it('a different session id than the task had starts counting from 0', async () => {
+    const t = store.tasks.update(task.id, { sessionCostUsd: 0.2 });
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 'brand-new' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0.7, numTurns: 1, durationMs: 1 };
+    };
+    expect((await runner.run({ ...req, task: t })).costUsd).toBeCloseTo(0.7);
+    expect(store.tasks.get(task.id)).toMatchObject({ sessionId: 'brand-new', sessionCostUsd: 0.7 });
   });
 });

@@ -286,6 +286,21 @@ describe('TaskScheduler', () => {
     expect(sched.view(t.id).costUsd).toBeCloseTo(0.15);
   });
 
+  it('I1: run, reply, reply with cumulative session totals 1.0, 1.5, 2.0 cost 2.0 in all, also in today\'s spend', async () => {
+    nowDate = new Date(T);
+    build([COST(1.0), COST(1.5), COST(2.0)]);
+    const t = sched.create(body());
+    await settle();
+    sched.reply(t.id, 'again');
+    await settle();
+    sched.reply(t.id, 'and again');
+    await settle();
+    expect(sched.view(t.id).costUsd).toBeCloseTo(2.0);
+    expect(sched.todaySpendUsd()).toBeCloseTo(2.0);
+    expect(store.tasks.get(t.id)!.sessionCostUsd).toBeCloseTo(2.0);
+    expect(sched.view(t.id)).not.toHaveProperty('sessionCostUsd');
+  });
+
   it('a rejected key notifies settings', async () => {
     build([[{ throw: '401 authentication_error' }]]);
     const t = sched.create(body());

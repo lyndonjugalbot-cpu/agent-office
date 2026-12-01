@@ -23,6 +23,7 @@ export interface RunRequest {
   departmentLabel: string;
   prompt: string;
 }
+/** `costUsd` is what this run cost: the change in the session's cumulative total (Ruling R42). */
 export type RunOutcome = { status: 'done' | 'failed' | 'stopped' | 'budget_reached'; costUsd: number; error: string | null };
 
 const isDir = (p: string): boolean => {
@@ -101,6 +102,9 @@ export class Runner {
     this.controllers.set(task.id, controller);
     let costUsd = 0;
     let subtype: string | null = null;
+    // The SDK's total is cumulative for a session, also across resumes (Ruling R42): a run costs the difference from
+    // the last total seen for the task's session. A session other than the one the task had starts from 0.
+    let lastSessionTotal = task.sessionCostUsd;
     try {
       const ctx = makeGateContext({
         projectFolder: project.folderPath,
@@ -123,6 +127,7 @@ export class Runner {
       for await (const m of stream) {
         switch (m.kind) {
           case 'session':
+            if (m.sessionId !== task.sessionId) lastSessionTotal = 0;
             d.store.tasks.update(task.id, { sessionId: m.sessionId });
             break;
           case 'text':
@@ -138,13 +143,18 @@ export class Runner {
           case 'tool_result':
             if (m.isError) this.emit(task.id, 'action_failed', m.content.split('\n')[0]!.slice(0, 300), { toolUseId: m.toolUseId });
             break;
-          case 'result':
-            costUsd = m.costUsd;
+          case 'result': {
+            // A lower total than the last one means the SDK started a fresh session.
+            const runCost = m.costUsd >= lastSessionTotal ? m.costUsd - lastSessionTotal : m.costUsd;
+            lastSessionTotal = m.costUsd;
+            costUsd += runCost;
             subtype = m.subtype;
+            d.store.tasks.update(task.id, { sessionCostUsd: m.costUsd });
             this.emit(task.id, 'finished', m.subtype === 'success' ? 'Finished' : `Ended: ${m.subtype}`, {
-              costUsd: m.costUsd, numTurns: m.numTurns, durationMs: m.durationMs, subtype: m.subtype,
+              costUsd: runCost, sessionTotalUsd: m.costUsd, numTurns: m.numTurns, durationMs: m.durationMs, subtype: m.subtype,
             });
             break;
+          }
         }
       }
       if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
