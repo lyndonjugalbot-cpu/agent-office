@@ -384,3 +384,21 @@ describe('Runner cost accounting (I1, Ruling R42)', () => {
     expect(store.tasks.get(task.id)).toMatchObject({ sessionId: 'brand-new', sessionCostUsd: 0.7 });
   });
 });
+
+describe('Runner group C round 2', () => {
+  it('1: a throw after an is_error 401 result still reports the rejected key', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1' };
+      yield { kind: 'error', code: 'authentication_failed', text: 'Invalid API key' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' };
+      throw new Error('Claude Code returned an error result: Invalid API key');
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'The API key was rejected. Check it in Settings.' });
+  });
+
+  it('1: a throw with no collected error keeps explainError', async () => {
+    expect((await runFake([{ say: 'hi' }, { throw: 'boom\nstack' }])).error).toBe('boom');
+  });
+
+});

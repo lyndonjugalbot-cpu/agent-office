@@ -127,6 +127,8 @@ export class Runner {
     // the last total seen for the task's session. A session other than the one the task had starts from 0.
     let lastSessionTotal = task.sessionCostUsd;
     let sessionId = task.sessionId;
+    const sdkError = (): string =>
+      explainResultError({ code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype });
     try {
       const ctx = makeGateContext({
         projectFolder: project.folderPath,
@@ -192,13 +194,12 @@ export class Runner {
       // explains a failed run: the turn may have gone on and succeeded after it.
       if (subtype === 'success' && !resultError) return { status: 'done', costUsd, error: null };
       if (subtype === null && !apiError) return { status: 'failed', costUsd, error: 'The agent ended without a result.' };
-      const error = explainResultError({
-        code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype,
-      });
-      return { status: 'failed', costUsd, error: this.redact(error) };
+      return { status: 'failed', costUsd, error: this.redact(sdkError()) };
     } catch (err) {
       // Stopped only when this run was stopped: an AbortError from anywhere else is a failure.
       if (controller.signal.aborted) return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally
+      // The SDK may throw after an error result ("returned an error result: …"): the collected error explains it better.
+      if (resultError || apiError) return { status: 'failed', costUsd, error: this.redact(sdkError()) };
       return { status: 'failed', costUsd, error: this.redact(explainError(err)) || 'The agent stopped with an unexpected error.' };
     } finally {
       controller.abort();

@@ -490,6 +490,23 @@ describe('TaskScheduler', () => {
     expect(status(t2.id)).toBe('queued');
   });
 
+  it('round 2: a throw after an is_error 401 result pauses the queue as a rejected key', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 'x' };
+      yield { kind: 'error', code: 'authentication_failed', text: 'Invalid API key' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' };
+      throw new Error('Claude Code returned an error result: Invalid API key');
+    };
+    concurrency = 1;
+    const t1 = sched.create(body(0));
+    const t2 = sched.create(body(1));
+    await vi.waitFor(() => expect(status(t1.id)).toBe('failed'));
+    expect(sched.view(t1.id).error).toBe('The API key was rejected. Check it in Settings.');
+    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
+    expect(status(t2.id)).toBe('queued');
+  });
+
   it('an owner Stop stays stopped, even when shutdown follows before the run ends', async () => {
     const t1 = sched.create(body(0));
     const t2 = sched.create(body(1));
