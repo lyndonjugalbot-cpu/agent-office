@@ -6,9 +6,9 @@ import type { SpikeFindings } from './findings.js';
 import type { GateContext } from './types.js';
 
 const CANT_APPROVE = "This action can't be approved safely yet, so it was blocked.";
-const TIMED_OUT = 'No answer came in time, so this action was blocked.';
+export const TIMED_OUT_MESSAGE = 'No answer came in time, so this action was blocked.';
 export const STOPPED_MESSAGE = 'This task was stopped, so this action was blocked.';
-const FAILED = "This action couldn't be checked safely, so it was blocked.";
+export const CHECK_FAILED_MESSAGE = "This action couldn't be checked safely, so it was blocked.";
 
 const deny = (message: string): PermissionDecision => ({ behavior: 'deny', message });
 
@@ -56,13 +56,13 @@ export function createPermissionHandlers(a: {
         try {
           return decide(await approvals.request(taskId, call, c, own.signal));
         } catch (e) {
-          return deny(timedOut ? TIMED_OUT : e instanceof Error && e.name === 'AbortError' ? STOPPED_MESSAGE : FAILED);
+          return deny(timedOut ? TIMED_OUT_MESSAGE : e instanceof Error && e.name === 'AbortError' ? STOPPED_MESSAGE : CHECK_FAILED_MESSAGE);
         } finally {
           clearTimeout(timer);
           o.signal.removeEventListener('abort', relay);
         }
       } catch {
-        return deny(FAILED);
+        return deny(CHECK_FAILED_MESSAGE);
       }
     },
   };
