@@ -10,6 +10,7 @@ import type { AgentEngine, EngineMessage, EngineRunParams, PermissionDecision } 
 
 export const NOT_VERIFIED_MESSAGE = 'Run the Agent SDK verification spike first (pnpm spike).';
 export const NO_API_KEY_MESSAGE = 'No API key is set. Add one in Settings.';
+export const NO_BLOCKED_ROOTS_MESSAGE = 'The blocked folders are missing, so the agent sandbox cannot be set up.';
 
 export class EngineNotVerifiedError extends Error {
   override readonly name = 'EngineNotVerifiedError';
@@ -47,8 +48,8 @@ export interface QueryOptionDeps {
   findings: SpikeFindings;
   claudeConfigDir: string;
   abortController: AbortController;
-  /** Roots no agent may touch (config/paths.ts `blockedRoots()`); the sandbox denies reading them. */
-  blockedRoots?: string[];
+  /** Roots no agent may touch (config/paths.ts `blockedRoots()`); the sandbox denies reading them. Required, non-empty. */
+  blockedRoots: string[];
 }
 
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -176,7 +177,10 @@ export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Optio
     },
   };
   if (p.resumeSessionId) options.resume = p.resumeSessionId;
-  if (findings.sandboxEnforcesWrites) options.sandbox = enforcedSandbox(findings.sandboxOption, d.blockedRoots ?? []);
+  if (findings.sandboxEnforcesWrites) {
+    if (d.blockedRoots.length === 0) throw new Error(NO_BLOCKED_ROOTS_MESSAGE);
+    options.sandbox = enforcedSandbox(findings.sandboxOption, d.blockedRoots);
+  }
   return options;
 }
 
@@ -223,7 +227,7 @@ export function mapSdkMessage(m: SDKMessage): EngineMessage[] {
 export class ClaudeAgentEngine implements AgentEngine {
   private readonly queryFn: typeof query;
 
-  constructor(private readonly d: { findings: SpikeFindings; claudeConfigDir: string; queryFn?: typeof query; blockedRoots?: string[] }) {
+  constructor(private readonly d: { findings: SpikeFindings; claudeConfigDir: string; queryFn?: typeof query; blockedRoots: string[] }) {
     this.queryFn = d.queryFn ?? query;
   }
 

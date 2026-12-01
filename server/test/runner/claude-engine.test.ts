@@ -24,6 +24,7 @@ import type { EngineMessage, EnginePermissions, EngineRunParams, PermissionDecis
 
 const CHECK_FAILED = "This action couldn't be checked safely, so it was blocked.";
 const SESSION = 'sess-1';
+const ROOTS = ['/app/.agent-office', '/home/.claude', '/home/.claude.json'];
 const UUID_ = '00000000-0000-4000-8000-000000000000' as const;
 
 // ---- SDK message fixtures, hand-built from the SDK's own types (no recorded spike fixture exists yet) ----
@@ -64,7 +65,7 @@ let findings: SpikeFindings;
 let perms: { canUseTool: ReturnType<typeof vi.fn>; preToolUse: ReturnType<typeof vi.fn> };
 let params: EngineRunParams;
 let runAc: AbortController;
-let deps: { findings: SpikeFindings; claudeConfigDir: string; abortController: AbortController; blockedRoots?: string[] };
+let deps: { findings: SpikeFindings; claudeConfigDir: string; abortController: AbortController; blockedRoots: string[] };
 
 beforeEach(() => {
   findings = { ...SPIKE_FINDINGS, verified: true };
@@ -77,7 +78,7 @@ beforeEach(() => {
     prompt: 'go', cwd: '/proj', systemPromptAppend: 'You are Vid.', model: 'claude-haiku-5-5', budgetUsd: 2.5,
     apiKey: 'sk-ant-test-key', permissions: perms as unknown as EnginePermissions, abortSignal: runAc.signal,
   };
-  deps = { findings, claudeConfigDir: '/app/.agent-office/claude', abortController: new AbortController() };
+  deps = { findings, claudeConfigDir: '/app/.agent-office/claude', abortController: new AbortController(), blockedRoots: ROOTS };
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -214,6 +215,24 @@ describe('buildQueryOptions', () => {
         enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false,
         filesystem: { denyRead: ['/b'] },
       });
+    });
+
+    it('refuses to build a sandbox without the blocked roots', () => {
+      const enforced = { ...findings, sandboxEnforcesWrites: true, sandboxOption: fromSpike };
+      expect(() => buildQueryOptions(params, { ...deps, blockedRoots: [], findings: enforced })).toThrow(
+        'The blocked folders are missing, so the agent sandbox cannot be set up.',
+      );
+      expect(() => buildQueryOptions(params, { ...deps, blockedRoots: [], findings: { ...enforced, sandboxEnforcesWrites: false } })).not.toThrow();
+    });
+
+    it('the engine refuses to run with a sandbox but no blocked roots, before calling the SDK', async () => {
+      const q = fakeQuery(async function* () {});
+      const e = new ClaudeAgentEngine({
+        findings: { ...findings, sandboxEnforcesWrites: true, sandboxOption: fromSpike }, claudeConfigDir: deps.claudeConfigDir,
+        blockedRoots: [], queryFn: q.fn,
+      });
+      await expect(collect(e.run(params))).rejects.toThrow('The blocked folders are missing');
+      expect(q.calls).toHaveLength(0);
     });
   });
 });
@@ -405,7 +424,7 @@ async function collect(it: AsyncIterable<EngineMessage>): Promise<EngineMessage[
 describe('ClaudeAgentEngine', () => {
   it('refuses to run unverified', async () => {
     const q = fakeQuery(async function* () {});
-    const e = new ClaudeAgentEngine({ findings: { ...findings, verified: false }, claudeConfigDir: deps.claudeConfigDir, queryFn: q.fn });
+    const e = new ClaudeAgentEngine({ findings: { ...findings, verified: false }, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
     await expect(e.run(params)[Symbol.asyncIterator]().next()).rejects.toThrow(EngineNotVerifiedError);
     await expect(e.run(params)[Symbol.asyncIterator]().next()).rejects.toThrow('Run the Agent SDK verification spike first (pnpm spike).');
     expect(q.calls).toHaveLength(0);
@@ -413,7 +432,7 @@ describe('ClaudeAgentEngine', () => {
 
   it('refuses to run without an API key, before calling the SDK', async () => {
     const q = fakeQuery(async function* () {});
-    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, queryFn: q.fn });
+    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
     await expect(collect(e.run({ ...params, apiKey: null }))).rejects.toThrow(NO_API_KEY_MESSAGE);
     expect(q.calls).toHaveLength(0);
   });
@@ -422,7 +441,7 @@ describe('ClaudeAgentEngine', () => {
     const q = fakeQuery(async function* () {
       yield* fixtureMessages;
     });
-    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, queryFn: q.fn, blockedRoots: ['/b'] });
+    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, queryFn: q.fn, blockedRoots: ROOTS });
     const out = await collect(e.run(params));
     expect(out.map((m) => m.kind)).toEqual(['session', 'text', 'tool_use', 'tool_result', 'result']);
     expect(q.calls).toHaveLength(1);
@@ -436,7 +455,7 @@ describe('ClaudeAgentEngine', () => {
       await new Promise((_, reject) =>
         o.abortController!.signal.addEventListener('abort', () => reject(new Error('Claude Code process aborted by user'))));
     });
-    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, queryFn: q.fn });
+    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
     const it = e.run(params)[Symbol.asyncIterator]();
     expect((await it.next()).value).toEqual({ kind: 'session', sessionId: SESSION });
     const next = it.next();
@@ -450,7 +469,7 @@ describe('ClaudeAgentEngine', () => {
     const q = fakeQuery(async function* () {
       yield initMsg;
     });
-    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, queryFn: q.fn });
+    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
     await expect(collect(e.run(params))).rejects.toThrow(AbortError);
     expect(q.calls).toHaveLength(0);
   });
@@ -461,7 +480,7 @@ describe('ClaudeAgentEngine', () => {
       yield initMsg;
       throw boom;
     });
-    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, queryFn: q.fn });
+    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
     await expect(collect(e.run(params))).rejects.toBe(boom);
   });
 
@@ -470,7 +489,7 @@ describe('ClaudeAgentEngine', () => {
     const q = fakeQuery(async function* () {
       yield* fixtureMessages;
     });
-    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, queryFn: q.fn });
+    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
     await collect(e.run(params));
     expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
     const sdkSignal = q.calls[0]!.options.abortController!.signal;
@@ -483,7 +502,7 @@ describe('ClaudeAgentEngine', () => {
     const q = fakeQuery(async function* () {
       yield* fixtureMessages;
     });
-    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, queryFn: q.fn });
+    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
     for await (const m of e.run(params)) if (m.kind === 'session') break;
     expect(q.calls[0]!.options.abortController!.signal.aborted).toBe(true);
   });
