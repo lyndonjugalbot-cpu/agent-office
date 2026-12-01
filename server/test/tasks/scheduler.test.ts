@@ -309,6 +309,14 @@ describe('TaskScheduler', () => {
     expect(status(t.id)).toBe('failed');
   });
 
+  it('I2: an is_error result with status 401 takes the rejected-key path', async () => {
+    build([[{ result: { costUsd: 0, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' } }]]);
+    const t = sched.create(body());
+    await settle();
+    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
+    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: 'The API key was rejected. Check it in Settings.' });
+  });
+
   it('a rejecting runner.run becomes failed and the queue still pumps', async () => {
     build([HOLD]);
     vi.spyOn(runner, 'run').mockRejectedValueOnce(new Error('boom\nstack'));
