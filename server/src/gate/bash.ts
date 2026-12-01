@@ -476,10 +476,15 @@ function processCommand(
     if (cmdWord.glob) sig.r5 ??= 'The command name is a glob.';
     analyze(plain, sig, false, piped);
     if (path.basename(cmdWord.s).toLowerCase() === 'cd' && cmdWord.s === 'cd') {
-      const args = words.slice(ci + 1).filter((w) => !/^-[LPe@]+$/.test(w.s) && w.s !== '--');
+      // Options only count before the first other argument (zsh reads a later -P as a second argument).
+      let k = ci + 1;
+      while (k < words.length && /^-[LPe@]+$/.test((words[k] as Word).s)) k++;
+      if (words[k]?.s === '--') k++;
+      const args = words.slice(k);
       if (args[0] === undefined) cdNoArg = true;
       else if (args[0].s === '-') sig.r5 ??= 'cd - goes to an unknown previous folder.';
       else if (args.length > 1) sig.r5 ??= 'cd with two arguments substitutes text in the working folder path.';
+      else if (/^[-+]/.test(args[0].s)) sig.r5 ??= 'A cd option or directory-stack entry cannot be tracked.';
       else if (args[0].glob || /[*?[]/.test(args[0].s)) sig.r5 ??= 'A cd target with a glob cannot be tracked.';
       else cdTarget = args[0];
       state.cdSeen = true;
