@@ -508,3 +508,18 @@ describe('TaskScheduler', () => {
     expect(status(t1.id)).toBe('working');
   });
 });
+
+describe('TaskScheduler group C minors', () => {
+  it('M1: reply with no budget left -> 409 Add budget to continue this task', () => {
+    const t = row({ status: 'done', costUsd: 5 });
+    expect(() => sched.reply(t.id, 'more')).toThrow(new ConflictError('Add budget to continue this task'));
+    expect(status(t.id)).toBe('done');
+  });
+
+  it('M1: a remainder under $0.01 counts as no budget for reply and resume', () => {
+    const t = row({ status: 'stopped', costUsd: 4.995 });
+    expect(() => sched.reply(t.id, 'more')).toThrow(new ConflictError('Add budget to continue this task'));
+    expect(() => sched.resume(t.id)).toThrow(new ConflictError('Add budget to continue this task'));
+    expect(status(t.id)).toBe('stopped');
+  });
+});

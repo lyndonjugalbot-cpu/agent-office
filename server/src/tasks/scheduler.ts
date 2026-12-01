@@ -9,7 +9,7 @@ import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
 import { explainError } from '../runner/explain-error.js';
 import { buildFirstPrompt } from '../runner/persona.js';
-import { API_KEY_REJECTED_MESSAGE, type RunOutcome, type Runner } from '../runner/runner.js';
+import { API_KEY_REJECTED_MESSAGE, hasBudgetLeft, type RunOutcome, type Runner } from '../runner/runner.js';
 import type { Store, TaskRow } from '../store/types.js';
 import type { Team } from '../team/team.js';
 
@@ -17,6 +17,7 @@ const SNAPSHOT_RECENT = 50;
 const LIVE: TaskStatus[] = ['queued', ...ACTIVE_STATUSES];
 const NOT_LIVE = TASK_STATUSES.filter((s) => !LIVE.includes(s));
 const FIRED_MESSAGE = 'This agent has left the team.';
+const NO_BUDGET_MESSAGE = 'Add budget to continue this task';
 
 const isDir = (p: string): boolean => {
   try {
@@ -132,6 +133,7 @@ export class TaskScheduler {
     const row = this.get(taskId);
     this.activeAgent(row.agentId);
     if (!REPLYABLE_STATUSES.includes(row.status)) throw new ConflictError('Task is still running');
+    if (!hasBudgetLeft(row.budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
     return this.requeue(row, this.promptFor(row, text), {});
   }
 
@@ -140,7 +142,7 @@ export class TaskScheduler {
     if (!RESUMABLE_STATUSES.includes(row.status)) throw new ConflictError('Task cannot be resumed from its current state');
     this.activeAgent(row.agentId);
     const budgetUsd = row.budgetUsd + (extraBudgetUsd ?? 0);
-    if (budgetUsd - row.costUsd <= 0) throw new ConflictError('Add budget to continue this task');
+    if (!hasBudgetLeft(budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
     return this.requeue(row, this.promptFor(row), extraBudgetUsd ? { budgetUsd } : {});
   }
 

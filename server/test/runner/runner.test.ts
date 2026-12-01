@@ -241,6 +241,11 @@ describe('Runner fix round 1', () => {
     expect(await runner.run({ ...req, task: t })).toEqual({ status: 'budget_reached', costUsd: 0, error: null });
     expect(engine.calls).toHaveLength(0);
   });
+  it('M1: a remainder under $0.01 is budget_reached without calling the engine', async () => {
+    const t = store.tasks.update(task.id, { costUsd: 4.995 });
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'budget_reached', costUsd: 0, error: null });
+    expect(engine.calls).toHaveLength(0);
+  });
   it('I2: a throwing onTaskChanged never fails the run', async () => {
     onChanged = () => { throw new Error('ui down'); };
     const o = await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { result: { costUsd: 0 } }]);

@@ -26,6 +26,14 @@ export interface RunRequest {
 /** `costUsd` is what this run cost: the change in the session's cumulative total (Ruling R42). */
 export type RunOutcome = { status: 'done' | 'failed' | 'stopped' | 'budget_reached'; costUsd: number; error: string | null };
 
+/** Below this much budget left a run cannot do anything useful, so it counts as no budget (USD). */
+export const MIN_BUDGET_LEFT_USD = 0.01;
+
+/** Whether a task has at least MIN_BUDGET_LEFT_USD left (rounded to a millionth, so float noise does not decide). */
+export function hasBudgetLeft(budgetUsd: number, costUsd: number): boolean {
+  return Math.round((budgetUsd - costUsd) * 1e6) / 1e6 >= MIN_BUDGET_LEFT_USD;
+}
+
 const isDir = (p: string): boolean => {
   try {
     return statSync(p).isDirectory();
@@ -95,7 +103,7 @@ export class Runner {
     if (!isDir(project.folderPath)) return { status: 'failed', costUsd: 0, error: 'Project folder not found.' };
 
     const remaining = task.budgetUsd - task.costUsd;
-    if (!(remaining > 0)) return { status: 'budget_reached', costUsd: 0, error: null };
+    if (!hasBudgetLeft(task.budgetUsd, task.costUsd)) return { status: 'budget_reached', costUsd: 0, error: null };
     if (this.controllers.has(task.id)) return { status: 'failed', costUsd: 0, error: 'This task is already running.' };
 
     const controller = new AbortController();
