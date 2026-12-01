@@ -68,7 +68,31 @@ When recording a conclusive result:
   their ask reaches `canUseTool` at all (delivery), not how a path is classified. The analysis lists
   NotebookEdit as bypassing whenever Write or Edit bypasses; WebFetch and WebSearch keep the gate's
   own checks regardless of the result;
-- set `verified: true` and un-skip the findings test.
+- set `verified: true` and un-skip the findings test, but only once every unlock condition below holds.
+
+## Unlock conditions
+
+A conclusive spike is necessary but not enough. `verified: true` may be set only when all of these
+hold (Ruling R43):
+
+1. **Oversized output read-back (F5).** When a tool output is too large, the SDK saves it to a file
+   under `CLAUDE_CONFIG_DIR`, which sits inside the app's blocked root, and the agent is told to read
+   it. The smoke test asserts that the agent, after `seq 1 200000`, reads the saved output back and
+   every read succeeds. If the gate or the sandbox blocks it, agents lose large outputs: that needs a
+   measured fix (no carve-out for the tool-results folder is added before it is measured).
+2. **Cumulative cost (Ruling R42).** The SDK's `total_cost_usd` is cumulative for a session, also
+   on resume. The runner charges each run the change in that total (`tasks.session_cost_usd` keeps
+   the last one). The smoke test's reply run must show the second total at or above the first and a
+   run cost equal to the difference; its stop-then-resume log shows what a resumed session reports.
+3. **Stopped runs record $0 (known limitation).** A stopped run gets no result message, so its spend
+   is not charged to the task or to today's spend when it stops. If the resumed session's total
+   includes the stopped run's spend (the SDK resumes from the total its transcript saved, when it
+   has one), the next run in that session is charged it; the smoke test's stop-then-resume log shows
+   whether it does. Spend of a stopped run that is never resumed is never counted. The owner must
+   accept this, or it must be fixed, before unlocking.
+4. **Smoke test on the recorded findings.** After the spike's findings are recorded in
+   `SPIKE_FINDINGS`, `pnpm test:smoke` passes on them (it only forces `verified` on for itself),
+   including the assertions above.
 
 ## Requirements for Task 12
 
