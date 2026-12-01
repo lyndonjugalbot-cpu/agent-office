@@ -23,7 +23,7 @@ const WRAPPERS = new Set([
   'chroot', 'taskset', 'cpulimit', 'trickle', 'corepack',
 ]);
 const DELETE_WORDS = new Set(['rm', 'rmdir', 'unlink', 'trash', 'shred', 'truncate']);
-const INTERPRETERS = /^(python[\d.]*|node|perl|ruby|php|osascript|deno|bun)$/;
+const INTERPRETERS = /^(python[\d.]*|node|perl|ruby|php|osascript|deno|bun|lua[\d.]*|pwsh|tclsh|rscript)$/;
 const JS_PMS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const JS_INSTALL = new Set([
   'install', 'i', 'add', 'ci', 'dlx', 'create', 'init', 'update', 'upgrade', 'up', 'install-test', 'it', 'install-ci-test',
@@ -34,7 +34,10 @@ const GH_READ = new Set(['view', 'list', 'status', 'diff', 'checks']);
 const GH_API_WRITE = /^(-X|-f|-F|--method|--field|--raw-field|--input)/;
 const GIT_ARG_FLAGS = new Set(['-C', '--git-dir', '--work-tree', '--namespace', '--super-prefix']);
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const RISKY_VARS = /^(HOME|PWD|OLDPWD|CDPATH|IFS|PATH|GIT_[A-Za-z0-9_]*)=/;
+const RISKY_VARS = new RegExp(
+  '^(HOME|PWD|OLDPWD|CDPATH|IFS|PATH|GIT_[A-Za-z0-9_]*|EDITOR|VISUAL|PAGER|SSH_ASKPASS|NODE_OPTIONS|BASH_ENV|ENV|' +
+    'PROMPT_COMMAND|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|RUBYOPT|DYLD_[A-Za-z0-9_]*|LD_[A-Za-z0-9_]*)=',
+);
 const BRACE_EXPANSION = /\{[^{}]*(,|\.\.)[^{}]*\}/;
 const CMD_SEPARATORS = new Set(['&&', '||', ';', '|', '&']);
 const REDIRECTS = new Set(['>', '>>', '<', '&>', '&>>', '>|', '<>']);
@@ -86,10 +89,22 @@ function scanQuotes(raw: string): { unbalanced: boolean; lineBreak: boolean; odd
   return { unbalanced: q !== '', lineBreak, oddHash };
 }
 
-/** `file:` URLs are local paths. */
-function stripFile(s: string): string {
+/** `file:` URLs are local paths: returns the decoded path, 'bad' for a remote host or bad escapes, or undefined. */
+function fileUrlPath(s: string): string | 'bad' | undefined {
   const m = /^file:(\/\/)?/i.exec(s);
-  return m ? s.slice(m[0].length) : s;
+  if (!m) return undefined;
+  let rest = s.slice(m[0].length);
+  if (m[1]) {
+    const slash = rest.indexOf('/');
+    const host = slash === -1 ? rest : rest.slice(0, slash);
+    if (host !== '' && host.toLowerCase() !== 'localhost') return 'bad';
+    rest = rest.slice(host.length);
+  }
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return 'bad';
+  }
 }
 
 function isPathLike(s: string): boolean {
@@ -97,28 +112,40 @@ function isPathLike(s: string): boolean {
   return s.includes('/') || s.startsWith('~') || s.startsWith('.');
 }
 
+/** Paths a value may refer to: itself, a file: URL, an `@file` / `<file` upload, or the part after `name@`. */
+function valueCands(v: string, bad: () => void): string[] {
+  const f = fileUrlPath(v);
+  if (f === 'bad') {
+    bad();
+    return [];
+  }
+  if (f !== undefined) return [f];
+  const out: string[] = [];
+  if (isPathLike(v)) out.push(v);
+  if ((v.startsWith('@') || v.startsWith('<')) && v.length > 1) {
+    out.push(v.slice(1), ...valueCands(v.slice(1), bad));
+  }
+  const at = v.indexOf('@', 1);
+  if (at > 0 && at < v.length - 1) out.push(...valueCands(v.slice(at + 1), bad));
+  return out;
+}
+
 /** Candidate path strings a single word may refer to. `forced` marks cd targets and redirect targets. */
-function candidatesOf(s0: string, forced: boolean): string[] {
-  const s = stripFile(s0);
-  if (s !== s0) return [s];
+function candidatesOf(s: string, forced: boolean, bad: () => void): string[] {
+  const out: string[] = [];
   if (/^-/.test(s)) {
-    const out: string[] = [];
     const eq = s.indexOf('=');
-    if (eq !== -1) {
-      const v = stripFile(s.slice(eq + 1));
-      if (v !== '' && isPathLike(v)) out.push(v);
-    }
+    if (eq !== -1) out.push(...valueCands(s.slice(eq + 1), bad));
     const attached = s.replace(/^-+[A-Za-z]/, '');
-    if (attached !== s && attached !== '' && isPathLike(attached)) out.push(attached);
+    if (attached !== s && attached !== '') out.push(...valueCands(attached, bad));
     if (!s.includes('://') && s.includes('/')) out.push(s.slice(s.indexOf('/')));
     return out;
   }
   const m = ASSIGN.exec(s);
-  if (m) {
-    const v = s.slice(m[0].length);
-    return v !== '' && isPathLike(v) ? [v] : [];
-  }
-  return forced || isPathLike(s) ? [s] : [];
+  if (m) return valueCands(s.slice(m[0].length), bad);
+  out.push(...valueCands(s, bad));
+  if (forced && fileUrlPath(s) === undefined && !out.includes(s)) out.push(s);
+  return out;
 }
 
 /** Segment glob → RegExp; anything unusual matches everything (over-approximation). */
@@ -146,34 +173,44 @@ function segmentRegex(seg: string): RegExp {
 }
 
 /**
- * Real directory entries a glob could match at its first wildcard segment, as paths with the rest of the
- * pattern appended (so symlinked folders and protected folders show up). Returns undefined when too many.
+ * Real directory entries a glob could match, expanding every wildcard segment in turn so symlinked and
+ * protected folders show up at any depth. Returns undefined when it cannot be checked (`**` or too many).
  */
 function expandGlob(pattern: string, cwd: string, home: string): string[] | undefined {
   const segs = pattern.split('/');
   const w = segs.findIndex((s) => /[*?[{]/.test(s));
   if (w === -1) return [];
+  if (segs.some((s) => s.includes('**'))) return undefined;
   const prefix = segs.slice(0, w).join('/');
-  const baseRaw = prefix === '' ? (pattern.startsWith('/') ? '/' : '.') : prefix;
-  const rest = segs.slice(w + 1);
-  const re = segmentRegex(segs[w] as string);
-  const dotOk = (segs[w] as string).startsWith('.');
-  const out: string[] = [];
-  for (const dir of resolvePaths(baseRaw, { cwd, home })) {
-    if (dir === UNRESOLVABLE) continue;
-    let names: string[];
-    try {
-      names = fs.readdirSync(dir);
-    } catch {
+  let current = [prefix === '' ? (pattern.startsWith('/') ? '/' : '.') : prefix];
+  let total = 0;
+  for (const seg of segs.slice(w)) {
+    if (!/[*?[{]/.test(seg)) {
+      current = current.map((c) => `${c}/${seg}`);
       continue;
     }
-    for (const n of names) {
-      if (!re.test(n) || (n.startsWith('.') && !dotOk)) continue;
-      out.push([dir, n, ...rest].join('/'));
-      if (out.length > MAX_GLOB_ENTRIES) return undefined;
+    const re = segmentRegex(seg);
+    const dotOk = seg.startsWith('.') || seg.includes('{');
+    const next: string[] = [];
+    for (const c of current) {
+      for (const dir of resolvePaths(c, { cwd, home })) {
+        if (dir === UNRESOLVABLE) continue;
+        let names: string[];
+        try {
+          names = fs.readdirSync(dir);
+        } catch {
+          continue;
+        }
+        for (const n of names) {
+          if (!re.test(n) || (n.startsWith('.') && !dotOk)) continue;
+          next.push(`${dir}/${n}`);
+          if (++total > MAX_GLOB_ENTRIES) return undefined;
+        }
+      }
     }
+    current = next;
   }
-  return out;
+  return current;
 }
 
 function isSymlink(p: string): boolean {
@@ -302,14 +339,16 @@ function processCommand(
         if (segs.slice(first + 1).includes('..')) sig.r5 ??= 'A glob followed by .. cannot be checked.';
         for (const cwd of cwds) {
           const ex = expandGlob(w.s, cwd, ctx.home);
-          if (ex === undefined) sig.r5 ??= 'A glob matches too many entries to check.';
+          if (ex === undefined) sig.r5 ??= 'A glob with ** or too many matches cannot be checked.';
           else raws.push(...ex);
         }
       }
       return;
     }
     if (/^~[^/]/.test(w.s)) sig.r5 ??= 'A ~user, ~+ or ~- path cannot be checked.';
-    const cands = candidatesOf(w.s, forced);
+    const cands = candidatesOf(w.s, forced, () => {
+      sig.r5 ??= 'A file: URL with a remote host or bad escapes cannot be checked.';
+    });
     raws.push(...cands);
     if (BRACE_EXPANSION.test(w.s) && (cands.length > 0 || w.s.includes('..'))) sig.r5 ??= 'A brace expansion cannot be checked.';
     if (cands.length === 0 && !w.s.startsWith('-') && w.s !== '' && !w.s.includes('\0')) {
@@ -318,7 +357,7 @@ function processCommand(
   };
 
   const plain = words.map((w) => w.s);
-  for (const s of plain) if (RISKY_VARS.test(s)) sig.r5 ??= 'Changing HOME, PWD, PATH, GIT_* or similar cannot be tracked.';
+  for (const s of plain) if (RISKY_VARS.test(s)) sig.r5 ??= 'Setting HOME, PWD, PATH, GIT_*, EDITOR, PAGER, LD_* or similar variables can run code or change paths.';
   for (const t of targets) add(t, true);
 
   let ci = 0;
