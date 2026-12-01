@@ -1,7 +1,13 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-export const VITE_DEV_HOST = 'localhost:5173';
+/** Agent Office's own Vite dev server (pinned with strictPort in web/vite.config), allowed only in dev mode (R40). */
+export const VITE_DEV_HOST = 'localhost:7421';
+
+/** Dev mode is opt-in (R40): only AGENT_OFFICE_DEV=1, which the server's `dev` script sets. */
+export function devMode(env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env): boolean {
+  return env.AGENT_OFFICE_DEV === '1';
+}
 
 /**
  * The hosts this server answers to (spec §9): localhost:<port> and 127.0.0.1:<port>, plus the Vite dev server in dev.

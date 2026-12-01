@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PORT } from '@agent-office/shared';
+import { devMode } from './api/guards.js';
 import { buildServer } from './api/server.js';
 import { createApp, syncRoster } from './app.js';
 import { appPaths, ensureAppDirs } from './config/paths.js';
@@ -10,7 +11,7 @@ import { shutdown } from './shutdown.js';
 const WEB_DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');
 
 async function main(): Promise<void> {
-  const dev = process.env.NODE_ENV !== 'production';
+  const dev = devMode();
 
   // 1. App folders (owner-only) before anything opens the database or the lock.
   const paths = appPaths();

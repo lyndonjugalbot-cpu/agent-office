@@ -7,6 +7,7 @@ import { ACTIVITY_PAGE, StateSnapshot, type ServerEvent } from '@agent-office/sh
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
+import { devMode } from '../../src/api/guards.js';
 import { buildServer } from '../../src/api/server.js';
 import { createApp, type AppDeps } from '../../src/app.js';
 import { FakeEngine, type FakeScript } from '../../src/runner/fake-engine.js';
@@ -168,16 +169,22 @@ describe('guards', () => {
     expect((await get('/api/state', { host: 'localhost:7421' })).statusCode).toBe(403);
     expect((await get('/api/state', { origin: `https://localhost:${PORT}` })).statusCode).toBe(403);
     expect((await get('/api/state', { origin: 'null' })).statusCode).toBe(403);
-    expect((await get('/api/state', { host: 'localhost:5173' })).statusCode).toBe(403);
-    const r = await get('/api/state', { origin: 'http://localhost:5173' });
+    expect((await get('/api/state', { host: 'localhost:7421' })).statusCode).toBe(403);
+    const r = await get('/api/state', { origin: 'http://localhost:7421' });
     expect(r.statusCode).toBe(403);
     expect(r.json()).toHaveProperty('error');
   });
-  it('dev also allows localhost:5173', async () => {
+  it('dev also allows the Vite dev server at localhost:7421, never 5173', async () => {
     await app.close();
     app = await buildServer(deps, { port: PORT, dev: true });
-    expect((await get('/api/state', { host: 'localhost:5173', origin: 'http://localhost:5173' })).statusCode).toBe(200);
-    expect((await get('/api/state', { host: '127.0.0.1:5173' })).statusCode).toBe(403);
+    expect((await get('/api/state', { host: 'localhost:7421', origin: 'http://localhost:7421' })).statusCode).toBe(200);
+    expect((await get('/api/state', { host: 'localhost:5173' })).statusCode).toBe(403);
+    expect((await get('/api/state', { origin: 'http://localhost:5173' })).statusCode).toBe(403);
+    expect((await get('/api/state', { host: '127.0.0.1:7421' })).statusCode).toBe(403);
+  });
+  it('dev mode is opt-in: only AGENT_OFFICE_DEV=1', () => {
+    expect(devMode({ AGENT_OFFICE_DEV: '1' })).toBe(true);
+    for (const env of [{}, { AGENT_OFFICE_DEV: '0' }, { AGENT_OFFICE_DEV: 'true' }, { NODE_ENV: 'development' }]) expect(devMode(env)).toBe(false);
   });
   it('content type: DELETE and PATCH need JSON too; a charset suffix is fine', async () => {
     const id = await hire();
@@ -453,7 +460,7 @@ describe('WebSocket', () => {
   it('ws rejects a foreign Host; allows no Origin; stops sending after close', async () => {
     const { url, port } = await listening();
     await expect(openWs(url, { host: 'evil.com' })).rejects.toThrow(/403/);
-    await expect(openWs(url, { host: `localhost:${port}`, origin: 'http://localhost:5173' })).rejects.toThrow(/403/);
+    await expect(openWs(url, { host: `localhost:${port}`, origin: 'http://localhost:7421' })).rejects.toThrow(/403/);
     const ws = await openWs(url, {});
     const got: unknown[] = [];
     ws.on('message', (d) => got.push(JSON.parse(String(d))));

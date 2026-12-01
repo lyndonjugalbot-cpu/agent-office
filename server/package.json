@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/main.ts",
+    "dev": "AGENT_OFFICE_DEV=1 tsx watch src/main.ts",
     "start": "NODE_ENV=production tsx src/main.ts",
     "test": "vitest run --exclude \"test/smoke/**\"",
     "test:smoke": "SMOKE=1 vitest run test/smoke",
