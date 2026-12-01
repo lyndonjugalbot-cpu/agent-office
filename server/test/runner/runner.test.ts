@@ -1,0 +1,188 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ServerEvent } from '@agent-office/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Approvals } from '../../src/approvals/approvals.js';
+import { appPaths } from '../../src/config/paths.js';
+import { EventBus } from '../../src/events/bus.js';
+import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
+import { FakeEngine, type FakeStep } from '../../src/runner/fake-engine.js';
+import { Runner, type RunRequest } from '../../src/runner/runner.js';
+import { openStore } from '../../src/store/store.js';
+import type { AgentRow, ProjectRow, Store, TaskRow } from '../../src/store/types.js';
+
+const T = '2026-12-01T00:00:00.000Z';
+let base: string;
+let store: Store;
+let bus: EventBus;
+let approvals: Approvals;
+let engine: FakeEngine;
+let runner: Runner;
+let project: ProjectRow;
+let agent: AgentRow;
+let task: TaskRow;
+let req: RunRequest;
+let emitted: ServerEvent[];
+let changed: number[];
+let apiKey: string | null;
+let home: string;
+
+function build(steps: FakeStep[][]) {
+  engine = new FakeEngine(steps);
+  runner = new Runner({
+    engine, store, events: bus, approvals, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
+    apiKey: () => apiKey, onTaskChanged: (id) => changed.push(id), now: () => new Date(T),
+  });
+}
+const runFake = (steps: FakeStep[]) => {
+  build([steps]);
+  return runner.run(req);
+};
+
+beforeEach(() => {
+  base = mkdtempSync(join(tmpdir(), 'runner-'));
+  home = join(base, 'home');
+  mkdirSync(home);
+  const folder = join(base, 'proj');
+  mkdirSync(folder);
+  store = openStore(':memory:');
+  bus = new EventBus();
+  emitted = [];
+  changed = [];
+  apiKey = 'sk-test';
+  bus.subscribe((e) => emitted.push(e));
+  approvals = new Approvals({ store, events: bus, onPendingChanged: () => {} });
+  agent = store.agents.insert({
+    rosterSlug: 'eng', division: 'engineering', nickname: 'Vid', emoji: 'x', color: '#fff', model: 'claude-opus-5-5',
+    personaSnapshot: 'persona text', personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: T, firedAt: null,
+  });
+  project = store.projects.insert({ name: 'P', folderPath: folder, brief: 'brief', createdAt: T });
+  task = store.tasks.insert({
+    projectId: project.id, agentId: agent.id, instructions: 'do it', status: 'working', budgetUsd: 5, costUsd: 1.5, sessionId: 's1',
+    error: null, createdAt: T, startedAt: null, finishedAt: null, nextPrompt: null,
+  });
+  req = { task, agent, project, departmentLabel: 'Marketing', prompt: 'go' };
+  build([[]]);
+});
+afterEach(() => {
+  store.close();
+  rmSync(base, { recursive: true, force: true });
+});
+
+describe('Runner', () => {
+  it('happy path events and outcome', async () => {
+    build([[{ say: 'hi' }, { tool: 'Write', input: { file_path: 'a.txt', content: 'x' } }, { result: { costUsd: 0.12 } }]]);
+    store.tasks.update(task.id, { sessionId: null });
+    const t = store.tasks.get(task.id)!;
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'done', costUsd: 0.12, error: null });
+    expect(store.events.list(task.id).map((e) => e.kind)).toEqual(['said', 'action', 'finished']);
+    expect(store.tasks.get(task.id)!.sessionId).toBe('fake-session-1');
+    expect(store.events.list(task.id)[1]!.summary).toBe('Wrote a.txt (1 lines)');
+    expect(store.events.list(task.id)[2]!.detail).toEqual({ costUsd: 0.12, numTurns: 1, durationMs: 1, subtype: 'success' });
+  });
+
+  it('emits task.event on the bus for each persisted event, stamped with now()', async () => {
+    await runFake([{ say: 'hi' }, { result: { costUsd: 0 } }]);
+    const ev = emitted.filter((e) => e.type === 'task.event');
+    expect(ev).toHaveLength(2);
+    const stored = store.events.list(task.id);
+    expect(ev.map((e) => (e as { event: unknown }).event)).toEqual(stored);
+    expect(stored.every((e) => e.at === T)).toBe(true);
+  });
+
+  it('tool_use sets the current action and notifies; it is cleared afterwards', async () => {
+    let during: string | null = null;
+    bus.subscribe((e) => {
+      if (e.type === 'task.event' && e.event.kind === 'action') during = runner.currentAction(task.id);
+    });
+    await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { result: { costUsd: 0 } }]);
+    expect(during).toBe('Read a.txt');
+    expect(changed.length).toBeGreaterThan(0);
+    expect(runner.currentAction(task.id)).toBeNull();
+  });
+
+  it('passes cwd, model, remaining budget, resume, persona and api key', async () => {
+    await runFake([{ result: { costUsd: 0 } }]);
+    expect(engine.calls[0]).toMatchObject({
+      cwd: project.folderPath, model: agent.model, budgetUsd: 3.5, resumeSessionId: 's1', apiKey: 'sk-test', prompt: 'go',
+    });
+    expect(engine.calls[0]!.systemPromptAppend).toContain('- You are Vid in the Marketing department, working for one person.');
+  });
+
+  it('budget subtype maps to budget_reached', async () => {
+    const o = await runFake([{ result: { subtype: 'error_max_budget_usd', costUsd: 5 } }]);
+    expect(o).toEqual({ status: 'budget_reached', costUsd: 5, error: null });
+  });
+
+  it('other subtype fails with that subtype', async () => {
+    expect(await runFake([{ result: { subtype: 'error_during_execution', costUsd: 0.3 } }])).toEqual({
+      status: 'failed', costUsd: 0.3, error: 'error_during_execution',
+    });
+  });
+
+  it('stop during work: stopped, approvals cancelled, second run works', async () => {
+    const calls: number[] = [];
+    const orig = approvals.cancelForTask.bind(approvals);
+    approvals.cancelForTask = (id: number) => { calls.push(id); orig(id); };
+    build([[{ waitForAbort: true }], [{ result: { costUsd: 0 } }]]);
+    const p = runner.run(req);
+    await new Promise((r) => setTimeout(r, 5));
+    runner.stop(task.id);
+    expect(await p).toEqual({ status: 'stopped', costUsd: 0, error: null });
+    expect(calls).toEqual([task.id]);
+    expect((await runner.run(req)).status).toBe('done');
+  });
+
+  it('stop is a no-op when nothing is running', () => {
+    expect(() => runner.stop(999)).not.toThrow();
+  });
+
+  it('a non-AbortError thrown after abort still counts as stopped', async () => {
+    build([[{ waitForAbort: true }]]);
+    const orig = engine.run.bind(engine);
+    engine.run = async function* (p) {
+      try {
+        yield* orig(p);
+      } catch {
+        throw new Error('process exited with code 143');
+      }
+    };
+    const p = runner.run(req);
+    await new Promise((r) => setTimeout(r, 5));
+    runner.stop(task.id);
+    expect((await p).status).toBe('stopped');
+  });
+
+  it('a thrown error fails with an explained message, keeping the cost seen so far', async () => {
+    build([[{ result: { costUsd: 0.4 } }, { throw: '429 rate_limit_error' }]]);
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0.4, error: "Claude's rate limit was reached. Try again in a minute." });
+    expect(runner.currentAction(task.id)).toBeNull();
+  });
+
+  it('fails cleanly when the folder vanishes', async () => {
+    rmSync(project.folderPath, { recursive: true });
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'Project folder not found.' });
+    expect(engine.calls).toHaveLength(0);
+  });
+
+  it('fails when the project path is a file', async () => {
+    rmSync(project.folderPath, { recursive: true });
+    writeFileSync(project.folderPath, 'x');
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'Project folder not found.' });
+    expect(engine.calls).toHaveLength(0);
+  });
+
+  it('a denied tool becomes action_failed (first line)', async () => {
+    const o = await runFake([{ tool: 'Read', input: { file_path: join(home, '.claude', 'settings.json') } }, { result: { costUsd: 0 } }]);
+    expect(o.status).toBe('done');
+    const failed = store.events.list(task.id).filter((e) => e.kind === 'action_failed');
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.summary).not.toContain('\n');
+  });
+
+  it('gate blocks the owner Claude settings via blockedRoots(paths, home)', async () => {
+    await runFake([{ tool: 'Write', input: { file_path: join(home, '.claude.json'), content: '{}' } }, { result: { costUsd: 0 } }]);
+    expect(store.events.list(task.id).some((e) => e.kind === 'action_failed')).toBe(true);
+  });
+});

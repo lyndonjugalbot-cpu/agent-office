@@ -1,0 +1,142 @@
+import { statSync } from 'node:fs';
+import type { TaskEventKind } from '@agent-office/shared';
+import type { Approvals } from '../approvals/approvals.js';
+import { blockedRoots, type AppPaths } from '../config/paths.js';
+import type { EventBus } from '../events/bus.js';
+import type { SpikeFindings } from '../gate/findings.js';
+import { createPermissionHandlers } from '../gate/handlers.js';
+import { makeGateContext } from '../gate/types.js';
+import type { AgentRow, ProjectRow, Store, TaskRow } from '../store/types.js';
+import type { AgentEngine } from './engine.js';
+import { explainError } from './explain-error.js';
+import { buildPersonaBlock } from './persona.js';
+import { summarizeToolUse } from './summarize.js';
+
+export { buildFirstPrompt, buildPersonaBlock } from './persona.js';
+export { explainError, API_KEY_REJECTED_MESSAGE } from './explain-error.js';
+export { summarizeToolUse } from './summarize.js';
+
+export interface RunRequest {
+  task: TaskRow;
+  agent: AgentRow;
+  project: ProjectRow;
+  departmentLabel: string;
+  prompt: string;
+}
+export type RunOutcome = { status: 'done' | 'failed' | 'stopped' | 'budget_reached'; costUsd: number; error: string | null };
+
+const isDir = (p: string): boolean => {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/** Runs one agent task through the engine and turns what the agent does into stored, broadcast events (spec §7). */
+export class Runner {
+  private controllers = new Map<number, AbortController>();
+  private actions = new Map<number, string>();
+  private readonly now: () => Date;
+
+  constructor(
+    private d: {
+      engine: AgentEngine;
+      store: Store;
+      events: EventBus;
+      approvals: Approvals;
+      paths: AppPaths;
+      home: string;
+      findings: SpikeFindings;
+      apiKey: () => string | null;
+      onTaskChanged: (taskId: number) => void;
+      now?: () => Date;
+    },
+  ) {
+    this.now = d.now ?? (() => new Date());
+  }
+
+  stop(taskId: number): void {
+    this.controllers.get(taskId)?.abort();
+  }
+
+  currentAction(taskId: number): string | null {
+    return this.actions.get(taskId) ?? null;
+  }
+
+  private emit(taskId: number, kind: TaskEventKind, summary: string, detail?: unknown): void {
+    const event = this.d.store.events.append(taskId, kind, summary, detail, this.now().toISOString());
+    this.d.events.emit({ type: 'task.event', event });
+  }
+
+  async run(r: RunRequest): Promise<RunOutcome> {
+    const { task, agent, project } = r;
+    const d = this.d;
+    if (!isDir(project.folderPath)) return { status: 'failed', costUsd: 0, error: 'Project folder not found.' };
+
+    const controller = new AbortController();
+    this.controllers.set(task.id, controller);
+    let costUsd = 0;
+    let subtype: string | null = null;
+    try {
+      const ctx = makeGateContext({
+        projectFolder: project.folderPath,
+        home: d.home,
+        blockedRoots: blockedRoots(d.paths, d.home),
+        findings: d.findings,
+      });
+      const permissions = createPermissionHandlers({ ctx, approvals: d.approvals, taskId: task.id, findings: d.findings });
+      const stream = d.engine.run({
+        prompt: r.prompt,
+        cwd: project.folderPath,
+        systemPromptAppend: buildPersonaBlock(agent, r.departmentLabel),
+        model: agent.model,
+        budgetUsd: task.budgetUsd - task.costUsd,
+        resumeSessionId: task.sessionId ?? undefined,
+        apiKey: d.apiKey(),
+        permissions,
+        abortSignal: controller.signal,
+      });
+      for await (const m of stream) {
+        switch (m.kind) {
+          case 'session':
+            d.store.tasks.update(task.id, { sessionId: m.sessionId });
+            break;
+          case 'text':
+            this.emit(task.id, 'said', m.text);
+            break;
+          case 'tool_use': {
+            const summary = summarizeToolUse(m.toolName, m.input, ctx.projectRoot, d.findings.toolNames);
+            this.actions.set(task.id, summary);
+            this.emit(task.id, 'action', summary, { toolName: m.toolName });
+            d.onTaskChanged(task.id);
+            break;
+          }
+          case 'tool_result':
+            if (m.isError) this.emit(task.id, 'action_failed', m.content.split('\n')[0]!.slice(0, 300));
+            break;
+          case 'result':
+            costUsd = m.costUsd;
+            subtype = m.subtype;
+            this.emit(task.id, 'finished', m.subtype === 'success' ? 'Finished' : `Ended: ${m.subtype}`, {
+              costUsd: m.costUsd, numTurns: m.numTurns, durationMs: m.durationMs, subtype: m.subtype,
+            });
+            break;
+        }
+      }
+      if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      if (subtype === 'success') return { status: 'done', costUsd, error: null };
+      if (subtype === 'error_max_budget_usd') return { status: 'budget_reached', costUsd, error: null };
+      return { status: 'failed', costUsd, error: subtype ?? 'The agent ended without a result.' };
+    } catch (err) {
+      if ((err as { name?: unknown } | null)?.name === 'AbortError' || controller.signal.aborted) {
+        d.approvals.cancelForTask(task.id);
+        return { status: 'stopped', costUsd, error: null };
+      }
+      return { status: 'failed', costUsd, error: explainError(err) };
+    } finally {
+      this.controllers.delete(task.id);
+      this.actions.delete(task.id);
+    }
+  }
+}
