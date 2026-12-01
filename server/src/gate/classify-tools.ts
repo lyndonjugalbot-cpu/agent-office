@@ -110,7 +110,7 @@ export function classifyTool(call: ToolCall, ctx: GateContext): Classification {
 
   const resolved = raws.flatMap((r) => resolvePaths(r, ctx));
 
-  const blocked = findBlocked(raws, ctx);
+  const blocked = firstBlocked(resolved, ctx);
   if (blocked !== undefined) return blockedResult(blocked);
 
   const outside = resolved.find((p) => !isInside(p, ctx.projectRoot));

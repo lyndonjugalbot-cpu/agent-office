@@ -5,7 +5,19 @@ import { blockedResult, firstBlocked } from './blocked.js';
 import { isInside, resolvePath, resolvePaths, UNRESOLVABLE } from './paths.js';
 import type { Classification, GateContext } from './types.js';
 
-/** Bash rules 1 and 5-10 of spec §8.1. When in doubt, this asks. */
+/**
+ * Bash rules 1 and 5-10 of spec §8.1. When in doubt, this asks.
+ *
+ * Known residuals: these are not modelled here and are covered only by the sandbox and by `bashDefault` (ask
+ * until the spike shows the sandbox enforces writes):
+ * - interpreter one-liners that reach files or run commands themselves (`python3 -c`, `node -e`, `perl -e`,
+ *   `osascript -e`, `awk 'BEGIN { system(...) }'`);
+ * - commands that follow symlinks while recursing (`grep -R`, `cp -rL`, `rsync -L`, `find -L`), which can reach a
+ *   blocked root through a link deeper in the tree than any path argument names;
+ * - the fixed-cwd assumption: every call is classified as starting in the project root, which holds only because
+ *   the Claude engine (Task 12) sets CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR;
+ * - the owner's shell aliases and functions, which can give any command word a different meaning.
+ */
 
 const MAX_CWDS = 16;
 const MAX_GLOB_ENTRIES = 2000;
@@ -465,10 +477,7 @@ function processCommand(
     analyze(plain, sig, false, piped);
     if (path.basename(cmdWord.s).toLowerCase() === 'cd' && cmdWord.s === 'cd') {
       const args = words.slice(ci + 1).filter((w) => !/^-[LPe@]+$/.test(w.s) && w.s !== '--');
-      if (args[0] === undefined) {
-        cdNoArg = true;
-        state.cdSeen = true;
-      }
+      if (args[0] === undefined) cdNoArg = true;
       else if (args[0].s === '-') sig.r5 ??= 'cd - goes to an unknown previous folder.';
       else if (args.length > 1) sig.r5 ??= 'cd with two arguments substitutes text in the working folder path.';
       else if (args[0].glob || /[*?[]/.test(args[0].s)) sig.r5 ??= 'A cd target with a glob cannot be tracked.';
