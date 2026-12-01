@@ -101,6 +101,7 @@ beforeEach(() => {
   build([HOLD, HOLD, HOLD, HOLD]);
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const t of store.tasks.list({ statuses: ['queued', 'working', 'waiting_for_you'] })) sched.stop(t.id);
   await settle();
   store.close();
@@ -385,14 +386,13 @@ describe('TaskScheduler', () => {
 
   it('a lookup failure at run start fails the task instead of leaving it working', () => {
     const real = Team.prototype.getRow;
-    let calls = 0;
+    // Fails only once the task is running, whatever the number of earlier lookups.
     vi.spyOn(Team.prototype, 'getRow').mockImplementation(function (this: Team, id: number) {
-      if (++calls === 2) throw new Error('lookup broke');
+      if (store.tasks.list({ statuses: ['working'] }).length > 0) throw new Error('lookup broke');
       return real.call(this, id);
     });
     const t = sched.create(body());
     expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: 'lookup broke' });
-    vi.restoreAllMocks();
   });
 
   it('redacts the api key from a rejected run error', async () => {
@@ -414,7 +414,25 @@ describe('TaskScheduler', () => {
     expect([status(t2.id), status(t3.id)]).toEqual(['queued', 'queued']);
     expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
     sched.kick();
+    expect([status(t2.id), status(t3.id)]).toEqual(['queued', 'queued']);
+    sched.apiKeyChanged();
     expect(status(t2.id)).toBe('working');
+  });
+
+  it('a successful run clears the key-rejection pause', async () => {
+    concurrency = 2;
+    let finishT2: (o: { status: 'done'; costUsd: number; error: null }) => void = () => {};
+    vi.spyOn(runner, 'run')
+      .mockRejectedValueOnce(new Error('401 authentication_error'))
+      .mockImplementationOnce(() => new Promise((res) => { finishT2 = res; }));
+    const t1 = sched.create(body(0));
+    const t2 = sched.create(body(1));
+    const t3 = sched.create(body(2));
+    await vi.waitFor(() => expect(status(t1.id)).toBe('failed'));
+    expect(status(t3.id)).toBe('queued');
+    finishT2({ status: 'done', costUsd: 0.1, error: null });
+    await vi.waitFor(() => expect(status(t3.id)).toBe('working'));
+    expect(status(t2.id)).toBe('done');
   });
 
   it('cost is added on a stopped or failed outcome that reports cost', async () => {

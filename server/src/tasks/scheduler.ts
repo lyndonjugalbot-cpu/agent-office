@@ -71,8 +71,13 @@ export class TaskScheduler {
     return text === undefined ? first : `${first}\n\n${text}`;
   }
 
-  /** Starts queued tasks and lifts a key-rejection pause. Call when concurrency rises or the API key changes. */
+  /** Starts queued tasks. Call when concurrency rises. Does not lift a key-rejection pause. */
   kick(): void {
+    this.pump();
+  }
+
+  /** The API key was replaced: lift the key-rejection pause and start queued tasks. */
+  apiKeyChanged(): void {
     this.paused = false;
     this.pump();
   }
@@ -231,6 +236,7 @@ export class TaskScheduler {
         });
         this.changed(taskId);
       }
+      if (outcome.status === 'done') this.paused = false; // the key evidently works
       if (outcome.error === API_KEY_REJECTED_MESSAGE) {
         this.paused = true;
         this.d.onApiKeyRejected?.();
