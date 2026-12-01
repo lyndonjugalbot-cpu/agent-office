@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DEFAULT_MODEL, MODELS, TASK_STATUSES } from './constants.js';
+import { CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_MODEL, MODELS, TASK_STATUSES } from './constants.js';
 
 const ModelSchema = z.enum(MODELS);
 const TaskStatusSchema = z.enum(TASK_STATUSES);
@@ -135,7 +135,7 @@ const money = z.number().min(0.1).max(100);
 
 export const HireBody = z.object({
   slug: z.string(),
-  nickname: z.string().optional(),
+  nickname: z.string().min(1).optional(),
   model: ModelSchema.default(DEFAULT_MODEL),
   extraInstructions: z.string().default(''),
 });
@@ -156,8 +156,8 @@ export const CreateProjectBody = z.object({
 export type CreateProjectBody = z.infer<typeof CreateProjectBody>;
 
 export const EditProjectBody = z.object({
-  name: z.string().optional(),
-  folderPath: z.string().optional(),
+  name: z.string().min(1).optional(),
+  folderPath: z.string().min(1).optional(),
   brief: z.string().optional(),
 });
 export type EditProjectBody = z.infer<typeof EditProjectBody>;
@@ -185,6 +185,6 @@ export type ApprovalDecisionBody = z.infer<typeof ApprovalDecisionBody>;
 export const SettingsPutBody = z.object({
   apiKey: z.string().min(1).optional(),
   defaultBudgetUsd: money.optional(),
-  concurrency: z.number().int().min(1).max(4).optional(),
+  concurrency: z.number().int().min(CONCURRENCY_MIN).max(CONCURRENCY_MAX).optional(),
 });
 export type SettingsPutBody = z.infer<typeof SettingsPutBody>;
