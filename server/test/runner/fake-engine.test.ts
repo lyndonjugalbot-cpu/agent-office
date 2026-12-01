@@ -1,0 +1,104 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AbortError } from '../../src/errors.js';
+import type { EngineMessage, EnginePermissions, EngineRunParams } from '../../src/runner/engine.js';
+import { FakeEngine } from '../../src/runner/fake-engine.js';
+
+let ac: AbortController;
+let perms: { canUseTool: ReturnType<typeof vi.fn>; preToolUse: ReturnType<typeof vi.fn> };
+let params: EngineRunParams;
+let tmpDir: string;
+let tmpJson: string;
+
+beforeEach(() => {
+  ac = new AbortController();
+  perms = {
+    canUseTool: vi.fn(async () => ({ behavior: 'allow' as const })),
+    preToolUse: vi.fn(async () => null),
+  };
+  params = {
+    prompt: 'do it', cwd: '/tmp', systemPromptAppend: '', model: 'claude-haiku-5-5', budgetUsd: 1,
+    apiKey: null, permissions: perms as unknown as EnginePermissions, abortSignal: ac.signal,
+  };
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-engine-'));
+  tmpJson = path.join(tmpDir, 'scripts.json');
+  fs.writeFileSync(tmpJson, JSON.stringify([{ match: 'x', steps: [{ say: 'hi' }] }]));
+});
+afterEach(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+async function collect(eng: FakeEngine, p: EngineRunParams): Promise<EngineMessage[]> {
+  const out: EngineMessage[] = [];
+  for await (const m of eng.run(p)) out.push(m);
+  return out;
+}
+const texts = (ms: EngineMessage[]) => ms.flatMap((m) => (m.kind === 'text' ? [m.text] : []));
+
+describe('FakeEngine', () => {
+  it('yields the session first', async () =>
+    expect((await collect(new FakeEngine([[{ say: 'hi' }]]), params))[0]).toEqual({ kind: 'session', sessionId: 'fake-session-1' }));
+  it('reuses resumeSessionId', async () =>
+    expect((await collect(new FakeEngine([[{ say: 'hi' }]]), { ...params, resumeSessionId: 's9' }))[0]).toEqual({ kind: 'session', sessionId: 's9' }));
+  it('preToolUse deny skips canUseTool and yields an error result', async () => {
+    perms.preToolUse = vi.fn(async () => ({ behavior: 'deny' as const, message: 'no' }));
+    const out = await collect(new FakeEngine([[{ tool: 'Bash', input: { command: 'ls' } }]]), params);
+    expect(perms.canUseTool).not.toHaveBeenCalled();
+    expect(out.at(-1)).toMatchObject({ kind: 'tool_result', isError: true, content: 'no' });
+  });
+  it('allowed tool yields tool_use then ok result; canUseTool deny is an error', async () => {
+    const out = await collect(new FakeEngine([[{ tool: 'Read', input: {} }]]), params);
+    expect(out.map((m) => m.kind)).toEqual(['session', 'tool_use', 'tool_result']);
+    expect(out.at(-1)).toMatchObject({ isError: false, content: 'ok' });
+    perms.canUseTool = vi.fn(async () => ({ behavior: 'deny' as const, message: 'nope' }));
+    const out2 = await collect(new FakeEngine([[{ tool: 'Read', input: {}, result: 'r' }]]), params);
+    expect(out2.at(-1)).toMatchObject({ isError: true, content: 'nope' });
+  });
+  it('result step uses defaults', async () => {
+    const out = await collect(new FakeEngine([[{ result: { costUsd: 0.5 } }]]), params);
+    expect(out.at(-1)).toEqual({ kind: 'result', subtype: 'success', costUsd: 0.5, numTurns: 1, durationMs: 1 });
+  });
+  it('throw step throws', async () =>
+    await expect(collect(new FakeEngine([[{ throw: 'boom' }]]), params)).rejects.toThrow('boom'));
+  it('abort during waitForAbort throws AbortError', async () => {
+    const p = collect(new FakeEngine([[{ waitForAbort: true }]]), params);
+    ac.abort();
+    await expect(p).rejects.toThrow(AbortError);
+  });
+  it('waitForAbort throws immediately when already aborted', async () => {
+    ac.abort();
+    await expect(collect(new FakeEngine([[{ waitForAbort: true }]]), params)).rejects.toThrow(AbortError);
+  });
+  it('waitForAbort removes its listener', async () => {
+    const spy = vi.spyOn(ac.signal, 'removeEventListener');
+    const p = collect(new FakeEngine([[{ waitForAbort: true }]]), params);
+    await new Promise((r) => setTimeout(r, 10));
+    ac.abort();
+    await expect(p).rejects.toThrow(AbortError);
+    expect(spy).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+  it('stops yielding once aborted between steps', async () => {
+    const out: EngineMessage[] = [];
+    const it = new FakeEngine([[{ say: 'a' }, { say: 'b' }]]).run(params);
+    await expect((async () => {
+      for await (const m of it) { out.push(m); if (m.kind === 'text') ac.abort(); }
+    })()).rejects.toThrow(AbortError);
+    expect(texts(out)).toEqual(['a']);
+  });
+  it('match picks a reusable script', async () => {
+    const e = new FakeEngine([{ match: 'STOP', steps: [{ say: 's' }] }, [{ say: 'fifo' }]]);
+    expect(texts(await collect(e, { ...params, prompt: 'x STOP' }))).toEqual(['s']);
+    expect(texts(await collect(e, { ...params, prompt: 'STOP' }))).toEqual(['s']);
+    expect(texts(await collect(e, params))).toEqual(['fifo']);
+  });
+  it('throws when no script is left and records calls', async () => {
+    const e = new FakeEngine([]);
+    await expect(collect(e, params)).rejects.toThrow('FakeEngine: no script for prompt');
+    expect(e.calls).toHaveLength(1);
+  });
+  it('fromFile loads JSON scripts', () => expect(FakeEngine.fromFile(tmpJson)).toBeInstanceOf(FakeEngine));
+  it('fromFile rejects non-array JSON', () => {
+    fs.writeFileSync(tmpJson, '{}');
+    expect(() => FakeEngine.fromFile(tmpJson)).toThrow(/array/);
+  });
+});
