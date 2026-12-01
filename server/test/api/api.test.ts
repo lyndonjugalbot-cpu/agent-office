@@ -141,7 +141,7 @@ beforeEach(async () => {
   deps.events.subscribe((e) => emitted.push(e));
   await deps.roster.ensureCloned();
   app = await buildServer(deps, { port: PORT, dev: false });
-  await put('/api/settings', { apiKey: 'sk-test-key' }); // without a usable key the queue starts paused
+  await put('/api/settings', { apiKey: 'sk-test-key-0123456789' }); // without a usable key the queue starts paused
   emitted = [];
 });
 
@@ -207,10 +207,10 @@ describe('REST', () => {
   });
 
   it('never returns the API key', async () => {
-    await put('/api/settings', { apiKey: 'sk-test-SECRET' });
-    for (const u of ['/api/state', '/api/settings']) expect((await get(u)).body).not.toContain('sk-test-SECRET');
-    expect((await put('/api/settings', { apiKey: 'sk-test-SECRET' })).body).not.toContain('sk-test-SECRET');
-    expect(JSON.stringify(emitted)).not.toContain('sk-test-SECRET');
+    await put('/api/settings', { apiKey: 'sk-test-SECRET-0123456789' });
+    for (const u of ['/api/state', '/api/settings']) expect((await get(u)).body).not.toContain('sk-test-SECRET-0123456789');
+    expect((await put('/api/settings', { apiKey: 'sk-test-SECRET-0123456789' })).body).not.toContain('sk-test-SECRET-0123456789');
+    expect(JSON.stringify(emitted)).not.toContain('sk-test-SECRET-0123456789');
     expect((await get('/api/settings')).json()).toEqual({ apiKeySet: true, defaultBudgetUsd: 5, concurrency: 3 });
   });
 
@@ -232,11 +232,18 @@ describe('REST', () => {
 
   it('concurrency 5 → 400', async () => expect((await put('/api/settings', { concurrency: 5 })).statusCode).toBe(400));
 
+  it('M9: a blank or too-short API key → 400; a key is saved trimmed', async () => {
+    for (const apiKey of ['   ', 'x', ' sk-short ']) expect((await put('/api/settings', { apiKey })).statusCode).toBe(400);
+    expect(deps.settings.apiKey()).toBe('sk-test-key-0123456789');
+    expect((await put('/api/settings', { apiKey: '  sk-test-trim-0123456789  ' })).statusCode).toBe(200);
+    expect(deps.settings.apiKey()).toBe('sk-test-trim-0123456789');
+  });
+
   it('rejected key reads as not set until replaced', async () => {
-    await put('/api/settings', { apiKey: 'sk-test-1' });
+    await put('/api/settings', { apiKey: 'sk-test-1-0123456789ab' });
     deps.settings.markKeyRejected();
     expect((await get('/api/settings')).json().apiKeySet).toBe(false);
-    await put('/api/settings', { apiKey: 'sk-test-2' });
+    await put('/api/settings', { apiKey: 'sk-test-2-0123456789ab' });
     expect((await get('/api/settings')).json().apiKeySet).toBe(true);
   });
 
@@ -350,7 +357,7 @@ describe('decisions', () => {
   });
 
   it('D5/D6: a rejected key only marks settings; saving a new key clears it and resumes the queue', async () => {
-    await put('/api/settings', { apiKey: 'sk-test-1' });
+    await put('/api/settings', { apiKey: 'sk-test-1-0123456789ab' });
     const kick = vi.spyOn(deps.scheduler, 'kick');
     const keyChanged = vi.spyOn(deps.scheduler, 'apiKeyChanged');
     const agentId = await hire();
@@ -364,7 +371,7 @@ describe('decisions', () => {
     expect(await taskStatus(next)).toBe('queued');
     expect(kick).not.toHaveBeenCalled();
     expect(keyChanged).not.toHaveBeenCalled();
-    await put('/api/settings', { apiKey: 'sk-test-2' });
+    await put('/api/settings', { apiKey: 'sk-test-2-0123456789ab' });
     expect(keyChanged).toHaveBeenCalledTimes(1);
     await waitStatus(next, 'done');
     expect((await get('/api/settings')).json().apiKeySet).toBe(true);
@@ -429,7 +436,7 @@ describe('decisions', () => {
     try {
       again.scheduler.recoverOnStartup();
       expect(again.scheduler.view(t.id).status).toBe('queued');
-      again.settings.update({ apiKey: 'sk-test-new' });
+      again.settings.update({ apiKey: 'sk-test-new-0123456789' });
       await waitFor(() => again.scheduler.view(t.id).status === 'done');
     } finally {
       again.store.close();
@@ -443,7 +450,7 @@ describe('decisions', () => {
     vi.stubEnv('AGENT_OFFICE_FAKE_SCRIPT', script);
     const other = createApp({ home: join(base, 'app2'), realHome });
     try {
-      other.settings.update({ apiKey: 'sk-test-key' });
+      other.settings.update({ apiKey: 'sk-test-key-0123456789' });
       await other.roster.ensureCloned();
       const agent = other.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
       const project = other.projects.create({ name: 'p', folderPath: folder, brief: '' });
