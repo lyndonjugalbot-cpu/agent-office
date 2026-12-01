@@ -46,6 +46,13 @@ describe('FakeEngine', () => {
     expect(perms.canUseTool).not.toHaveBeenCalled();
     expect(out.at(-1)).toMatchObject({ kind: 'tool_result', isError: true, content: 'no' });
   });
+  it('M6: preToolUse allow skips canUseTool, as the real SDK does', async () => {
+    perms.preToolUse = vi.fn(async () => ({ behavior: 'allow' as const }));
+    perms.canUseTool = vi.fn(async () => ({ behavior: 'deny' as const, message: 'never asked' }));
+    const out = await collect(new FakeEngine([[{ tool: 'Bash', input: { command: 'ls' }, result: 'files' }]]), params);
+    expect(perms.canUseTool).not.toHaveBeenCalled();
+    expect(out.at(-1)).toMatchObject({ kind: 'tool_result', isError: false, content: 'files' });
+  });
   it('allowed tool yields tool_use then ok result; canUseTool deny is an error', async () => {
     const out = await collect(new FakeEngine([[{ tool: 'Read', input: {} }]]), params);
     expect(out.map((m) => m.kind)).toEqual(['session', 'tool_use', 'tool_result']);

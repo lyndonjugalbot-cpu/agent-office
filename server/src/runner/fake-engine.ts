@@ -68,7 +68,8 @@ export class FakeEngine implements AgentEngine {
         const o = { signal };
         let decision = await abortable(signal, p.permissions.preToolUse(step.tool, step.input, o));
         if (signal.aborted) throw new AbortError('aborted');
-        if (decision?.behavior !== 'deny') {
+        // Like the SDK: a hook's deny or allow decides; only no decision (null) goes on to canUseTool.
+        if (decision === null) {
           decision = await abortable(signal, p.permissions.canUseTool(step.tool, step.input, o));
           if (signal.aborted) throw new AbortError('aborted');
         }
