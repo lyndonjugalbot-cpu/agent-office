@@ -140,6 +140,8 @@ beforeEach(async () => {
   deps.events.subscribe((e) => emitted.push(e));
   await deps.roster.ensureCloned();
   app = await buildServer(deps, { port: PORT, dev: false });
+  await put('/api/settings', { apiKey: 'sk-test-key' }); // without a usable key the queue starts paused
+  emitted = [];
 });
 
 afterEach(async () => {
@@ -408,6 +410,26 @@ describe('decisions', () => {
     expect(r.json()).toHaveProperty('error');
   });
 
+  it('M3: without a usable key the queue starts paused; recovery leaves queued tasks queued until a key is saved', async () => {
+    const home2 = join(base, 'app3');
+    const first = createApp({ home: home2, realHome, engine: new FakeEngine(SCRIPTS) });
+    await first.roster.ensureCloned();
+    const agent = first.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
+    const project = first.projects.create({ name: 'p', folderPath: folder, brief: '' });
+    const t = first.scheduler.create({ agentId: agent.id, projectId: project.id, instructions: 'QUICK' });
+    expect(first.scheduler.view(t.id).status).toBe('queued');
+    first.store.close();
+    const again = createApp({ home: home2, realHome, engine: new FakeEngine(SCRIPTS) });
+    try {
+      again.scheduler.recoverOnStartup();
+      expect(again.scheduler.view(t.id).status).toBe('queued');
+      again.settings.update({ apiKey: 'sk-test-new' });
+      await waitFor(() => again.scheduler.view(t.id).status === 'done');
+    } finally {
+      again.store.close();
+    }
+  });
+
   it('D4: AGENT_OFFICE_ENGINE=fake loads the script file', async () => {
     const script = join(base, 'fake.json');
     writeFileSync(script, JSON.stringify([{ match: 'FILE', steps: [{ say: 'from file' }, { result: { costUsd: 0 } }] }]));
@@ -415,6 +437,7 @@ describe('decisions', () => {
     vi.stubEnv('AGENT_OFFICE_FAKE_SCRIPT', script);
     const other = createApp({ home: join(base, 'app2'), realHome });
     try {
+      other.settings.update({ apiKey: 'sk-test-key' });
       await other.roster.ensureCloned();
       const agent = other.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
       const project = other.projects.create({ name: 'p', folderPath: folder, brief: '' });

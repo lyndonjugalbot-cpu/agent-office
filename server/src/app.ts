@@ -100,6 +100,8 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
     apiKey: () => settings.apiKey(),
     onApiKeyRejected: () => settings.markKeyRejected(),
+    // No usable key (none saved, or the saved one was rejected): queued tasks wait until a key is saved.
+    paused: !settings.view().apiKeySet,
   });
 
   return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings };
