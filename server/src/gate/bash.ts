@@ -20,22 +20,27 @@ const RESERVED = new Set([
 const WRAPPERS = new Set([
   'env', 'command', 'builtin', 'nohup', 'time', 'nice', 'timeout', 'xargs', 'stdbuf', 'ionice', 'setsid',
   'caffeinate', 'watch', 'chronic', 'unbuffer', 'parallel', 'strace', 'ltrace', 'script', 'flock', 'busybox',
-  'chroot', 'taskset', 'cpulimit', 'trickle',
+  'chroot', 'taskset', 'cpulimit', 'trickle', 'corepack',
 ]);
-const DELETE_WORDS = new Set(['rm', 'rmdir', 'unlink', 'trash', 'shred']);
+const DELETE_WORDS = new Set(['rm', 'rmdir', 'unlink', 'trash', 'shred', 'truncate']);
+const INTERPRETERS = /^(python[\d.]*|node|perl|ruby|php|osascript|deno|bun)$/;
 const JS_PMS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const JS_INSTALL = new Set([
-  'install', 'i', 'add', 'ci', 'dlx', 'create', 'init', 'update', 'upgrade', 'up', 'install-test', 'it', 'link',
+  'install', 'i', 'add', 'ci', 'dlx', 'create', 'init', 'update', 'upgrade', 'up', 'install-test', 'it', 'install-ci-test',
+  'cit', 'link',
 ]);
 const DOWNLOAD_RUN = new Set(['npx', 'bunx', 'pnpx', 'uvx']);
 const GH_READ = new Set(['view', 'list', 'status', 'diff', 'checks']);
 const GH_API_WRITE = /^(-X|-f|-F|--method|--field|--raw-field|--input)/;
 const GIT_ARG_FLAGS = new Set(['-C', '--git-dir', '--work-tree', '--namespace', '--super-prefix']);
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const RISKY_VARS = /^(HOME|PWD|OLDPWD|CDPATH|IFS|PATH)=/;
+const RISKY_VARS = /^(HOME|PWD|OLDPWD|CDPATH|IFS|PATH|GIT_[A-Za-z0-9_]*)=/;
 const BRACE_EXPANSION = /\{[^{}]*(,|\.\.)[^{}]*\}/;
 const CMD_SEPARATORS = new Set(['&&', '||', ';', '|', '&']);
-const REDIRECTS = new Set(['>', '>>', '<']);
+const REDIRECTS = new Set(['>', '>>', '<', '&>', '&>>', '>|', '<>']);
+const FD_DUP = new Set(['>&', '<&']);
+/** Exact-string redirection targets that are never a file the agent could damage (R19). */
+const SAFE_SINKS = new Set(['/dev/null', '/dev/stdout', '/dev/stderr']);
 
 interface Word {
   s: string;
@@ -54,9 +59,10 @@ interface Signals {
 const summarize = (cmd: string) => (cmd.length > 200 ? `${cmd.slice(0, 200)}…` : cmd);
 
 /** Detects unbalanced quotes (shell-quote is lenient about them) and unquoted line breaks. */
-function scanQuotes(raw: string): { unbalanced: boolean; lineBreak: boolean } {
+function scanQuotes(raw: string): { unbalanced: boolean; lineBreak: boolean; oddHash: boolean } {
   let q = '';
   let lineBreak = false;
+  let oddHash = false;
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i] as string;
     if (q === "'") {
@@ -65,16 +71,25 @@ function scanQuotes(raw: string): { unbalanced: boolean; lineBreak: boolean } {
       if (ch === '\\') i++;
       else if (ch === '"') q = '';
     } else if (ch === '\\') {
-      if (i + 1 >= raw.length) return { unbalanced: true, lineBreak };
+      if (i + 1 >= raw.length) return { unbalanced: true, lineBreak, oddHash };
       if (raw[i + 1] === '\n' || raw[i + 1] === '\r') lineBreak = true;
       i++;
     } else if (ch === "'" || ch === '"') {
       q = ch;
+    } else if (ch === '#' && i > 0 && !/[\s;&|()]/.test(raw[i - 1] as string)) {
+      // shell-quote starts a comment here, but a shell only does so at the start of a word.
+      oddHash = true;
     } else if (ch === '\n' || ch === '\r') {
       lineBreak = true;
     }
   }
-  return { unbalanced: q !== '', lineBreak };
+  return { unbalanced: q !== '', lineBreak, oddHash };
+}
+
+/** `file:` URLs are local paths. */
+function stripFile(s: string): string {
+  const m = /^file:(\/\/)?/i.exec(s);
+  return m ? s.slice(m[0].length) : s;
 }
 
 function isPathLike(s: string): boolean {
@@ -83,19 +98,19 @@ function isPathLike(s: string): boolean {
 }
 
 /** Candidate path strings a single word may refer to. `forced` marks cd targets and redirect targets. */
-function candidatesOf(s: string, forced: boolean): string[] {
+function candidatesOf(s0: string, forced: boolean): string[] {
+  const s = stripFile(s0);
+  if (s !== s0) return [s];
   if (/^-/.test(s)) {
     const out: string[] = [];
     const eq = s.indexOf('=');
     if (eq !== -1) {
-      const v = s.slice(eq + 1);
+      const v = stripFile(s.slice(eq + 1));
       if (v !== '' && isPathLike(v)) out.push(v);
     }
-    if (!s.includes('://') && s.includes('/')) {
-      out.push(s.slice(s.indexOf('/')));
-      const attached = s.replace(/^-+[A-Za-z]/, '');
-      if (attached !== s && attached !== '') out.push(attached);
-    }
+    const attached = s.replace(/^-+[A-Za-z]/, '');
+    if (attached !== s && attached !== '' && isPathLike(attached)) out.push(attached);
+    if (!s.includes('://') && s.includes('/')) out.push(s.slice(s.indexOf('/')));
     return out;
   }
   const m = ASSIGN.exec(s);
@@ -170,7 +185,7 @@ function isSymlink(p: string): boolean {
 }
 
 /** Command-word analysis (rules 5-8) of `ws`, which starts at or before the command word. */
-function analyze(ws: string[], sig: Signals, nested: boolean): void {
+function analyze(ws: string[], sig: Signals, nested: boolean, piped = false): void {
   let i = 0;
   while (i < ws.length && ASSIGN.test(ws[i] as string)) i++;
   if (i >= ws.length) return;
@@ -183,6 +198,7 @@ function analyze(ws: string[], sig: Signals, nested: boolean): void {
 
   if (RESERVED.has(word)) return r5(`Shell keyword "${word}" hides the real command.`);
   if (RULE5_WORDS.has(base)) return r5(`"${base}" runs code that cannot be checked.`);
+  if (piped && INTERPRETERS.test(base)) return r5(`Piping into "${base}" runs downloaded or generated code.`);
   if (nested && base === 'cd') return r5('cd inside a wrapper changes the working folder in a way that cannot be tracked.');
 
   if (WRAPPERS.has(base)) {
@@ -190,7 +206,7 @@ function analyze(ws: string[], sig: Signals, nested: boolean): void {
     if (base === 'env' && args.some((a) => /^(-S|-C|--split-string|--chdir)/.test(a))) {
       return r5('env -S/-C runs a string or changes folder in a way that cannot be checked.');
     }
-    for (let j = 0; j < args.length; j++) if (j === 0 || args[j] !== '.') analyze(args.slice(j), sig, true);
+    for (let j = 0; j < args.length; j++) if (j === 0 || args[j] !== '.') analyze(args.slice(j), sig, true, piped);
     return;
   }
 
@@ -201,7 +217,8 @@ function analyze(ws: string[], sig: Signals, nested: boolean): void {
   } else if (base === 'git') analyzeGit(args, sig);
   else if (base === 'gh') analyzeGh(args, sig);
   else if (JS_PMS.has(base)) {
-    if (args.some((a) => JS_INSTALL.has(a)) || (base === 'npm' && args.includes('exec'))) sig.r7 = true;
+    if (args.some((a) => JS_INSTALL.has(a)) || ((base === 'npm' || base === 'pnpm') && args.includes('exec')) ||
+      (base === 'bun' && args.includes('x'))) sig.r7 = true;
     if (base === 'yarn' && !args.some((a) => !a.startsWith('-'))) sig.r7 = true;
     if (args.includes('publish')) sig.r8 = true;
   } else if (DOWNLOAD_RUN.has(base) || base === 'brew') sig.r7 = true;
@@ -210,6 +227,8 @@ function analyze(ws: string[], sig: Signals, nested: boolean): void {
   } else if (/^python[\d.]*$/.test(base)) {
     const m = args.indexOf('-m');
     if (m !== -1 && /^pip[\d.]*$/.test(args[m + 1] ?? '') && args.includes('install')) sig.r7 = true;
+  } else if (base === 'deno') {
+    if (args.includes('install') || args.some((a) => a.startsWith('npm:') || a.startsWith('jsr:'))) sig.r7 = true;
   } else if (base === 'pipx') {
     if (args.some((a) => a === 'install' || a === 'run')) sig.r7 = true;
   } else if (base === 'uv') {
@@ -238,7 +257,16 @@ function analyzeGit(args: string[], sig: Signals): void {
   if (sub === undefined) return;
   if (sub === 'push') sig.r8 = true;
   else if (sub === 'clean' || sub === 'restore') sig.r6 = true;
-  else if (sub === 'reset' && rest.includes('--hard')) sig.r6 = true;
+  else if (sub === 'rm') sig.r6 = true;
+  else if (sub === 'branch' && rest.some((a) => a === '--delete' || /^-[A-Za-z]*[dD][A-Za-z]*$/.test(a))) sig.r6 = true;
+  else if (sub === 'stash' && (rest[0] === 'drop' || rest[0] === 'clear')) sig.r6 = true;
+  else if (sub === 'worktree' && (rest[0] === 'remove' || rest[0] === 'prune')) sig.r6 = true;
+  else if (sub === 'config') {
+    const positional = rest.filter((a) => !a.startsWith('-'));
+    if (positional.length >= 2 || rest.some((a) => ['--add', '--replace-all', '--edit', '-e'].includes(a))) {
+      sig.r5 ??= 'git config can set an alias or command that cannot be checked.';
+    }
+  } else if (sub === 'reset' && rest.includes('--hard')) sig.r6 = true;
   else if (sub === 'checkout' && rest.includes('--')) sig.r6 = true;
   else if (sub === 'rebase' && rest.some((a) => a === '-x' || a.startsWith('--exec'))) sig.r5 ??= 'git rebase --exec runs another command.';
   else if (sub === 'submodule' && rest.includes('foreach')) sig.r5 ??= 'git submodule foreach runs another command.';
@@ -255,7 +283,14 @@ function analyzeGh(args: string[], sig: Signals): void {
   sig.r8 = true;
 }
 
-function processCommand(words: Word[], targets: Word[], state: { cwds: string[] }, sig: Signals, ctx: GateContext): void {
+function processCommand(
+  words: Word[],
+  targets: Word[],
+  state: { cwds: string[]; cdSeen?: boolean },
+  sig: Signals,
+  ctx: GateContext,
+  piped: boolean,
+): void {
   const cwds = state.cwds;
   const raws: string[] = [];
   const add = (w: Word, forced: boolean) => {
@@ -283,7 +318,7 @@ function processCommand(words: Word[], targets: Word[], state: { cwds: string[] 
   };
 
   const plain = words.map((w) => w.s);
-  for (const s of plain) if (RISKY_VARS.test(s)) sig.r5 ??= 'Changing HOME, PWD, PATH or similar cannot be tracked.';
+  for (const s of plain) if (RISKY_VARS.test(s)) sig.r5 ??= 'Changing HOME, PWD, PATH, GIT_* or similar cannot be tracked.';
   for (const t of targets) add(t, true);
 
   let ci = 0;
@@ -293,12 +328,16 @@ function processCommand(words: Word[], targets: Word[], state: { cwds: string[] 
   let cdNoArg = false;
   if (cmdWord !== undefined) {
     if (cmdWord.glob) sig.r5 ??= 'The command name is a glob.';
-    analyze(plain, sig, false);
+    analyze(plain, sig, false, piped);
     if (path.basename(cmdWord.s).toLowerCase() === 'cd' && cmdWord.s === 'cd') {
       const args = words.slice(ci + 1).filter((w) => !/^-[LPe@]+$/.test(w.s) && w.s !== '--');
-      if (args[0] === undefined) cdNoArg = true;
+      if (args[0] === undefined) {
+        cdNoArg = true;
+        state.cdSeen = true;
+      }
       else if (args[0].s === '-') sig.r5 ??= 'cd - goes to an unknown previous folder.';
       else cdTarget = args[0];
+      state.cdSeen = true;
     }
   }
   for (const w of words) add(w, w === cdTarget);
@@ -337,24 +376,30 @@ export function classifyBash(command: string, ctx: GateContext): Classification 
   const q = scanQuotes(command);
   if (q.unbalanced) sig.r5 = 'The command has an unbalanced quote.';
   else if (q.lineBreak) sig.r5 = 'The command has a line break that separates commands.';
+  else if (q.oddHash) sig.r5 = 'A # inside a word hides the rest of the line from the parser.';
   else if (/[`]|\$\(|\$['"]/.test(command)) sig.r5 = 'The command uses backticks, $( ) or $\'…\' quoting.';
 
+  let usedPwd = false;
   let entries: ReturnType<typeof parse> | undefined;
   try {
-    entries = parse(command, (name) => (name === 'HOME' ? ctx.home : name === 'PWD' ? ctx.cwd : `$${name}`));
+    entries = parse(command, (name) => (name === 'HOME' ? ctx.home : name === 'PWD' ? ((usedPwd = true), ctx.cwd) : `$${name}`));
   } catch {
     sig.r5 ??= 'The command does not parse.';
   }
 
   if (entries !== undefined) {
-    const state = { cwds: [ctx.cwd] };
+    const state: { cwds: string[]; cdSeen?: boolean } = { cwds: [ctx.cwd] };
     let words: Word[] = [];
     let targets: Word[] = [];
     let pendingRedirect = false;
+    let pendingDup = false;
+    let piped = false;
     const flush = () => {
       if (pendingRedirect) sig.r5 ??= 'A redirection has no target.';
       pendingRedirect = false;
-      if (words.length > 0 || targets.length > 0) processCommand(words, targets, state, sig, ctx);
+      pendingDup = false;
+      if (words.length > 0 || targets.length > 0) processCommand(words, targets, state, sig, ctx, piped);
+      piped = false;
       words = [];
       targets = [];
     };
@@ -362,21 +407,28 @@ export function classifyBash(command: string, ctx: GateContext): Classification 
       if (typeof e === 'string' || (typeof e === 'object' && 'op' in e && e.op === 'glob')) {
         const w: Word = typeof e === 'string' ? { s: e, glob: false } : { s: (e as { pattern: string }).pattern, glob: true };
         if (w.s.includes('$')) sig.r5 ??= 'The command uses a variable that cannot be resolved.';
-        if (pendingRedirect) targets.push(w);
-        else words.push(w);
+        if (pendingRedirect) {
+          const isFd = pendingDup && !w.glob && /^(\d+|-)$/.test(w.s);
+          if (!isFd && !(!w.glob && SAFE_SINKS.has(w.s))) targets.push(w);
+        } else words.push(w);
         pendingRedirect = false;
+        pendingDup = false;
       } else if ('comment' in e) {
         continue;
       } else if ('op' in e) {
         const op = e.op as string;
-        if (CMD_SEPARATORS.has(op)) flush();
-        else if (REDIRECTS.has(op)) {
+        if (CMD_SEPARATORS.has(op)) {
+          flush();
+          piped = op === '|';
+        } else if (REDIRECTS.has(op) || FD_DUP.has(op)) {
           if (words.length === 1 && /^\d+$/.test((words[0] as Word).s)) words = [];
           pendingRedirect = true;
+          pendingDup = FD_DUP.has(op);
         } else sig.r5 ??= `The operator "${op}" cannot be checked.`;
       } else sig.r5 ??= 'The command has a token that cannot be checked.';
     }
     flush();
+    if (usedPwd && state.cdSeen) sig.r5 ??= '$PWD after a cd cannot be tracked.';
   }
 
   if (sig.blocked !== undefined) return blockedResult(sig.blocked);

