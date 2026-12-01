@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'shell-quote';
-import { candidatesOf, colonParts } from './bash/candidates.js';
+import { candidatesOf, colonParts, commaParts } from './bash/candidates.js';
 import { analyze, ASSIGN, RISKY_VARS, type Signals } from './bash/commands.js';
 import { expandGlob } from './bash/glob.js';
 import { blockedResult, firstBlocked } from './blocked.js';
@@ -110,7 +110,7 @@ function processCommand(
       sig.r5 ??= 'A file: URL with a remote host or bad escapes cannot be checked.';
     });
     raws.push(...cands);
-    blockOnly.push(...colonParts(w.s, cands));
+    blockOnly.push(...colonParts(w.s, cands), ...commaParts(w.s, cands));
     if (BRACE_EXPANSION.test(w.s) && (cands.length > 0 || w.s.includes('..'))) sig.r5 ??= 'A brace expansion cannot be checked.';
     if (cands.length === 0 && !w.s.startsWith('-') && w.s !== '' && !w.s.includes('\0')) {
       for (const cwd of cwds) if (isSymlink(path.join(cwd, w.s))) raws.push(w.s);

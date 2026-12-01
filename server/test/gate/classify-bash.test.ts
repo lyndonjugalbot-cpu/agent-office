@@ -355,6 +355,13 @@ describe('group B fixes', () => {
     });
     table([
       ['chdir proj .claude && cat settings.json', 5], ['chdir sub && cat lnk/settings.json', 5], ['builtin chdir sub', 5],
+      [`docker run --mount type=bind,source=${'$HOME'}/.claude,target=/c img`, 1],
+      ['docker run --mount type=bind,source=~/.claude,target=/c img', 1],
+      ['docker run --mount type=bind,src=~/.claude.json,dst=/c img', 1],
+      ['docker run --mount type=bind,source=./data,target=/d img', 10], ['docker ps --format=a,b', 10],
+      ['docker run --mount type=bind,source=/etc,target=/d img', 10],
     ]);
+    it('R32 with an absolute home path', () =>
+      expect(rule(`docker run --mount type=bind,source=${home}/.claude,target=/c img`)).toBe(1));
   });
 });

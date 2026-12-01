@@ -81,3 +81,20 @@ export function colonParts(s: string, cands: string[]): string[] {
   }
   return out;
 }
+
+/**
+ * Paths inside comma-separated key=value lists (R32: docker --mount type=bind,source=~/.claude,target=/c): each
+ * comma part and the text after each `=` in it. Like colonParts, only checked against blocked roots (rule 1).
+ */
+export function commaParts(s: string, cands: string[]): string[] {
+  const out: string[] = [];
+  for (const c of [s, ...cands]) {
+    if (!c.includes(',')) continue;
+    for (const part of c.split(',')) {
+      const vals = [part];
+      for (let i = part.indexOf('='); i !== -1; i = part.indexOf('=', i + 1)) vals.push(part.slice(i + 1));
+      for (const v of vals) if (v !== '') out.push(...valueCands(v, () => {}));
+    }
+  }
+  return out;
+}
