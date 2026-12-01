@@ -419,4 +419,15 @@ describe('Runner group C round 2', () => {
     expect(resumed.costUsd).toBeCloseTo(2.3);
   });
 
+  it('4: an API error code is forgotten once the agent goes on (text or tool use)', async () => {
+    for (const next of [{ kind: 'text', text: 'carrying on' }, { kind: 'tool_use', id: 't1', toolName: 'Read', input: { file_path: 'a.txt' } }] as const) {
+      build([[]]);
+      engine.run = async function* () {
+        yield { kind: 'error', code: 'rate_limit', text: 'Rate limited' };
+        yield next;
+        yield { kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: 1, durationMs: 1, isError: true };
+      };
+      expect((await runner.run(req)).error).toBe('The agent stopped with an error (error_max_turns).');
+    }
+  });
 });

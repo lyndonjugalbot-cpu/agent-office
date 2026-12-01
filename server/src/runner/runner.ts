@@ -160,9 +160,11 @@ export class Runner {
             }
             break;
           case 'text':
+            apiError = null; // the agent went on after the API error, so it no longer explains the ending
             this.emit(task.id, 'said', m.text);
             break;
           case 'tool_use': {
+            apiError = null;
             const summary = this.redact(summarizeToolUse(m.toolName, m.input, [project.folderPath, ctx.projectRoot], d.findings.toolNames));
             this.actions.set(task.id, summary);
             this.emit(task.id, 'action', summary, { toolName: m.toolName, toolUseId: m.id });
