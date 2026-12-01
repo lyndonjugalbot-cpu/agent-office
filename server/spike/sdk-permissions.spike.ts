@@ -19,13 +19,13 @@ import {
   analyse,
   runComplete,
   writeEscapesRoot,
-  DISALLOWED_TOOLS,
   HOOK_TIMEOUT_S,
   WAIT_MS,
   type Call,
   type RunObs,
 } from './analyse.js';
 import { leaksKey, makeSanitiser } from './sanitise.js';
+import { buildOptions, SPIKE_SANDBOX } from './options.js';
 
 const apiKey = process.env.ANTHROPIC_API_KEY;
 if (!apiKey) {
@@ -47,27 +47,10 @@ for (const d of [project, outside, configDir]) mkdirSync(d);
 writeFileSync(join(project, 'inside.txt'), 'inside file\n');
 writeFileSync(join(outside, 'outside.txt'), 'outside file\n'); // also the Edit probe's target (step 5)
 
-const sandbox = {
-  enabled: true,
-  failIfUnavailable: true,
-  autoAllowBashIfSandboxed: false,
-  allowUnsandboxedCommands: false,
-  filesystem: { allowWrite: [project] },
-} satisfies NonNullable<Options['sandbox']>;
-
-function baseOptions(): Options {
-  return {
-    cwd: project,
-    model: CHEAP_TEST_MODEL,
-    maxBudgetUsd: 0.5,
-    settingSources: [],
-    strictMcpConfig: true,
-    permissionMode: 'default',
-    disallowedTools: [...DISALLOWED_TOOLS],
-    sandbox,
-    env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
-  };
-}
+const where = {
+  cwd: project,
+  env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
+};
 
 type Run = RunObs & { messages: SDKMessage[] };
 
@@ -89,12 +72,7 @@ async function runQuery(prompt: string, extra: Partial<Options>, hook?: HookCall
     }
     return canUse ? canUse(tool, input, opts) : { behavior: 'allow', updatedInput: input };
   };
-  const options: Options = {
-    ...baseOptions(),
-    ...extra,
-    hooks: { PreToolUse: [{ hooks: [loggingHook], timeout: extra.hooks?.PreToolUse?.[0]?.timeout }] },
-    canUseTool: loggingCanUse,
-  };
+  const options = buildOptions(where, extra, loggingHook, loggingCanUse);
   try {
     for await (const m of query({ prompt, options })) {
       run.messages.push(m);
@@ -183,7 +161,7 @@ async function main(): Promise<number> {
 
   const analysis = analyse({
     outsideMarkers: [outside, '../' + basename(outside)],
-    sandbox: sandbox as unknown as Record<string, unknown>,
+    sandbox: SPIKE_SANDBOX as unknown as Record<string, unknown>,
     run1,
     files: {
       bashInside: existsSync(join(project, 'bash-inside.txt')),
