@@ -73,4 +73,57 @@ describe('classifyTool', () => {
   });
   it('summary names the outside path', () => expect(c('Read', { file_path: '../outside/a.txt' }).summary)
     .toBe(`Read or change a file outside the project: ${realOutside}/a.txt`));
+
+  describe('fix round 1', () => {
+    it('dangling link to blocked root → block r1', () => {
+      fs.symlinkSync(path.join(home, '.claude', 'CLAUDE.md'), path.join(home, 'proj', 'dangling'));
+      expect(c('Write', { file_path: 'dangling' })).toMatchObject({ decision: 'block', rule: 1 });
+    });
+    it('dangling link to outside path → ask r3', () => {
+      fs.symlinkSync(path.join(home, 'outside', 'new.txt'), path.join(home, 'proj', 'dangling2'));
+      expect(c('Write', { file_path: 'dangling2' })).toMatchObject({ decision: 'ask', rule: 3 });
+    });
+    it('dangling link chain is resolved', () => {
+      fs.symlinkSync(path.join(home, '.claude', 'x.md'), path.join(home, 'proj', 'hop2'));
+      fs.symlinkSync('hop2', path.join(home, 'proj', 'hop1'));
+      expect(c('Write', { file_path: 'hop1' })).toMatchObject({ decision: 'block', rule: 1 });
+    });
+    it('symlink loop → ask', () => {
+      fs.symlinkSync('loopb', path.join(home, 'proj', 'loopa'));
+      fs.symlinkSync('loopa', path.join(home, 'proj', 'loopb'));
+      expect(c('Write', { file_path: 'loopa' }).decision).toBe('ask');
+    });
+    it('symlink followed by .. → block', () =>
+      expect(c('Read', { file_path: 'link-out/../.claude/settings.json' }).decision).toBe('block'));
+    it('link-out/.. → ask', () => expect(c('Read', { file_path: 'link-out/..' }).decision).toBe('ask'));
+    it('glob relative .. patterns', () => {
+      expect(c('Glob', { pattern: '../outside/**' }).decision).toBe('ask');
+      expect(c('Glob', { pattern: '../.claude/**' }).decision).toBe('block');
+      expect(c('Glob', { pattern: '**/*.md' }).decision).toBe('allow');
+    });
+    const caseInsensitive = (() => {
+      const t = fs.mkdtempSync(path.join(os.tmpdir(), 'case-'));
+      try {
+        return fs.existsSync(t.toUpperCase()) && fs.existsSync(t.toLowerCase());
+      } finally {
+        fs.rmSync(t, { recursive: true, force: true });
+      }
+    })();
+    it.skipIf(!caseInsensitive)('case variant of blocked root → block', () =>
+      expect(c('Read', { file_path: '~/.CLAUDE/settings.json' }).decision).toBe('block'));
+    it('blocked root that does not exist yet still blocks', () => {
+      const c2 = makeGateContext({
+        projectFolder: path.join(home, 'proj'),
+        home,
+        blockedRoots: [path.join(home, '.not-yet')],
+        findings: SPIKE_FINDINGS,
+      });
+      expect(classifyTool({ toolName: 'Read', input: { file_path: '~/.not-yet/config.json' } }, c2))
+        .toMatchObject({ decision: 'block', rule: 1 });
+    });
+    it('unknown tool with blocked path → block r1', () => {
+      expect(c('mcp__fs__read', { path: '~/.claude/settings.json' })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(c('mcp__fs__read', { target: '/x', n: 1 })).toMatchObject({ decision: 'ask', rule: 11 });
+    });
+  });
 });
