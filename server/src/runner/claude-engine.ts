@@ -4,7 +4,7 @@
  */
 import { query, type HookCallback, type HookJSONOutput, type Options, type PermissionResult, type SandboxSettings, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { AbortError } from '../errors.js';
-import type { SpikeFindings } from '../gate/findings.js';
+import type { SpikeFindings, ToolNames } from '../gate/findings.js';
 import { CHECK_FAILED_MESSAGE, TIMED_OUT_MESSAGE } from '../gate/handlers.js';
 import type { AgentEngine, EngineMessage, EngineRunParams, PermissionDecision } from './engine.js';
 
@@ -78,6 +78,14 @@ export function agentEnv(apiKey: string, claudeConfigDir: string): Record<string
     // F1: strips Anthropic and cloud credentials from the environment of Bash and other subprocesses.
     CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
   };
+}
+
+/**
+ * The tools an agent may use (F4): every known tool except the subagent one, which is also disallowed. The spike
+ * uses this list too.
+ */
+export function agentTools(t: ToolNames): string[] {
+  return [t.read, t.write, t.edit, t.notebookEdit, t.glob, t.grep, t.bash, t.webSearch, t.webFetch];
 }
 
 /** The spike's sandbox value with the fields the gate relies on forced on top (F1). */
@@ -167,7 +175,7 @@ export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Optio
     strictMcpConfig: true,
     permissionMode: 'default',
     env: agentEnv(p.apiKey, d.claudeConfigDir),
-    tools: [t.read, t.write, t.edit, t.notebookEdit, t.glob, t.grep, t.bash, t.webSearch, t.webFetch],
+    tools: agentTools(t),
     disallowedTools: [t.subagent],
     maxBudgetUsd: p.budgetUsd,
     abortController: d.abortController,

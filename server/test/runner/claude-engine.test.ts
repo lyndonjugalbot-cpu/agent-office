@@ -13,6 +13,7 @@ import { AbortError } from '../../src/errors.js';
 import { SPIKE_FINDINGS, type SpikeFindings } from '../../src/gate/findings.js';
 import {
   agentEnv,
+  agentTools,
   buildQueryOptions,
   ClaudeAgentEngine,
   EngineNotVerifiedError,
@@ -124,6 +125,7 @@ describe('buildQueryOptions', () => {
     expect(o.tools).toEqual([t.read, t.write, t.edit, t.notebookEdit, t.glob, t.grep, t.bash, t.webSearch, t.webFetch]);
     expect(o.tools).not.toContain(t.subagent);
     expect(o.allowedTools).toBeUndefined();
+    expect(o.tools).toEqual(agentTools(t));
   });
 
   it('keeps Bash in the project folder and scrubs credentials from subprocesses (R30, F1)', () =>

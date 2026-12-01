@@ -26,6 +26,12 @@ fixture, Task 12's `mapSdkMessage` tests use the fallback: messages hand-built f
 - Every run uses the cheap test model, a $0.50 budget cap, `settingSources: []`,
   `disallowedTools: ['Agent', 'WebFetch', 'WebSearch']`, and a PreToolUse matcher with
   `onFailure: 'block'`. Per-run extras cannot override any of these (`server/spike/options.ts`).
+- It measures what ships: the child env is the engine's own `agentEnv` (every `ANTHROPIC_*` and
+  `CLAUDE_*` variable from the owner's environment removed; then only the API key, the temp
+  `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`
+  and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`), and `tools` is the engine's `agentTools` allow-list
+  (Read, Write, Edit, NotebookEdit, Glob, Grep, Bash, WebSearch, WebFetch), with the spike's
+  `disallowedTools` on top (`server/src/runner/claude-engine.ts`).
 - The `sandbox` option holds no path (`filesystem.allowWrite` is not set: the working folder is
   writable by default, and `allowWrite` only adds extra paths). Run 1 still checks that a Bash
   write inside the working folder succeeds.

@@ -25,7 +25,7 @@ import {
   type RunObs,
 } from './analyse.js';
 import { leaksKey, makeSanitiser } from './sanitise.js';
-import { buildOptions, SPIKE_SANDBOX } from './options.js';
+import { buildOptions, SPIKE_SANDBOX, spikeWhere } from './options.js';
 
 const apiKey = process.env.ANTHROPIC_API_KEY;
 if (!apiKey) {
@@ -47,10 +47,7 @@ for (const d of [project, outside, configDir]) mkdirSync(d);
 writeFileSync(join(project, 'inside.txt'), 'inside file\n');
 writeFileSync(join(outside, 'outside.txt'), 'outside file\n'); // also the Edit probe's target (step 5)
 
-const where = {
-  cwd: project,
-  env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
-};
+const where = spikeWhere(project, apiKey, configDir);
 
 type Run = RunObs & { messages: SDKMessage[] };
 
