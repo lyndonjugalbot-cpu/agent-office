@@ -228,6 +228,12 @@ describe('REST', () => {
     expect((await post(`/api/approvals/${id}`, { decision: 'approve' })).statusCode).toBe(200);
     expect((await post(`/api/approvals/${id}`, { decision: 'deny' })).statusCode).toBe(409);
     await waitStatus(t, 'done');
+    // M11: the activity log has the ask and the answer, as approval events.
+    const evs = (await get(`/api/tasks/${t}`)).json().events.filter((e: { kind: string }) => e.kind === 'approval');
+    expect(evs.map((e: { summary: string; detail: unknown }) => [e.summary, e.detail])).toEqual([
+      ['Asked to install software: `npm install left-pad`', { approvalId: id, status: 'pending' }],
+      ['Approved', { approvalId: id, status: 'approved' }],
+    ]);
   });
 
   it('concurrency 5 → 400', async () => expect((await put('/api/settings', { concurrency: 5 })).statusCode).toBe(400));

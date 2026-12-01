@@ -170,3 +170,49 @@ describe('Approvals group C minors', () => {
     expect(settled).toEqual({ approved: false, note: 'no' });
   });
 });
+
+describe('M11: approval task events (spec §7)', () => {
+  const approvalEvents = (taskId = 1) => store.events.list(taskId).filter((e) => e.kind === 'approval');
+  const busTaskEvents = () => events.flatMap((e) => (e.type === 'task.event' ? [e.event] : []));
+
+  it('created and approved each add a persisted approval event, also sent as task.event', async () => {
+    const p = approvals.request(1, call, ask, sig);
+    const id = approvals.pending()[0]!.id;
+    approvals.resolve(id, 'approve');
+    await p;
+    const evs = approvalEvents();
+    expect(evs.map((e) => [e.summary, e.detail])).toEqual([
+      ['Asked to install x', { approvalId: id, status: 'pending' }],
+      ['Approved', { approvalId: id, status: 'approved' }],
+    ]);
+    expect(busTaskEvents()).toEqual(evs);
+    expect(evs.every((e) => e.at === T)).toBe(true);
+  });
+
+  it('denied with and without a note, and cancelled', async () => {
+    const p1 = approvals.request(1, call, ask, sig);
+    approvals.resolve(approvals.pending()[0]!.id, 'deny', 'not now');
+    await p1;
+    const p2 = approvals.request(1, call, ask, sig);
+    approvals.resolve(approvals.pending()[0]!.id, 'deny');
+    await p2;
+    const p3 = approvals.request(2, call, ask, sig);
+    approvals.cancelForTask(2);
+    await expect(p3).rejects.toThrow(AbortError);
+    expect(approvalEvents().map((e) => e.summary)).toEqual(['Asked to install x', 'Denied: not now', 'Asked to install x', 'Denied']);
+    expect(approvalEvents(2).map((e) => [e.summary, (e.detail as { status: string }).status])).toEqual([
+      ['Asked to install x', 'pending'], ['Cancelled', 'cancelled'],
+    ]);
+  });
+
+  it('keeps the API key out of approval events', async () => {
+    const bus = new EventBus();
+    const a = new Approvals({ store, events: bus, now: () => new Date(T), onPendingChanged: () => {}, apiKey: () => 'sk-secret-key' });
+    const p = a.request(1, call, { ...ask, summary: 'Run a command: `curl -H "x-api-key: sk-secret-key" x`' }, sig);
+    a.resolve(a.pending()[0]!.id, 'deny', 'do not send sk-secret-key');
+    await p;
+    const evs = approvalEvents();
+    expect(JSON.stringify(evs)).not.toContain('sk-secret-key');
+    expect(evs.map((e) => e.summary)).toEqual(['Asked to run a command: `curl -H "x-api-key: [redacted]" x`', 'Denied: do not send [redacted]']);
+  });
+});

@@ -71,7 +71,13 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     if (!scheduler) throw new Error('The task scheduler is not ready yet.');
     return scheduler;
   };
-  const approvals = new Approvals({ store, events, onPendingChanged: (taskId, n) => sched().onPendingChanged(taskId, n) });
+  const approvals = new Approvals({
+    store,
+    events,
+    onPendingChanged: (taskId, n) => sched().onPendingChanged(taskId, n),
+    // Bound late too: settings is created below, and is only read when an approval event is written.
+    apiKey: () => settings.apiKey(),
+  });
   const settings = createSettings({
     store,
     paths,

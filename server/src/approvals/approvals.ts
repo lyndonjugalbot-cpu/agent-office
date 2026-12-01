@@ -24,6 +24,8 @@ export class Approvals {
       store: Store;
       events: EventBus;
       onPendingChanged: (taskId: number, pending: number) => void;
+      /** The saved API key, kept out of the approval task events. */
+      apiKey?: () => string | null;
       now?: () => Date;
     },
   ) {
@@ -64,6 +66,7 @@ export class Approvals {
         fail: (e) => { cleanup(); reject(e); },
       });
     });
+    this.taskEvent(row, `Asked to ${row.summary.charAt(0).toLowerCase()}${row.summary.slice(1)}`);
     events.emit({ type: 'approval.created', approval: row });
     this.notify(taskId);
     // Still waiting (nobody answered while being told): follow the signal.
@@ -81,6 +84,7 @@ export class Approvals {
     const w = this.waiters.get(id);
     this.waiters.delete(id);
     w?.settle({ approved: decision === 'approve', note: row.note });
+    this.taskEvent(row, row.status === 'approved' ? 'Approved' : row.note?.trim() ? `Denied: ${row.note.trim()}` : 'Denied');
     events.emit({ type: 'approval.resolved', approval: row });
     this.notify(row.taskId);
     return row;
@@ -116,8 +120,23 @@ export class Approvals {
       this.waiters.delete(a.id);
       w?.fail(new AbortError('Approval cancelled'));
     }
-    for (const a of cancelled) events.emit({ type: 'approval.resolved', approval: a });
+    for (const a of cancelled) {
+      this.taskEvent(a, 'Cancelled');
+      events.emit({ type: 'approval.resolved', approval: a });
+    }
     for (const t of tasks) this.notify(t);
+  }
+
+  /** The task's activity log entry for an approval (spec §7): stored, then sent as task.event. Never throws. */
+  private taskEvent(a: Approval, summary: string): void {
+    try {
+      const key = this.d.apiKey?.();
+      const text = key ? summary.split(key).join('[redacted]') : summary;
+      const event = this.d.store.events.append(a.taskId, 'approval', text, { approvalId: a.id, status: a.status }, this.now().toISOString());
+      this.d.events.emit({ type: 'task.event', event });
+    } catch (e) {
+      console.error('Approvals: recording the approval event failed:', e);
+    }
   }
 
   private notify(taskId: number): void {
