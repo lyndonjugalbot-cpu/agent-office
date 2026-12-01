@@ -126,6 +126,7 @@ export class Runner {
     // The SDK's total is cumulative for a session, also across resumes (Ruling R42): a run costs the difference from
     // the last total seen for the task's session. A session other than the one the task had starts from 0.
     let lastSessionTotal = task.sessionCostUsd;
+    let sessionId = task.sessionId;
     try {
       const ctx = makeGateContext({
         projectFolder: project.folderPath,
@@ -148,7 +149,10 @@ export class Runner {
       for await (const m of stream) {
         switch (m.kind) {
           case 'session':
-            if (m.sessionId !== task.sessionId) lastSessionTotal = 0;
+            if (m.sessionId !== sessionId) {
+              lastSessionTotal = 0;
+              sessionId = m.sessionId;
+            }
             d.store.tasks.update(task.id, { sessionId: m.sessionId });
             break;
           case 'text':

@@ -362,6 +362,17 @@ describe('Runner cost accounting (I1, Ruling R42)', () => {
     expect(store.tasks.get(task.id)!.sessionCostUsd).toBe(0.3);
   });
 
+  it('a repeated session message for the same new session does not reset the count again', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 'new' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0.5, numTurns: 1, durationMs: 1, isError: false };
+      yield { kind: 'session', sessionId: 'new' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0.8, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect((await runner.run(req)).costUsd).toBeCloseTo(0.8);
+  });
+
   it('a different session id than the task had starts counting from 0', async () => {
     const t = store.tasks.update(task.id, { sessionCostUsd: 0.2 });
     build([[]]);
