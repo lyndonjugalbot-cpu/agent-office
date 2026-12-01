@@ -4,7 +4,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import type { AppDeps } from '../app.js';
-import { AbortError, ConflictError, NotFoundError, ValidationError } from '../errors.js';
+import { AppError } from '../errors.js';
 import { registerGuards } from './guards.js';
 import { approvalRoutes } from './routes/approvals.js';
 import { fsRoutes } from './routes/fs.js';
@@ -17,10 +17,6 @@ import { teamRoutes } from './routes/team.js';
 import { registerWs } from './ws.js';
 
 export const GENERIC_ERROR = 'Something went wrong.';
-
-/** The app's own errors carry the HTTP status to answer with, and a message written for the owner. */
-const APP_ERRORS = [NotFoundError, ConflictError, ValidationError, AbortError];
-const isAppError = (e: unknown): e is Error & { status: number } => APP_ERRORS.some((C) => e instanceof C);
 
 /**
  * The local REST + WebSocket API (spec §9). `port` is the port clients reach the server on and the one the host and
@@ -48,7 +44,8 @@ export async function buildServer(deps: AppDeps, o: { port: number; dev: boolean
   });
 
   app.setErrorHandler((err: FastifyError, _req, reply) => {
-    if (isAppError(err)) return reply.code(err.status).send({ error: err.message });
+    // The app's own errors carry their status and a message written for the owner; nothing else is echoed.
+    if (err instanceof AppError) return reply.code(err.status).send({ error: err.message });
     const status = err.statusCode;
     if (typeof status === 'number' && status >= 400 && status < 500) return reply.code(status).send({ error: err.message });
     console.error('API request failed:', err);
