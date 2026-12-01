@@ -457,6 +457,21 @@ describe('decisions', () => {
   });
 });
 
+const SECURITY_HEADERS = {
+  'content-security-policy': "frame-ancestors 'none'",
+  'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
+  'cross-origin-resource-policy': 'same-origin',
+};
+
+describe('I3: security headers', () => {
+  it('are on API answers, refusals, errors and 404s', async () => {
+    for (const r of [await get('/api/state'), await get('/api/state', { host: 'evil.com' }), await get('/api/nope'), await post('/api/tasks', { bad: 1 })]) {
+      expect(r.headers).toMatchObject(SECURITY_HEADERS);
+    }
+  });
+});
+
 describe('production static files', () => {
   it('serves webDist with an SPA fallback, behind the same guards', async () => {
     const dist = join(base, 'dist');
@@ -472,6 +487,8 @@ describe('production static files', () => {
     expect(deep.body).toContain('office');
     expect((await get('/api/nope')).json()).toEqual({ error: 'Not found' });
     expect((await get('/', { host: 'evil.com' })).statusCode).toBe(403);
+    // I3: static files and the SPA fallback carry the security headers too.
+    for (const r of [await get('/'), await get('/assets/app.js'), deep]) expect(r.headers).toMatchObject(SECURITY_HEADERS);
   });
 });
 

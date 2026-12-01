@@ -18,6 +18,13 @@ import { registerWs } from './ws.js';
 
 export const GENERIC_ERROR = 'Something went wrong.';
 
+export const SECURITY_HEADERS = {
+  'content-security-policy': "frame-ancestors 'none'",
+  'x-frame-options': 'DENY',
+  'x-content-type-options': 'nosniff',
+  'cross-origin-resource-policy': 'same-origin',
+} as const;
+
 /**
  * The local REST + WebSocket API (spec §9). `port` is the port clients reach the server on and the one the host and
  * origin guards allow; 0 means "whichever port it ends up listening on" (tests). `webDist`, when it exists, is served
@@ -30,6 +37,12 @@ export async function buildServer(deps: AppDeps, o: { port: number; dev: boolean
   // The websocket plugin first: its onRequest hook marks upgrade requests, so a socket refused by the guards below
   // is still destroyed once the 403 is written (otherwise it would hang open).
   await app.register(fastifyWebsocket, { options: { maxPayload: 64 * 1024 } });
+
+  // On every response, refusals and errors included: no framing (clickjacking), no MIME sniffing, no cross-origin reads.
+  app.addHook('onSend', async (_req, reply, payload) => {
+    reply.headers(SECURITY_HEADERS);
+    return payload;
+  });
 
   const port = (): number => o.port || ((app.server.address() as AddressInfo | null)?.port ?? 0);
   registerGuards(app, { port, dev: o.dev });
