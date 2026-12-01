@@ -1,0 +1,121 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Approvals } from '../../src/approvals/approvals.js';
+import { AbortError } from '../../src/errors.js';
+import { EventBus } from '../../src/events/bus.js';
+import { SPIKE_FINDINGS, type SpikeFindings } from '../../src/gate/findings.js';
+import { createPermissionHandlers } from '../../src/gate/handlers.js';
+import { openStore } from '../../src/store/store.js';
+import type { Store } from '../../src/store/types.js';
+import { makeGateFixture } from './fixture.js';
+
+const T = '2026-12-01T00:00:00.000Z';
+const CANT = "This action can't be approved safely yet, so it was blocked.";
+let store: Store;
+let approvals: Approvals;
+let ac: AbortController;
+let signal: AbortSignal;
+let ctx: ReturnType<typeof makeGateFixture>['ctx'];
+let h: ReturnType<typeof createPermissionHandlers>;
+let hBypass: ReturnType<typeof createPermissionHandlers>;
+let hWait: ReturnType<typeof createPermissionHandlers>;
+const waitFindings: SpikeFindings = { ...SPIKE_FINDINGS, toolsBypassingCanUseTool: ['Read'], preToolUseCanWait: true, preToolUseTimeoutS: 60 };
+
+beforeEach(() => {
+  ({ ctx } = makeGateFixture());
+  store = openStore(':memory:');
+  store.agents.insert({
+    rosterSlug: 'eng', division: 'engineering', nickname: 'Ada', emoji: 'x', color: '#fff', model: 'sonnet',
+    personaSnapshot: 'p', personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: T, firedAt: null,
+  } as never);
+  store.projects.insert({ name: 'P', folderPath: '/p', brief: '', createdAt: T });
+  store.tasks.insert({
+    projectId: 1, agentId: 1, instructions: 'do', status: 'working', budgetUsd: 1, costUsd: 0, sessionId: null,
+    error: null, createdAt: T, startedAt: null, finishedAt: null, nextPrompt: null,
+  });
+  approvals = new Approvals({ store, events: new EventBus(), onPendingChanged: () => {} });
+  ac = new AbortController();
+  signal = ac.signal;
+  h = createPermissionHandlers({ ctx, approvals, taskId: 1, findings: SPIKE_FINDINGS });
+  hBypass = createPermissionHandlers({ ctx, approvals, taskId: 1, findings: { ...SPIKE_FINDINGS, toolsBypassingCanUseTool: ['Read'] } });
+  hWait = createPermissionHandlers({ ctx, approvals, taskId: 1, findings: waitFindings });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  store.close();
+});
+
+describe('canUseTool', () => {
+  it('allows inside reads without an approval', async () => {
+    expect(await h.canUseTool('Read', { file_path: 'a.txt' }, { signal })).toEqual({ behavior: 'allow' });
+    expect(approvals.pending()).toHaveLength(0);
+  });
+  it('asks for installs; deny gives the default message', async () => {
+    const r = h.canUseTool('Bash', { command: 'npm i x' }, { signal });
+    expect(approvals.pending()[0]).toMatchObject({ summary: expect.any(String), toolName: 'Bash' });
+    approvals.resolve(approvals.pending()[0]!.id, 'deny');
+    expect(await r).toEqual({ behavior: 'deny', message: 'The owner denied this action.' });
+  });
+  it('deny with a note uses the note; approve allows', async () => {
+    const r1 = h.canUseTool('Bash', { command: 'npm i x' }, { signal });
+    approvals.resolve(approvals.pending()[0]!.id, 'deny', 'use pnpm');
+    expect(await r1).toEqual({ behavior: 'deny', message: 'use pnpm' });
+    const r2 = h.canUseTool('Bash', { command: 'npm i x' }, { signal });
+    approvals.resolve(approvals.pending()[0]!.id, 'approve');
+    expect(await r2).toEqual({ behavior: 'allow' });
+  });
+  it('blocked paths deny with no approval row', async () => {
+    const r = await h.canUseTool('Read', { file_path: '~/.claude/x' }, { signal });
+    expect(r).toMatchObject({ behavior: 'deny' });
+    expect(store.approvals.list()).toHaveLength(0);
+  });
+  it('an abort propagates as AbortError (not a deny)', async () => {
+    const r = h.canUseTool('Bash', { command: 'npm i x' }, { signal });
+    ac.abort();
+    await expect(r).rejects.toThrow(AbortError);
+  });
+});
+
+describe('preToolUse', () => {
+  it('returns null for allowed calls', async () => {
+    expect(await h.preToolUse('Read', { file_path: 'a' }, { signal })).toBeNull();
+  });
+  it('returns null for asks on tools that reach canUseTool', async () => {
+    expect(await h.preToolUse('Bash', { command: 'npm i x' }, { signal })).toBeNull();
+  });
+  it('blocks with the reason', async () => {
+    expect(await h.preToolUse('Read', { file_path: '~/.claude/x' }, { signal })).toMatchObject({ behavior: 'deny' });
+  });
+  it('bypassing tool + cannot wait → blocked', async () => {
+    expect(await hBypass.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal })).toEqual({ behavior: 'deny', message: CANT });
+  });
+  it('bypassing tool + can wait → asks and maps the result', async () => {
+    const r = hWait.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal });
+    approvals.resolve(approvals.pending()[0]!.id, 'approve');
+    expect(await r).toEqual({ behavior: 'allow' });
+    const r2 = hWait.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal });
+    approvals.resolve(approvals.pending()[0]!.id, 'deny', 'nope');
+    expect(await r2).toEqual({ behavior: 'deny', message: 'nope' });
+  });
+  it('an abort becomes a deny, never a rejection', async () => {
+    const r = hWait.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal });
+    ac.abort();
+    expect(await r).toMatchObject({ behavior: 'deny' });
+  });
+  it('times out before the hook does: cancels the row and denies', async () => {
+    vi.useFakeTimers();
+    const r = hWait.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal });
+    const id = approvals.pending()[0]!.id;
+    await vi.advanceTimersByTimeAsync(54_999);
+    expect(store.approvals.get(id)!.status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(2);
+    const res = await r;
+    expect(res).toMatchObject({ behavior: 'deny' });
+    expect((res as { message: string }).message).toMatch(/no answer|time/i);
+    expect(store.approvals.get(id)!.status).toBe('cancelled');
+  });
+  it('never throws on an unexpected error', async () => {
+    const boom = { request: () => { throw new Error('db down'); } } as unknown as Approvals;
+    const hb = createPermissionHandlers({ ctx, approvals: boom, taskId: 1, findings: waitFindings });
+    expect(await hb.preToolUse('Read', { file_path: '../outside/a.txt' }, { signal })).toMatchObject({ behavior: 'deny' });
+  });
+});

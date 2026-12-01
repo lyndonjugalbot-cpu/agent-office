@@ -1,0 +1,130 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ServerEvent } from '@agent-office/shared';
+import { Approvals } from '../../src/approvals/approvals.js';
+import { AbortError, ConflictError, NotFoundError } from '../../src/errors.js';
+import { EventBus } from '../../src/events/bus.js';
+import type { Classification, ToolCall } from '../../src/gate/types.js';
+import { openStore } from '../../src/store/store.js';
+import type { Store } from '../../src/store/types.js';
+
+const call: ToolCall = { toolName: 'Bash', input: { command: 'npm i x' } };
+const ask: Classification = { decision: 'ask', rule: 7, reason: 'installs', summary: 'Install x' };
+const T = '2026-12-01T00:00:00.000Z';
+
+let store: Store;
+let events: ServerEvent[];
+let pendingCalls: [number, number][];
+let approvals: Approvals;
+let ac: AbortController;
+let sig: AbortSignal;
+
+beforeEach(() => {
+  store = openStore(':memory:');
+  store.agents.insert({
+    rosterSlug: 'eng', division: 'engineering', nickname: 'Ada', emoji: 'x', color: '#fff', model: 'sonnet',
+    personaSnapshot: 'p', personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: T, firedAt: null,
+  } as never);
+  store.projects.insert({ name: 'P', folderPath: '/p', brief: '', createdAt: T });
+  for (let i = 0; i < 2; i++) {
+    store.tasks.insert({
+      projectId: 1, agentId: 1, instructions: 'do', status: 'working', budgetUsd: 1, costUsd: 0, sessionId: null,
+      error: null, createdAt: T, startedAt: null, finishedAt: null, nextPrompt: null,
+    });
+  }
+  const bus = new EventBus();
+  events = [];
+  bus.subscribe((e) => events.push(e));
+  pendingCalls = [];
+  approvals = new Approvals({
+    store, events: bus, now: () => new Date(T),
+    onPendingChanged: (t, n) => pendingCalls.push([t, n]),
+  });
+  ac = new AbortController();
+  sig = ac.signal;
+});
+afterEach(() => store.close());
+
+describe('Approvals', () => {
+  it('request → pending → approve resolves', async () => {
+    const p = approvals.request(1, call, ask, sig);
+    const [row] = approvals.pending();
+    expect(row).toMatchObject({ taskId: 1, toolName: 'Bash', summary: 'Install x', rule: 7, status: 'pending', createdAt: T });
+    expect(pendingCalls.at(-1)).toEqual([1, 1]);
+    expect(events.at(-1)).toMatchObject({ type: 'approval.created' });
+    approvals.resolve(row!.id, 'approve');
+    await expect(p).resolves.toEqual({ approved: true, note: null });
+    expect(pendingCalls.at(-1)).toEqual([1, 0]);
+    expect(events.at(-1)).toMatchObject({ type: 'approval.resolved', approval: { status: 'approved', resolvedAt: T } });
+  });
+
+  it('resolve twice → ConflictError; unknown → NotFoundError', () => {
+    void approvals.request(1, call, ask, sig);
+    const id = approvals.pending()[0]!.id;
+    approvals.resolve(id, 'approve');
+    expect(() => approvals.resolve(id, 'deny')).toThrow(ConflictError);
+    expect(() => approvals.resolve(99, 'deny')).toThrow(NotFoundError);
+  });
+
+  it('deny carries the note', async () => {
+    const p = approvals.request(1, call, ask, sig);
+    approvals.resolve(approvals.pending()[0]!.id, 'deny', 'use pnpm');
+    await expect(p).resolves.toEqual({ approved: false, note: 'use pnpm' });
+  });
+
+  it('abort cancels and rejects', async () => {
+    const p = approvals.request(1, call, ask, sig);
+    const id = approvals.pending()[0]!.id;
+    ac.abort();
+    await expect(p).rejects.toThrow(AbortError);
+    expect(store.approvals.get(id)!.status).toBe('cancelled');
+    expect(pendingCalls.at(-1)).toEqual([1, 0]);
+    expect(events.at(-1)).toMatchObject({ type: 'approval.resolved', approval: { status: 'cancelled' } });
+  });
+
+  it('an already-aborted signal cancels the row and rejects', async () => {
+    ac.abort();
+    await expect(approvals.request(1, call, ask, sig)).rejects.toThrow(AbortError);
+    expect(store.approvals.list().map((a) => a.status)).toEqual(['cancelled']);
+    expect(approvals.pending()).toHaveLength(0);
+  });
+
+  it('removes its abort listener once settled', async () => {
+    let removed = 0;
+    const real = sig.removeEventListener.bind(sig);
+    sig.removeEventListener = ((...a: Parameters<typeof real>) => { removed++; return real(...a); }) as typeof real;
+    const p = approvals.request(1, call, ask, sig);
+    approvals.resolve(approvals.pending()[0]!.id, 'approve');
+    await p;
+    expect(removed).toBe(1);
+  });
+
+  it('cancelForTask only touches that task', async () => {
+    const p1 = approvals.request(1, call, ask, sig);
+    void approvals.request(2, call, ask, sig);
+    approvals.cancelForTask(1);
+    await expect(p1).rejects.toThrow(AbortError);
+    expect(approvals.pending().map((a) => a.taskId)).toEqual([2]);
+    expect(pendingCalls.at(-1)).toEqual([1, 0]);
+  });
+
+  it('cancelAllPending rejects every waiter', async () => {
+    const p1 = approvals.request(1, call, ask, sig);
+    const p2 = approvals.request(2, call, ask, sig);
+    approvals.cancelAllPending();
+    await expect(p1).rejects.toThrow(AbortError);
+    await expect(p2).rejects.toThrow(AbortError);
+    expect(approvals.pending()).toHaveLength(0);
+  });
+
+  it('cancelling rows with no live waiter (left over from a crash) still cancels them', () => {
+    store.approvals.insert({ taskId: 1, toolName: 'Bash', input: {}, summary: 's', rule: 1, status: 'pending', note: null, createdAt: T, resolvedAt: null });
+    approvals.cancelAllPending();
+    expect(approvals.pending()).toHaveLength(0);
+    expect(pendingCalls.at(-1)).toEqual([1, 0]);
+  });
+
+  it('resolving a row with no live waiter (stale) still resolves it', () => {
+    const row = store.approvals.insert({ taskId: 1, toolName: 'Bash', input: {}, summary: 's', rule: 1, status: 'pending', note: null, createdAt: T, resolvedAt: null });
+    expect(approvals.resolve(row.id, 'deny').status).toBe('denied');
+  });
+});
