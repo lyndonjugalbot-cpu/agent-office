@@ -22,6 +22,18 @@ export function appPaths(home?: string): AppPaths {
   };
 }
 
+/**
+ * Roots no agent may touch (gate rule 1) and no project may contain (R31): the app's own data folder plus the
+ * owner's real Claude settings (`~/.claude/` and the `~/.claude.json` file). The app base can be moved with
+ * AGENT_OFFICE_HOME, but Claude's settings always live in the real home, so the two are kept apart.
+ *
+ * Runner (Task 10) and Projects (Task 13) must build their blocked roots with this, and must pass `os.homedir()`
+ * (never AGENT_OFFICE_HOME) as the gate's and Projects' `home`.
+ */
+export function blockedRoots(p: AppPaths, realHome: string = homedir()): string[] {
+  return [p.root, join(realHome, '.claude'), join(realHome, '.claude.json')];
+}
+
 /** Creates the app folders (owner-only). Only directories under `root` are ever chmod-ed. */
 export function ensureAppDirs(p: AppPaths): void {
   for (const dir of [p.root, dirname(p.rosterDir), p.claudeConfigDir]) {

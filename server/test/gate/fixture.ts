@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { appPaths, blockedRoots } from '../../src/config/paths.js';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
 import { makeGateContext, type GateContext } from '../../src/gate/types.js';
 
-/** A throwaway home folder with a project, an outside folder, a symlink out and the two blocked roots. */
+/** A throwaway home folder with a project, an outside folder, a symlink out and the blocked roots (R31). */
 export function makeGateFixture(): { base: string; home: string; realOutside: string; ctx: GateContext } {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-'));
   const home = path.join(base, 'home');
@@ -17,11 +18,12 @@ export function makeGateFixture(): { base: string; home: string; realOutside: st
   fs.writeFileSync(path.join(home, '.agent-office', 'config.json'), '{}');
   fs.mkdirSync(path.join(home, '.claude'));
   fs.writeFileSync(path.join(home, '.claude', 'settings.json'), '{}');
+  fs.writeFileSync(path.join(home, '.claude.json'), '{}');
   const realOutside = fs.realpathSync(path.join(home, 'outside'));
   const ctx = makeGateContext({
     projectFolder: path.join(home, 'proj'),
     home,
-    blockedRoots: [path.join(home, '.agent-office'), path.join(home, '.claude')],
+    blockedRoots: blockedRoots(appPaths(home), home),
     findings: SPIKE_FINDINGS,
   });
   return { base, home, realOutside, ctx };

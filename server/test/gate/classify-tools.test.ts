@@ -112,6 +112,14 @@ describe('classifyTool', () => {
     });
   });
 
+  describe('group B fixes', () => {
+    it('R31: the ~/.claude.json file is a blocked root', () => {
+      expect(c('Read', { file_path: '~/.claude.json' })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(c('Write', { file_path: `${home}/.claude.json` })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(c('Read', { file_path: '~/.claude.jsonx' })).toMatchObject({ decision: 'ask', rule: 3 });
+    });
+  });
+
   describe('fix round 2', () => {
     it('isInside is false for the sentinel', () => {
       expect(isInside(UNRESOLVABLE, UNRESOLVABLE)).toBe(false);

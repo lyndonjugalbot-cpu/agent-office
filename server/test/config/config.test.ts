@@ -1,8 +1,8 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appPaths, ensureAppDirs } from '../../src/config/paths.js';
+import { appPaths, blockedRoots, ensureAppDirs } from '../../src/config/paths.js';
 import { readApiKey, writeApiKey } from '../../src/config/api-key.js';
 
 let tmp: string;
@@ -39,6 +39,19 @@ describe('paths', () => {
       expect(statSync(d).mode & 0o777).toBe(0o700);
     }
     expect(existsSync(p.rosterDir)).toBe(false);
+  });
+});
+
+describe('blockedRoots (R31)', () => {
+  it('is the app root plus the real home\'s Claude settings', () => {
+    const p = appPaths(join(tmp, 'app-base'));
+    const real = join(tmp, 'real-home');
+    expect(blockedRoots(p, real)).toEqual([p.root, join(real, '.claude'), join(real, '.claude.json')]);
+  });
+  it('defaults to the OS home, never AGENT_OFFICE_HOME', () => {
+    process.env.AGENT_OFFICE_HOME = tmp;
+    const p = appPaths();
+    expect(blockedRoots(p)).toEqual([join(tmp, '.agent-office'), join(homedir(), '.claude'), join(homedir(), '.claude.json')]);
   });
 });
 

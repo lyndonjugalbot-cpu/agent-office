@@ -279,3 +279,9 @@ describe('fix round 4', () => {
     table([['ls [a-c]*.md', 10], ['echo [', 10], ['echo [] [!]', 10], ['grep -E "[0-9]+" a.txt', 10], ['ls [!a-z]*', 10]]);
   });
 });
+
+describe('group B fixes', () => {
+  describe('R31 ~/.claude.json', () => {
+    table([['cat ~/.claude.json', 1], ['cat $HOME/.claude.json', 1], ['echo x > ~/.claude.json', 1], ['cat ~/.claude.jsonx', 9]]);
+  });
+});
