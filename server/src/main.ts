@@ -4,15 +4,24 @@ import { PORT } from '@agent-office/shared';
 import { buildServer } from './api/server.js';
 import { createApp, syncRoster } from './app.js';
 import { appPaths, ensureAppDirs } from './config/paths.js';
+import { acquireLock } from './lock.js';
+import { shutdown } from './shutdown.js';
 
-const SHUTDOWN_GRACE_MS = 3000;
 const WEB_DIST = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');
 
 async function main(): Promise<void> {
   const dev = process.env.NODE_ENV !== 'production';
 
-  // 1. App folders (owner-only) before anything opens the database.
-  ensureAppDirs(appPaths());
+  // 1. App folders (owner-only) before anything opens the database or the lock.
+  const paths = appPaths();
+  ensureAppDirs(paths);
+  // One server per data folder (R39): a second one must not recover or run the first one's tasks.
+  const lock = acquireLock(join(paths.root, 'server.lock'));
+  if (!lock.ok) {
+    console.error(`Agent Office is already running (pid ${lock.pid}).`);
+    process.exit(1);
+  }
+  process.on('exit', lock.release);
   // 2. Every service, wired.
   const deps = createApp();
   // 3. Tasks left working by a previous run become interrupted; their approvals are cancelled.
@@ -24,27 +33,16 @@ async function main(): Promise<void> {
   await app.listen({ host: '127.0.0.1', port: PORT });
   console.log(`Agent Office is running at http://localhost:${PORT}`);
 
-  // 6. Shutdown: cancel pending approvals, stop the running agents, then close (after a short grace at most).
+  // 6. Shutdown: stop the running agents, sweep pending approvals, then close (bounded by a short grace).
   let closing = false;
-  const shutdown = async (signal: string): Promise<void> => {
+  const onSignal = (signal: string): void => {
     if (closing) return;
     closing = true;
     console.log(`${signal} received, shutting down…`);
-    try {
-      deps.approvals.cancelAllPending();
-      deps.scheduler.stopAll();
-      const deadline = Date.now() + SHUTDOWN_GRACE_MS;
-      while (deps.scheduler.activeCount() > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-      await Promise.race([app.close(), new Promise((r) => setTimeout(r, SHUTDOWN_GRACE_MS))]);
-      deps.store.close();
-    } catch (err) {
-      console.error('Shutdown failed:', err);
-    } finally {
-      process.exit(0);
-    }
+    void shutdown(deps, () => app.close(), { release: lock.release }).finally(() => process.exit(0));
   };
-  process.on('SIGINT', () => void shutdown('SIGINT'));
-  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => onSignal('SIGINT'));
+  process.on('SIGTERM', () => onSignal('SIGTERM'));
 }
 
 main().catch((err: unknown) => {
