@@ -380,7 +380,7 @@ describe('mapSdkMessage', () => {
       { kind: 'text', text: 'I will write the file.' },
       { kind: 'tool_use', id: 'toolu_1', toolName: 'Write', input: { file_path: 'hello.txt', content: 'hi' } },
       { kind: 'tool_result', toolUseId: 'toolu_1', isError: false, content: 'File created' },
-      { kind: 'result', subtype: 'success', costUsd: 0.0421, numTurns: 3, durationMs: 1234 },
+      { kind: 'result', subtype: 'success', costUsd: 0.0421, numTurns: 3, durationMs: 1234, isError: false },
     ] satisfies EngineMessage[]));
 
   it('joins text blocks of an array tool result and keeps is_error', () => {
@@ -399,7 +399,34 @@ describe('mapSdkMessage', () => {
 
   it('maps an error result with its subtype', () => {
     const m = { ...resultMsg, subtype: 'error_max_budget_usd', errors: [], result: undefined } as unknown as SDKMessage;
-    expect(mapSdkMessage(m)).toEqual([{ kind: 'result', subtype: 'error_max_budget_usd', costUsd: 0.0421, numTurns: 3, durationMs: 1234 }]);
+    expect(mapSdkMessage(m)).toEqual([{ kind: 'result', subtype: 'error_max_budget_usd', costUsd: 0.0421, numTurns: 3, durationMs: 1234, isError: false }]);
+  });
+
+  it('I2: maps is_error, api_error_status and the error text of a result', () => {
+    const m = { ...resultMsg, is_error: true, api_error_status: 401, result: 'Invalid API key · Fix external API key' } satisfies SDKMessage;
+    expect(mapSdkMessage(m)).toEqual([{
+      kind: 'result', subtype: 'success', costUsd: 0.0421, numTurns: 3, durationMs: 1234, isError: true, apiErrorStatus: 401,
+      errorText: 'Invalid API key · Fix external API key',
+    }]);
+  });
+
+  it('I2: an error subtype carries its errors as the error text; a null status is left out', () => {
+    const m = { ...resultMsg, subtype: 'error_during_execution', is_error: true, api_error_status: null, errors: ['first', 'second'], result: undefined } as unknown as SDKMessage;
+    expect(mapSdkMessage(m)).toEqual([{
+      kind: 'result', subtype: 'error_during_execution', costUsd: 0.0421, numTurns: 3, durationMs: 1234, isError: true, errorText: 'first\nsecond',
+    }]);
+  });
+
+  it('I2: a successful result never carries its answer as error text', () => {
+    expect(mapSdkMessage(resultMsg)[0]).not.toHaveProperty('errorText');
+  });
+
+  it('I2: an assistant message with an error code becomes an error message (its text is not said)', () => {
+    const m = {
+      ...assistantMsg, error: 'billing_error' as const,
+      message: { ...assistantMsg.message, content: [{ type: 'text', text: 'Credit balance is too low', citations: null }] },
+    } satisfies SDKMessage;
+    expect(mapSdkMessage(m)).toEqual([{ kind: 'error', code: 'billing_error', text: 'Credit balance is too low' }]);
   });
 
   it('skips replayed user messages, plain-text user messages and other message types', () => {

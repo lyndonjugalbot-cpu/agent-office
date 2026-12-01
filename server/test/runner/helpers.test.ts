@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
-import { explainError } from '../../src/runner/explain-error.js';
+import { explainError, explainResultError } from '../../src/runner/explain-error.js';
 import { buildFirstPrompt, buildPersonaBlock } from '../../src/runner/persona.js';
 import { summarizeToolUse } from '../../src/runner/summarize.js';
 import type { AgentRow } from '../../src/store/types.js';
@@ -71,6 +71,12 @@ describe('explainError', () => {
     expect(explainError(new Error('took 4012ms'))).toBe('took 4012ms');
     expect(explainError(new Error('401 and rate_limit'))).toBe('The API key was rejected. Check it in Settings.');
   });
+  it('I2: a bare "authentication" (a proxy 407) is not a rejected key', () => {
+    expect(explainError(new Error('407 Proxy Authentication Required'))).toBe('407 Proxy Authentication Required');
+    expect(explainError(new Error('proxy authentication failed'))).toBe('proxy authentication failed');
+    expect(explainError(new Error('authentication_error: invalid x-api-key'))).toBe('The API key was rejected. Check it in Settings.');
+    expect(explainError(new Error('authentication_failed'))).toBe('The API key was rejected. Check it in Settings.');
+  });
   it('accepts non-Error values', () => {
     expect(explainError('429 slow down')).toBe("Claude's rate limit was reached. Try again in a minute.");
     expect(explainError({ status: 401 })).toBe('The API key was rejected. Check it in Settings.');
@@ -78,5 +84,22 @@ describe('explainError', () => {
     expect(explainError(undefined)).toBe('');
     expect(explainError(null)).toBe('');
     expect(explainError({})).toBe('');
+  });
+});
+
+describe('explainResultError (I2)', () => {
+  it('maps SDK error codes and statuses to owner messages', () => {
+    expect(explainResultError({ code: 'authentication_failed' })).toBe('The API key was rejected. Check it in Settings.');
+    expect(explainResultError({ status: 401, text: 'Invalid API key' })).toBe('The API key was rejected. Check it in Settings.');
+    expect(explainResultError({ code: 'billing_error' })).toBe('Your Anthropic account has a billing problem. Check it in the Anthropic Console.');
+    expect(explainResultError({ code: 'rate_limit' })).toBe("Claude's rate limit was reached. Try again in a minute.");
+    expect(explainResultError({ status: 429 })).toBe("Claude's rate limit was reached. Try again in a minute.");
+    expect(explainResultError({ code: 'overloaded' })).toBe('Claude is overloaded right now. Try again shortly.');
+    expect(explainResultError({ status: 529 })).toBe('Claude is overloaded right now. Try again shortly.');
+  });
+  it('otherwise the first line of the error text, else the subtype in a sentence', () => {
+    expect(explainResultError({ code: 'server_error', text: 'API Error: 500\nstack' })).toBe('API Error: 500');
+    expect(explainResultError({ subtype: 'error_during_execution' })).toBe('The agent stopped with an error (error_during_execution).');
+    expect(explainResultError({ text: '  ' })).toBe('The agent stopped with an error.');
   });
 });

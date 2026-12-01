@@ -117,10 +117,56 @@ describe('Runner', () => {
     expect(o).toEqual({ status: 'budget_reached', costUsd: 5, error: null });
   });
 
-  it('other subtype fails with that subtype', async () => {
+  it('I2: the budget subtype is budget_reached even when flagged is_error', async () => {
+    const o = await runFake([{ result: { subtype: 'error_max_budget_usd', costUsd: 5, isError: true } }]);
+    expect(o).toEqual({ status: 'budget_reached', costUsd: 5, error: null });
+  });
+
+  it('other subtype fails, naming the subtype in a sentence', async () => {
     expect(await runFake([{ result: { subtype: 'error_during_execution', costUsd: 0.3 } }])).toEqual({
-      status: 'failed', costUsd: 0.3, error: 'error_during_execution',
+      status: 'failed', costUsd: 0.3, error: 'The agent stopped with an error (error_during_execution).',
     });
+  });
+
+  it('I2: a success result with is_error and status 401 is a rejected key, not done', async () => {
+    expect(await runFake([{ result: { costUsd: 0, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' } }])).toEqual({
+      status: 'failed', costUsd: 0, error: 'The API key was rejected. Check it in Settings.',
+    });
+  });
+
+  it('I2: any other is_error result fails with the first line of its text', async () => {
+    expect(await runFake([{ result: { costUsd: 0.1, isError: true, apiErrorStatus: 500, errorText: 'API Error: 500 oops\nmore' } }])).toEqual({
+      status: 'failed', costUsd: 0.1, error: 'API Error: 500 oops',
+    });
+  });
+
+  it('I2: an assistant error code decides the message (billing), and the run is not done', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1' };
+      yield { kind: 'error', code: 'billing_error', text: 'Credit balance is too low' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, errorText: 'Credit balance is too low' };
+    };
+    expect(await runner.run(req)).toEqual({
+      status: 'failed', costUsd: 0, error: 'Your Anthropic account has a billing problem. Check it in the Anthropic Console.',
+    });
+  });
+
+  it('I2: an assistant error code followed by a clean success result is still done', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'error', code: 'max_output_tokens', text: 'Output cut' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect((await runner.run(req)).status).toBe('done');
+  });
+
+  it('I2: an assistant error with no result after it still fails with that error', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'error', code: 'authentication_failed', text: 'Invalid API key' };
+    };
+    expect((await runner.run(req)).error).toBe('The API key was rejected. Check it in Settings.');
   });
 
   it('stop during work: stopped, approvals cancelled, second run works', async () => {
@@ -281,7 +327,7 @@ describe('Runner cost accounting (I1, Ruling R42)', () => {
     build([[]]);
     engine.run = async function* () {
       yield { kind: 'session', sessionId: 'brand-new' };
-      yield { kind: 'result', subtype: 'success', costUsd: 0.7, numTurns: 1, durationMs: 1 };
+      yield { kind: 'result', subtype: 'success', costUsd: 0.7, numTurns: 1, durationMs: 1, isError: false };
     };
     expect((await runner.run({ ...req, task: t })).costUsd).toBeCloseTo(0.7);
     expect(store.tasks.get(task.id)).toMatchObject({ sessionId: 'brand-new', sessionCostUsd: 0.7 });

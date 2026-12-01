@@ -209,6 +209,11 @@ export function mapSdkMessage(m: SDKMessage): EngineMessage[] {
     case 'system':
       return m.subtype === 'init' ? [{ kind: 'session', sessionId: m.session_id }] : [];
     case 'assistant': {
+      // An API error arrives as a synthetic assistant message: its text is the error, not something the agent said.
+      if (m.error) {
+        const text = m.message.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+        return [{ kind: 'error', code: m.error, text }];
+      }
       const out: EngineMessage[] = [];
       for (const b of m.message.content) {
         if (b.type === 'text' && b.text.trim() !== '') out.push({ kind: 'text', text: b.text });
@@ -228,8 +233,18 @@ export function mapSdkMessage(m: SDKMessage): EngineMessage[] {
       }
       return out;
     }
-    case 'result':
-      return [{ kind: 'result', subtype: m.subtype, costUsd: m.total_cost_usd, numTurns: m.num_turns, durationMs: m.duration_ms }];
+    case 'result': {
+      const r: EngineMessage = {
+        kind: 'result', subtype: m.subtype, costUsd: m.total_cost_usd, numTurns: m.num_turns, durationMs: m.duration_ms, isError: m.is_error === true,
+      };
+      if (r.isError) {
+        // A success subtype carries the error in `result`; the error subtypes list theirs in `errors`.
+        const text = m.subtype === 'success' ? m.result : (m.errors ?? []).join('\n');
+        if (typeof text === 'string' && text !== '') r.errorText = text;
+      }
+      if (m.subtype === 'success' && typeof m.api_error_status === 'number') r.apiErrorStatus = m.api_error_status;
+      return [r];
+    }
     default:
       return [];
   }

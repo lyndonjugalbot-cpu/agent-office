@@ -5,7 +5,7 @@ import type { AgentEngine, EngineMessage, EngineRunParams } from './engine.js';
 export type FakeStep =
   | { say: string }
   | { tool: string; input: Record<string, unknown>; result?: string }
-  | { result: { subtype?: string; costUsd: number } }
+  | { result: { subtype?: string; costUsd: number; isError?: boolean; apiErrorStatus?: number; errorText?: string } }
   | { waitForAbort: true }
   | { throw: string };
 export interface FakeScript {
@@ -82,7 +82,11 @@ export class FakeEngine implements AgentEngine {
       } else if ('throw' in step) {
         throw new Error(step.throw);
       } else {
-        yield { kind: 'result', subtype: step.result.subtype ?? 'success', costUsd: step.result.costUsd, numTurns: 1, durationMs: 1 };
+        const { subtype = 'success', costUsd, isError = false, apiErrorStatus, errorText } = step.result;
+        yield {
+          kind: 'result', subtype, costUsd, numTurns: 1, durationMs: 1, isError,
+          ...(apiErrorStatus !== undefined ? { apiErrorStatus } : {}), ...(errorText !== undefined ? { errorText } : {}),
+        };
       }
     }
     if (signal.aborted) throw new AbortError('aborted');

@@ -8,7 +8,7 @@ import { createPermissionHandlers } from '../gate/handlers.js';
 import { makeGateContext } from '../gate/types.js';
 import type { AgentRow, ProjectRow, Store, TaskRow } from '../store/types.js';
 import type { AgentEngine } from './engine.js';
-import { explainError } from './explain-error.js';
+import { explainError, explainResultError } from './explain-error.js';
 import { buildPersonaBlock } from './persona.js';
 import { summarizeToolUse } from './summarize.js';
 
@@ -102,6 +102,8 @@ export class Runner {
     this.controllers.set(task.id, controller);
     let costUsd = 0;
     let subtype: string | null = null;
+    let resultError: { status?: number; text?: string } | null = null;
+    let apiError: { code: string; text: string } | null = null;
     // The SDK's total is cumulative for a session, also across resumes (Ruling R42): a run costs the difference from
     // the last total seen for the task's session. A session other than the one the task had starts from 0.
     let lastSessionTotal = task.sessionCostUsd;
@@ -140,6 +142,9 @@ export class Runner {
             this.notifyChanged(task.id);
             break;
           }
+          case 'error':
+            apiError = { code: m.code, text: m.text };
+            break;
           case 'tool_result':
             if (m.isError) this.emit(task.id, 'action_failed', m.content.split('\n')[0]!.slice(0, 300), { toolUseId: m.toolUseId });
             break;
@@ -149,6 +154,7 @@ export class Runner {
             lastSessionTotal = m.costUsd;
             costUsd += runCost;
             subtype = m.subtype;
+            resultError = m.isError ? { status: m.apiErrorStatus, text: m.errorText } : null;
             d.store.tasks.update(task.id, { sessionCostUsd: m.costUsd });
             this.emit(task.id, 'finished', m.subtype === 'success' ? 'Finished' : `Ended: ${m.subtype}`, {
               costUsd: runCost, sessionTotalUsd: m.costUsd, numTurns: m.numTurns, durationMs: m.durationMs, subtype: m.subtype,
@@ -158,9 +164,15 @@ export class Runner {
         }
       }
       if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-      if (subtype === 'success') return { status: 'done', costUsd, error: null };
       if (subtype === 'error_max_budget_usd') return { status: 'budget_reached', costUsd, error: null };
-      return { status: 'failed', costUsd, error: subtype ?? 'The agent ended without a result.' };
+      // Never `done` when the result is flagged as an error, whatever the subtype says. An assistant error code only
+      // explains a failed run: the turn may have gone on and succeeded after it.
+      if (subtype === 'success' && !resultError) return { status: 'done', costUsd, error: null };
+      if (subtype === null && !apiError) return { status: 'failed', costUsd, error: 'The agent ended without a result.' };
+      const error = explainResultError({
+        code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype,
+      });
+      return { status: 'failed', costUsd, error: this.redact(error) };
     } catch (err) {
       if ((err as { name?: unknown } | null)?.name === 'AbortError' || controller.signal.aborted) {
         return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally

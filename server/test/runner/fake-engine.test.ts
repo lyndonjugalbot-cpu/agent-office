@@ -56,7 +56,11 @@ describe('FakeEngine', () => {
   });
   it('result step uses defaults', async () => {
     const out = await collect(new FakeEngine([[{ result: { costUsd: 0.5 } }]]), params);
-    expect(out.at(-1)).toEqual({ kind: 'result', subtype: 'success', costUsd: 0.5, numTurns: 1, durationMs: 1 });
+    expect(out.at(-1)).toEqual({ kind: 'result', subtype: 'success', costUsd: 0.5, numTurns: 1, durationMs: 1, isError: false });
+  });
+  it('I2: result step accepts isError, apiErrorStatus and errorText', async () => {
+    const out = await collect(new FakeEngine([[{ result: { costUsd: 0, isError: true, apiErrorStatus: 401, errorText: 'bad key' } }]]), params);
+    expect(out.at(-1)).toEqual({ kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, apiErrorStatus: 401, errorText: 'bad key' });
   });
   it('throw step throws', async () =>
     await expect(collect(new FakeEngine([[{ throw: 'boom' }]]), params)).rejects.toThrow('boom'));
