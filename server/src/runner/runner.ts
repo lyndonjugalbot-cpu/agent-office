@@ -153,10 +153,11 @@ export class Runner {
         switch (m.kind) {
           case 'session':
             if (m.sessionId !== sessionId) {
+              // Saved together at once: a stop before this session's first result must not leave the old total.
               lastSessionTotal = 0;
               sessionId = m.sessionId;
+              d.store.tasks.update(task.id, { sessionId: m.sessionId, sessionCostUsd: 0 });
             }
-            d.store.tasks.update(task.id, { sessionId: m.sessionId });
             break;
           case 'text':
             this.emit(task.id, 'said', m.text);

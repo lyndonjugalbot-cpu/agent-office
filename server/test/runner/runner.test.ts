@@ -401,4 +401,22 @@ describe('Runner group C round 2', () => {
     expect((await runFake([{ say: 'hi' }, { throw: 'boom\nstack' }])).error).toBe('boom');
   });
 
+  it('3: a new session is saved with a zero total at once, so a stop before its result does not keep the old total', async () => {
+    const t = store.tasks.update(task.id, { sessionId: 'A', sessionCostUsd: 2.0 });
+    build([[]]);
+    engine.run = async function* (p) {
+      yield { kind: 'session', sessionId: 'B' };
+      await new Promise<void>((_r, reject) => p.abortSignal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+    };
+    const running = runner.run({ ...req, task: t });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(store.tasks.get(task.id)).toMatchObject({ sessionId: 'B', sessionCostUsd: 0 });
+    runner.stop(task.id);
+    expect((await running).status).toBe('stopped');
+    build([[{ result: { costUsd: 2.3 } }]]);
+    const resumed = await runner.run({ ...req, task: store.tasks.get(task.id)! });
+    expect(engine.calls[0]!.resumeSessionId).toBe('B');
+    expect(resumed.costUsd).toBeCloseTo(2.3);
+  });
+
 });
