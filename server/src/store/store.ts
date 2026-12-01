@@ -83,7 +83,7 @@ export function openStore(file: string): Store {
   const projectT = table<ProjectRow>(db, 'projects', ['name', 'folderPath', 'brief', 'createdAt']);
   const taskT = table<TaskRow>(db, 'tasks', [
     'projectId', 'agentId', 'instructions', 'status', 'budgetUsd', 'costUsd', 'sessionId', 'error',
-    'createdAt', 'startedAt', 'finishedAt', 'nextPrompt',
+    'createdAt', 'startedAt', 'finishedAt', 'nextPrompt', 'sessionCostUsd',
   ]);
   const approvalT = table<Approval>(
     db,

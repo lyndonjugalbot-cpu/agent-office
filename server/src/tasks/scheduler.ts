@@ -92,7 +92,7 @@ export class TaskScheduler {
   }
 
   view(taskId: number): Task {
-    const { nextPrompt: _n, ...rest } = this.get(taskId);
+    const { nextPrompt: _n, sessionCostUsd: _s, ...rest } = this.get(taskId);
     return { ...rest, currentAction: this.d.runner.currentAction(taskId) };
   }
 

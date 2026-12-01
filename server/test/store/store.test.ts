@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConflictError, NotFoundError } from '../../src/errors.js';
 import { openStore } from '../../src/store/store.js';
-import type { AgentRow, ProjectRow, TaskRow } from '../../src/store/types.js';
+import type { AgentRow, ProjectRow, TaskInsert } from '../../src/store/types.js';
 import type { Store } from '../../src/store/types.js';
 
 const agent = (o: Partial<Omit<AgentRow, 'id'>> = {}): Omit<AgentRow, 'id'> => ({
@@ -15,7 +15,7 @@ const agent = (o: Partial<Omit<AgentRow, 'id'>> = {}): Omit<AgentRow, 'id'> => (
 const project = (o: Partial<Omit<ProjectRow, 'id'>> = {}): Omit<ProjectRow, 'id'> => ({
   name: 'P', folderPath: '/p', brief: '', createdAt: '2026-11-30T00:00:00.000Z', ...o,
 });
-const task = (o: Partial<Omit<TaskRow, 'id'>> = {}): Omit<TaskRow, 'id'> => ({
+const task = (o: Partial<TaskInsert> = {}): TaskInsert => ({
   projectId: 1, agentId: 1, instructions: 'do', status: 'queued', budgetUsd: 1, costUsd: 0, sessionId: null,
   error: null, createdAt: '2026-11-30T00:00:00.000Z', startedAt: null, finishedAt: null, nextPrompt: null, ...o,
 });
@@ -43,9 +43,24 @@ describe('migrations', () => {
     const db = new Database(file);
     const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
     expect(names).toEqual(['approvals', 'hired_agents', 'projects', 'settings', 'task_events', 'tasks']);
-    expect(db.pragma('user_version', { simple: true })).toBe(1);
+    expect(db.pragma('user_version', { simple: true })).toBe(2);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     db.close();
+  });
+  it('I1: 002 adds tasks.session_cost_usd to a version 1 database, existing rows default to 0', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ao-db-')), 'o.db');
+    const { default: Database } = await import('better-sqlite3');
+    const { readFileSync } = await import('node:fs');
+    const v1 = new Database(file);
+    v1.exec(readFileSync(new URL('../../migrations/001_init.sql', import.meta.url), 'utf8'));
+    v1.pragma('user_version = 1');
+    v1.exec("INSERT INTO hired_agents (roster_slug, division, nickname, emoji, color, model, persona_snapshot, persona_hash, desk_index, hired_at) VALUES ('a','d','n','e','c','m','p','h',0,'t')");
+    v1.exec("INSERT INTO projects (name, folder_path, created_at) VALUES ('p','/p','t')");
+    v1.exec("INSERT INTO tasks (project_id, agent_id, instructions, status, budget_usd, created_at) VALUES (1,1,'i','done',1,'t')");
+    v1.close();
+    const up = openStore(file);
+    expect(up.tasks.get(1)!.sessionCostUsd).toBe(0);
+    up.close();
   });
   it('enforces foreign keys', () => {
     expect(() => s.tasks.insert(task({ projectId: 99 }))).toThrow();
@@ -104,6 +119,11 @@ describe('tasks', () => {
     expect(s.tasks.list().map((t) => t.id)).toEqual([1, 2]);
     expect(s.tasks.list({ projectId: 1, agentId: 1, limit: 1 })).toHaveLength(1);
     expect(s.tasks.list({ projectId: 2 })).toEqual([]);
+  });
+  it('I1: sessionCostUsd defaults to 0 and can be updated', () => {
+    expect(s.tasks.get(1)!.sessionCostUsd).toBe(0);
+    expect(s.tasks.update(1, { sessionCostUsd: 1.25 }).sessionCostUsd).toBe(1.25);
+    expect(s.tasks.insert(task({ sessionCostUsd: 0.5 })).sessionCostUsd).toBe(0.5);
   });
   it('list limit takes the newest tasks, ascending', () => {
     s.tasks.insert(task());
