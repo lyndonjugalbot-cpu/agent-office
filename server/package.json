@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run --exclude \"test/smoke/**\"",
+    "test:smoke": "SMOKE=1 vitest run test/smoke",
     "typecheck": "tsc --noEmit",
     "spike": "tsx spike/sdk-permissions.spike.ts"
   },
