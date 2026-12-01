@@ -1,0 +1,222 @@
+import { statSync } from 'node:fs';
+import {
+  ACTIVE_STATUSES, REPLYABLE_STATUSES, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
+  type CreateTaskBody, type Task, type TaskStatus,
+} from '@agent-office/shared';
+import type { Approvals } from '../approvals/approvals.js';
+import { ConflictError, NotFoundError } from '../errors.js';
+import type { EventBus } from '../events/bus.js';
+import type { Projects } from '../projects/projects.js';
+import { explainError } from '../runner/explain-error.js';
+import { buildFirstPrompt } from '../runner/persona.js';
+import { API_KEY_REJECTED_MESSAGE, type RunOutcome, type Runner } from '../runner/runner.js';
+import type { Store, TaskRow } from '../store/types.js';
+import type { Team } from '../team/team.js';
+
+const SNAPSHOT_RECENT = 50;
+const LIVE: TaskStatus[] = ['queued', ...ACTIVE_STATUSES];
+const NOT_LIVE = TASK_STATUSES.filter((s) => !LIVE.includes(s));
+const FIRED_MESSAGE = 'This agent has left the team.';
+
+const isDir = (p: string): boolean => {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/** Queues agent tasks and runs them through the Runner: a concurrency limit, one task per agent (spec §6.2, §12). */
+export class TaskScheduler {
+  /** Tasks whose run is in flight (status working or waiting_for_you), by task id -> agent id. */
+  private active = new Map<number, number>();
+  private readonly now: () => Date;
+
+  constructor(
+    private d: {
+      store: Store;
+      runner: Runner;
+      approvals: Approvals;
+      events: EventBus;
+      team: Team;
+      projects: Projects;
+      settings: () => { concurrency: number; defaultBudgetUsd: number };
+      onApiKeyRejected?: () => void;
+      now?: () => Date;
+    },
+  ) {
+    this.now = d.now ?? (() => new Date());
+  }
+
+  private get(taskId: number): TaskRow {
+    const row = this.d.store.tasks.get(taskId);
+    if (!row) throw new NotFoundError('Task not found');
+    return row;
+  }
+
+  private activeAgent(agentId: number): TaskRow['agentId'] {
+    const row = this.d.team.getRow(agentId);
+    if (row.firedAt !== null) throw new ConflictError(FIRED_MESSAGE);
+    return row.id;
+  }
+
+  view(taskId: number): Task {
+    const { nextPrompt: _n, ...rest } = this.get(taskId);
+    return { ...rest, currentAction: this.d.runner.currentAction(taskId) };
+  }
+
+  list(o: { projectId?: number; agentId?: number } = {}): Task[] {
+    return this.d.store.tasks.list(o).map((t) => this.view(t.id));
+  }
+
+  /** All queued and running tasks plus the 50 most recent others, newest first. */
+  snapshotTasks(): Task[] {
+    const { store } = this.d;
+    const rows = [...store.tasks.list({ statuses: LIVE }), ...store.tasks.list({ statuses: NOT_LIVE, limit: SNAPSHOT_RECENT })];
+    return [...new Map(rows.map((r) => [r.id, r])).values()].sort((a, b) => b.id - a.id).map((r) => this.view(r.id));
+  }
+
+  todaySpendUsd(): number {
+    const n = this.now();
+    return this.d.store.events.sumFinishedCostSince(new Date(n.getFullYear(), n.getMonth(), n.getDate()).toISOString());
+  }
+
+  create(b: CreateTaskBody): Task {
+    const { store, settings } = this.d;
+    const agentId = this.activeAgent(b.agentId);
+    const project = this.d.projects.get(b.projectId);
+    if (!project.folderExists) throw new ConflictError('Project folder not found');
+    const row = store.tasks.insert({
+      projectId: project.id, agentId, instructions: b.instructions, status: 'queued',
+      budgetUsd: b.budgetUsd ?? settings().defaultBudgetUsd, costUsd: 0, sessionId: null, error: null,
+      createdAt: this.now().toISOString(), startedAt: null, finishedAt: null,
+      nextPrompt: buildFirstPrompt(project.brief, b.instructions),
+    });
+    this.changed(row.id);
+    this.pump();
+    return this.view(row.id);
+  }
+
+  reply(taskId: number, text: string): Task {
+    const row = this.get(taskId);
+    this.activeAgent(row.agentId);
+    if (!REPLYABLE_STATUSES.includes(row.status)) throw new ConflictError('Task is still running');
+    let prompt = text;
+    if (!row.sessionId) {
+      const project = this.d.store.projects.get(row.projectId);
+      prompt = `${buildFirstPrompt(project?.brief ?? '', row.instructions)}\n\n${text}`;
+    }
+    return this.requeue(row, prompt, {});
+  }
+
+  resume(taskId: number, extraBudgetUsd?: number): Task {
+    const row = this.get(taskId);
+    if (!RESUMABLE_STATUSES.includes(row.status)) throw new ConflictError('Task cannot be resumed from its current state');
+    return this.requeue(row, RESUME_PROMPT, extraBudgetUsd ? { budgetUsd: row.budgetUsd + extraBudgetUsd } : {});
+  }
+
+  private requeue(row: TaskRow, nextPrompt: string, patch: Partial<TaskRow>): Task {
+    this.d.store.tasks.update(row.id, { ...patch, status: 'queued', nextPrompt, error: null, finishedAt: null });
+    this.changed(row.id);
+    this.pump();
+    return this.view(row.id);
+  }
+
+  stop(taskId: number): Task {
+    const row = this.get(taskId);
+    if (row.status === 'queued') {
+      this.d.store.tasks.update(taskId, { status: 'stopped', nextPrompt: null, finishedAt: this.now().toISOString() });
+      this.changed(taskId);
+    } else if (this.active.has(taskId)) {
+      this.d.runner.stop(taskId);
+    }
+    return this.view(taskId);
+  }
+
+  /** After a restart nothing is running: working tasks become interrupted, stale approvals are cancelled. */
+  recoverOnStartup(): void {
+    const { store } = this.d;
+    for (const t of store.tasks.list({ statuses: ACTIVE_STATUSES })) {
+      store.tasks.update(t.id, { status: 'interrupted', finishedAt: this.now().toISOString() });
+      this.changed(t.id);
+    }
+    this.d.approvals.cancelAllPending();
+    this.pump();
+  }
+
+  onPendingChanged(taskId: number, pending: number): void {
+    if (!this.active.has(taskId)) return;
+    const row = this.d.store.tasks.get(taskId);
+    if (!row) return;
+    const next: TaskStatus | null = pending > 0 && row.status === 'working' ? 'waiting_for_you' : pending <= 0 && row.status === 'waiting_for_you' ? 'working' : null;
+    if (!next) return;
+    this.d.store.tasks.update(taskId, { status: next });
+    this.changed(taskId);
+  }
+
+  private changed(taskId: number): void {
+    this.d.events.emit({ type: 'task.updated', task: this.view(taskId) });
+  }
+
+  /** Starts queued tasks while there is capacity. Synchronous, so a task is marked active before another pump can look. */
+  private pump(): void {
+    const { store } = this.d;
+    for (;;) {
+      if (this.active.size >= this.d.settings().concurrency) return;
+      const busy = new Set(this.active.values());
+      const next = store.tasks.list({ statuses: ['queued'] }).find((t) => !busy.has(t.agentId));
+      if (!next) return;
+      const project = store.projects.get(next.projectId);
+      if (!project || !isDir(project.folderPath)) {
+        store.tasks.update(next.id, { status: 'failed', error: 'Project folder not found.', nextPrompt: null, finishedAt: this.now().toISOString() });
+        this.changed(next.id);
+        continue;
+      }
+      const started = store.tasks.update(next.id, { status: 'working', startedAt: this.now().toISOString(), nextPrompt: null });
+      this.active.set(next.id, next.agentId);
+      this.changed(next.id);
+      this.start(started, next.nextPrompt ?? RESUME_PROMPT);
+    }
+  }
+
+  private departmentLabel(division: string): string {
+    return this.d.team.departments().find((x) => x.division === division)?.label ?? division;
+  }
+
+  private start(task: TaskRow, prompt: string): void {
+    const agent = this.d.team.getRow(task.agentId);
+    const project = this.d.store.projects.get(task.projectId)!;
+    void (async () => {
+      let outcome: RunOutcome;
+      try {
+        outcome = await this.d.runner.run({ task, agent, project, departmentLabel: this.departmentLabel(agent.division), prompt });
+      } catch (err) {
+        outcome = { status: 'failed', costUsd: 0, error: explainError(err) || 'The agent stopped with an unexpected error.' };
+      }
+      this.finish(task.id, outcome);
+    })();
+  }
+
+  private finish(taskId: number, outcome: RunOutcome): void {
+    try {
+      this.active.delete(taskId);
+      const row = this.d.store.tasks.get(taskId);
+      if (row) {
+        this.d.store.tasks.update(taskId, {
+          costUsd: row.costUsd + outcome.costUsd, status: outcome.status, error: outcome.error, finishedAt: this.now().toISOString(),
+        });
+        this.changed(taskId);
+      }
+      if (outcome.error === API_KEY_REJECTED_MESSAGE) this.d.onApiKeyRejected?.();
+    } catch (err) {
+      console.error('TaskScheduler: finishing a task failed:', err);
+    } finally {
+      this.active.delete(taskId);
+      try {
+        this.pump();
+      } catch (err) {
+        console.error('TaskScheduler: pump failed:', err);
+      }
+    }
+  }
+}
