@@ -35,7 +35,7 @@ const GH_API_WRITE = /^(-X|-f|-F|--method|--field|--raw-field|--input)/;
 const GIT_ARG_FLAGS = new Set(['-C', '--git-dir', '--work-tree', '--namespace', '--super-prefix']);
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const RISKY_VARS = new RegExp(
-  '^(HOME|PWD|OLDPWD|CDPATH|IFS|PATH|GIT_[A-Za-z0-9_]*|EDITOR|VISUAL|PAGER|SSH_ASKPASS|NODE_OPTIONS|BASH_ENV|ENV|' +
+  '^(HOME|PWD|OLDPWD|CDPATH|IFS|PATH|GIT_[A-Za-z0-9_]*|EDITOR|VISUAL|PAGER|SSH_ASKPASS|NODE_OPTIONS|BASH_ENV|ENV|GH_[A-Za-z0-9_]*|BROWSER|LESS[A-Za-z0-9_]*|MANPAGER|' +
     'PROMPT_COMMAND|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|RUBYOPT|DYLD_[A-Za-z0-9_]*|LD_[A-Za-z0-9_]*)=',
 );
 const BRACE_EXPANSION = /\{[^{}]*(,|\.\.)[^{}]*\}/;
@@ -123,7 +123,15 @@ function valueCands(v: string, bad: () => void): string[] {
   const out: string[] = [];
   if (isPathLike(v)) out.push(v);
   if ((v.startsWith('@') || v.startsWith('<')) && v.length > 1) {
-    out.push(v.slice(1), ...valueCands(v.slice(1), bad));
+    const r = v.slice(1);
+    out.push(r, ...valueCands(r, bad));
+    // curl accepts f=@"file";type=x, so also try the file name without quotes and options.
+    if (r.startsWith('"') || r.startsWith("'")) {
+      let q = r.slice(1);
+      const cut = q.search(/["'](;|$)/);
+      if (cut !== -1) q = q.slice(0, cut);
+      out.push(q, ...valueCands(q, bad));
+    }
   }
   const at = v.indexOf('@', 1);
   if (at > 0 && at < v.length - 1) out.push(...valueCands(v.slice(at + 1), bad));
@@ -198,6 +206,8 @@ function expandGlob(pattern: string, cwd: string, home: string): string[] | unde
         let names: string[];
         try {
           names = fs.readdirSync(dir);
+          // A pattern starting with . can match . and .. in some shells (macOS bash 3.2).
+          if (seg.startsWith('.')) names.push('.', '..');
         } catch {
           continue;
         }
@@ -330,21 +340,24 @@ function processCommand(
 ): void {
   const cwds = state.cwds;
   const raws: string[] = [];
+  const expandInto = (pattern: string) => {
+    const segs = pattern.split('/');
+    const first = segs.findIndex((s) => /[*?[{]/.test(s));
+    if (segs.slice(first + 1).includes('..')) sig.r5 ??= 'A glob followed by .. cannot be checked.';
+    for (const cwd of cwds) {
+      const ex = expandGlob(pattern, cwd, ctx.home);
+      if (ex === undefined) sig.r5 ??= 'A glob with ** or too many matches cannot be checked.';
+      else raws.push(...ex);
+    }
+  };
   const add = (w: Word, forced: boolean) => {
     if (w.glob) {
       raws.push(w.s);
-      if (/\{/.test(w.s) || /[*?[]/.test(w.s)) {
-        const segs = w.s.split('/');
-        const first = segs.findIndex((s) => /[*?[{]/.test(s));
-        if (segs.slice(first + 1).includes('..')) sig.r5 ??= 'A glob followed by .. cannot be checked.';
-        for (const cwd of cwds) {
-          const ex = expandGlob(w.s, cwd, ctx.home);
-          if (ex === undefined) sig.r5 ??= 'A glob with ** or too many matches cannot be checked.';
-          else raws.push(...ex);
-        }
-      }
+      if (/\{/.test(w.s) || /[*?[]/.test(w.s)) expandInto(w.s);
       return;
     }
+    // shell-quote leaves bracket-only globs (and anything quoted) as plain strings: over-expand them.
+    if (!w.s.startsWith('-') && /\[[^\]]+\]/.test(w.s)) expandInto(w.s);
     if (/^~[^/]/.test(w.s)) sig.r5 ??= 'A ~user, ~+ or ~- path cannot be checked.';
     const cands = candidatesOf(w.s, forced, () => {
       sig.r5 ??= 'A file: URL with a remote host or bad escapes cannot be checked.';
@@ -357,7 +370,7 @@ function processCommand(
   };
 
   const plain = words.map((w) => w.s);
-  for (const s of plain) if (RISKY_VARS.test(s)) sig.r5 ??= 'Setting HOME, PWD, PATH, GIT_*, EDITOR, PAGER, LD_* or similar variables can run code or change paths.';
+  for (const s of plain) if (RISKY_VARS.test(s) || /^npm_config_[^=]*=/i.test(s)) sig.r5 ??= 'Setting HOME, PWD, PATH, GIT_*, EDITOR, PAGER, LD_* or similar variables can run code or change paths.';
   for (const t of targets) add(t, true);
 
   let ci = 0;
