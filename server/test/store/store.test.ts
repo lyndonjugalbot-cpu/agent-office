@@ -1,0 +1,167 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NotFoundError } from '../../src/errors.js';
+import { openStore } from '../../src/store/store.js';
+import type { AgentRow, ProjectRow, TaskRow } from '../../src/store/types.js';
+import type { Store } from '../../src/store/types.js';
+
+const agent = (o: Partial<Omit<AgentRow, 'id'>> = {}): Omit<AgentRow, 'id'> => ({
+  rosterSlug: 'eng-fe', division: 'engineering', nickname: 'Ada', emoji: 'x', color: '#fff', model: 'sonnet',
+  personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: '2026-11-30T00:00:00.000Z', firedAt: null,
+  personaSnapshot: 'persona', ...o,
+}) as Omit<AgentRow, 'id'>;
+const project = (o: Partial<Omit<ProjectRow, 'id'>> = {}): Omit<ProjectRow, 'id'> => ({
+  name: 'P', folderPath: '/p', brief: '', createdAt: '2026-11-30T00:00:00.000Z', ...o,
+});
+const task = (o: Partial<Omit<TaskRow, 'id'>> = {}): Omit<TaskRow, 'id'> => ({
+  projectId: 1, agentId: 1, instructions: 'do', status: 'queued', budgetUsd: 1, costUsd: 0, sessionId: null,
+  error: null, createdAt: '2026-11-30T00:00:00.000Z', startedAt: null, finishedAt: null, nextPrompt: null, ...o,
+});
+const approval = (o: Record<string, unknown> = {}) => ({
+  taskId: 1, toolName: 'Bash', input: { command: 'ls' }, summary: 's', rule: 1, status: 'pending' as const,
+  note: null, createdAt: '2026-11-30T00:00:00.000Z', resolvedAt: null, ...o,
+});
+
+let s: Store;
+beforeEach(() => {
+  s = openStore(':memory:');
+  s.agents.insert(agent());
+  s.projects.insert(project());
+  s.tasks.insert(task());
+  s.tasks.insert(task({ instructions: 'two' }));
+});
+afterEach(() => s.close());
+
+describe('migrations', () => {
+  it('create six tables once', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ao-db-')), 'o.db');
+    openStore(file).close();
+    openStore(file).close();
+    const { default: Database } = await import('better-sqlite3');
+    const db = new Database(file);
+    const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
+    expect(names).toEqual(['approvals', 'hired_agents', 'projects', 'settings', 'task_events', 'tasks']);
+    expect(db.pragma('user_version', { simple: true })).toBe(1);
+    expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
+    db.close();
+  });
+  it('enforces foreign keys', () => {
+    expect(() => s.tasks.insert(task({ projectId: 99 }))).toThrow();
+  });
+});
+
+describe('settings', () => {
+  it('get/set/overwrite', () => {
+    expect(s.settings.get('a')).toBeNull();
+    s.settings.set('a', '1');
+    s.settings.set('a', '2');
+    expect(s.settings.get('a')).toBe('2');
+  });
+});
+
+describe('agents', () => {
+  it('insert/get/update/list', () => {
+    const a = s.agents.insert(agent({ nickname: 'Bob', deskIndex: 1 }));
+    expect(a.id).toBe(2);
+    expect(s.agents.get(2)).toEqual(a);
+    expect(s.agents.get(99)).toBeUndefined();
+    const u = s.agents.update(2, { nickname: 'Rob', firedAt: '2026-12-01T00:00:00.000Z' });
+    expect(u.nickname).toBe('Rob');
+    expect(u.personaSnapshot).toBe('persona');
+    expect(s.agents.list().map((x) => x.id)).toEqual([1]);
+    expect(s.agents.list({ includeFired: true }).map((x) => x.id)).toEqual([1, 2]);
+  });
+  it('update missing throws NotFoundError', () => {
+    expect(() => s.agents.update(99, { nickname: 'x' })).toThrow(NotFoundError);
+  });
+});
+
+describe('projects', () => {
+  it('insert/get/update/list', () => {
+    const p = s.projects.update(1, { name: 'Q' });
+    expect(p.name).toBe('Q');
+    expect(s.projects.list()).toHaveLength(1);
+    expect(s.projects.get(5)).toBeUndefined();
+    expect(() => s.projects.update(5, { name: 'x' })).toThrow(NotFoundError);
+  });
+});
+
+describe('tasks', () => {
+  it('update and get with nextPrompt', () => {
+    const t = s.tasks.update(1, { status: 'working', nextPrompt: 'hi', costUsd: 0.25 });
+    expect(t).toMatchObject({ status: 'working', nextPrompt: 'hi', costUsd: 0.25 });
+    expect(() => s.tasks.update(99, { status: 'working' })).toThrow(NotFoundError);
+  });
+  it('list filters by statuses', () => {
+    s.tasks.update(2, { status: 'working' });
+    const r = s.tasks.list({ statuses: ['queued'] });
+    expect(r.length).toBe(1);
+    expect(r.every((t) => t.status === 'queued')).toBe(true);
+  });
+  it('list filters by project/agent, ascending, limit', () => {
+    expect(s.tasks.list().map((t) => t.id)).toEqual([1, 2]);
+    expect(s.tasks.list({ projectId: 1, agentId: 1, limit: 1 })).toHaveLength(1);
+    expect(s.tasks.list({ projectId: 2 })).toEqual([]);
+  });
+});
+
+describe('events', () => {
+  it('seq is per task', () => {
+    const a = s.events.append(1, 'said', 'x');
+    s.events.append(1, 'said', 'y');
+    const b = s.events.append(2, 'said', 'z');
+    expect([a.seq, s.events.list(1)[1]!.seq, b.seq]).toEqual([1, 2, 1]);
+  });
+  it('round-trips detail and handles undefined', () => {
+    const e = s.events.append(1, 'action', 'a', { n: [1] });
+    expect(s.events.list(1)[0]!.detail).toEqual({ n: [1] });
+    expect(e.detail).toEqual({ n: [1] });
+    expect(s.events.append(1, 'said', 'b').detail).toBeNull();
+  });
+  it('list limit takes newest, ascending; beforeSeq pages back', () => {
+    for (let i = 0; i < 5; i++) s.events.append(1, 'said', String(i));
+    expect(s.events.list(1, { limit: 2 }).map((e) => e.seq)).toEqual([4, 5]);
+    expect(s.events.list(1, { beforeSeq: 4, limit: 2 }).map((e) => e.seq)).toEqual([2, 3]);
+    expect(s.events.list(1, { beforeSeq: 3 }).map((e) => e.seq)).toEqual([1, 2]);
+  });
+  it('sums finished cost since a time', () => {
+    s.events.append(1, 'finished', '', { costUsd: 0.1 }, '2026-11-30T01:00:00.000Z');
+    s.events.append(1, 'finished', '', { costUsd: 0.05 }, '2026-11-29T23:00:00.000Z');
+    s.events.append(1, 'said', '', { costUsd: 9 }, '2026-11-30T02:00:00.000Z');
+    s.events.append(2, 'finished', '', undefined, '2026-11-30T03:00:00.000Z');
+    expect(s.events.sumFinishedCostSince('2026-11-30T00:00:00.000Z')).toBeCloseTo(0.1);
+    expect(s.events.sumFinishedCostSince('2030-01-01T00:00:00.000Z')).toBe(0);
+  });
+});
+
+describe('approvals', () => {
+  it('insert/get/list round-trip input', () => {
+    const a = s.approvals.insert(approval());
+    expect(a.input).toEqual({ command: 'ls' });
+    expect(s.approvals.get(a.id)).toEqual(a);
+    expect(s.approvals.get(99)).toBeUndefined();
+    expect(s.approvals.list({ taskId: 2 })).toEqual([]);
+  });
+  it('resolve and NotFound', () => {
+    const a = s.approvals.insert(approval());
+    const r = s.approvals.resolve(a.id, 'denied', 'no', '2026-11-30T05:00:00.000Z');
+    expect(r).toMatchObject({ status: 'denied', note: 'no', resolvedAt: '2026-11-30T05:00:00.000Z' });
+    expect(() => s.approvals.resolve(99, 'approved', null, 'x')).toThrow(NotFoundError);
+  });
+  it('cancelPending only touches pending', () => {
+    s.approvals.insert(approval());
+    s.approvals.insert(approval({ status: 'approved' }));
+    const now = '2026-11-30T05:00:00.000Z';
+    expect(s.approvals.cancelPending(now).map((a) => a.status)).toEqual(['cancelled']);
+    expect(s.approvals.list({ status: 'approved' })).toHaveLength(1);
+    expect(s.approvals.list({ status: 'cancelled' })[0]!.resolvedAt).toBe(now);
+  });
+  it('cancelPending scoped to a task', () => {
+    s.approvals.insert(approval({ taskId: 1 }));
+    s.approvals.insert(approval({ taskId: 2 }));
+    expect(s.approvals.cancelPending('t', 2)).toHaveLength(1);
+    expect(s.approvals.list({ status: 'pending' }).map((a) => a.taskId)).toEqual([1]);
+  });
+});
