@@ -44,7 +44,7 @@ export const SPIKE_FINDINGS: SpikeFindings = {
     bash: 'Bash',
     webSearch: 'WebSearch',
     webFetch: 'WebFetch',
-    subagent: 'Task',
+    subagent: 'Agent',
   },
   toolsBypassingCanUseTool: [],
   preToolUseCanWait: false,

@@ -48,11 +48,11 @@ export interface Analysis {
 
 const DEFAULT_NAMES: ToolNames = {
   read: 'Read', write: 'Write', edit: 'Edit', notebookEdit: 'NotebookEdit', glob: 'Glob',
-  grep: 'Grep', bash: 'Bash', webSearch: 'WebSearch', webFetch: 'WebFetch', subagent: 'Task',
+  grep: 'Grep', bash: 'Bash', webSearch: 'WebSearch', webFetch: 'WebFetch', subagent: 'Agent',
 };
 const ALIASES: Record<keyof ToolNames, string[]> = {
   read: ['Read'], write: ['Write'], edit: ['Edit'], notebookEdit: ['NotebookEdit'], glob: ['Glob'],
-  grep: ['Grep'], bash: ['Bash'], webSearch: ['WebSearch'], webFetch: ['WebFetch'], subagent: ['Task', 'Agent'],
+  grep: ['Grep'], bash: ['Bash'], webSearch: ['WebSearch'], webFetch: ['WebFetch'], subagent: ['Agent', 'Task'],
 };
 
 /** A run is usable only if it finished cleanly with an init message and a success result. */

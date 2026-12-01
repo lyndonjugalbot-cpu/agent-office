@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyse, WAIT_MS, type Observations, type RunObs } from '../../spike/analyse.js';
 
-const TOOLS = ['Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'Bash', 'WebSearch', 'WebFetch', 'Task'];
+const TOOLS = ['Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'Bash', 'WebSearch', 'WebFetch', 'Agent'];
 const OUT = '/tmp/x/outside';
 const emptyRun = (): RunObs => ({ initTools: TOOLS, resultSubtype: 'success', toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] });
 
