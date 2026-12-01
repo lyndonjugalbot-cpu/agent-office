@@ -5,7 +5,9 @@
 import { query, type HookCallback, type HookJSONOutput, type Options, type PermissionResult, type SandboxSettings, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { AbortError } from '../errors.js';
 import type { SpikeFindings, ToolNames } from '../gate/findings.js';
-import { CHECK_FAILED_MESSAGE, TIMED_OUT_MESSAGE } from '../gate/handlers.js';
+import { assertPreToolUseTimeout, CHECK_FAILED_MESSAGE, TIMED_OUT_MESSAGE } from '../gate/handlers.js';
+
+export { PRE_TOOL_USE_TIMEOUT_MESSAGE } from '../gate/handlers.js';
 import type { AgentEngine, EngineMessage, EngineRunParams, PermissionDecision } from './engine.js';
 
 export const NOT_VERIFIED_MESSAGE = 'Run the Agent SDK verification spike first (pnpm spike).';
@@ -261,6 +263,7 @@ export class ClaudeAgentEngine implements AgentEngine {
   private readonly queryFn: typeof query;
 
   constructor(private readonly d: { findings: SpikeFindings; claudeConfigDir: string; queryFn?: typeof query; blockedRoots: string[] }) {
+    assertPreToolUseTimeout(d.findings);
     this.queryFn = d.queryFn ?? query;
   }
 

@@ -3,7 +3,7 @@ import { Approvals } from '../../src/approvals/approvals.js';
 import { AbortError } from '../../src/errors.js';
 import { EventBus } from '../../src/events/bus.js';
 import { SPIKE_FINDINGS, type SpikeFindings } from '../../src/gate/findings.js';
-import { createPermissionHandlers, STOPPED_MESSAGE } from '../../src/gate/handlers.js';
+import { createPermissionHandlers, PRE_TOOL_USE_TIMEOUT_MESSAGE, STOPPED_MESSAGE } from '../../src/gate/handlers.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store } from '../../src/store/types.js';
 import { makeGateFixture } from './fixture.js';
@@ -159,3 +159,11 @@ describe('preToolUse', () => {
     await expect(hb.canUseTool('Bash', { command: 'npm i x' }, { signal })).rejects.toThrow('db down');
   });
 });
+
+describe('M8: the hook timeout floor', () => {
+  it('createPermissionHandlers refuses a hook timeout under 10 s', () => {
+    expect(() => createPermissionHandlers({ ctx, approvals, taskId: 1, findings: { ...SPIKE_FINDINGS, preToolUseTimeoutS: 5 } }))
+      .toThrow(PRE_TOOL_USE_TIMEOUT_MESSAGE);
+  });
+});
+

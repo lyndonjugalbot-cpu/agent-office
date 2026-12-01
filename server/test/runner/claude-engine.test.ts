@@ -18,6 +18,7 @@ import {
   ClaudeAgentEngine,
   EngineNotVerifiedError,
   mapSdkMessage,
+  PRE_TOOL_USE_TIMEOUT_MESSAGE,
   NO_API_KEY_MESSAGE,
   OWNER_CREDENTIAL_ENV,
 } from '../../src/runner/claude-engine.js';
@@ -570,3 +571,14 @@ describe('ClaudeAgentEngine', () => {
     expect(q.calls[0]!.options.abortController!.signal.aborted).toBe(true);
   });
 });
+
+describe('M8: the hook timeout floor', () => {
+  it('the engine refuses findings with a hook timeout under 10 s (or not a number)', () => {
+    for (const t of [9, 0, Number.NaN]) {
+      expect(() => new ClaudeAgentEngine({ findings: { ...findings, preToolUseTimeoutS: t }, claudeConfigDir: '/c', blockedRoots: ROOTS }))
+        .toThrow(PRE_TOOL_USE_TIMEOUT_MESSAGE);
+    }
+    expect(() => new ClaudeAgentEngine({ findings: { ...findings, preToolUseTimeoutS: 10 }, claudeConfigDir: '/c', blockedRoots: ROOTS })).not.toThrow();
+  });
+});
+

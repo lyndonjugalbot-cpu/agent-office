@@ -12,6 +12,16 @@ export const CHECK_FAILED_MESSAGE = "This action couldn't be checked safely, so 
 
 const deny = (message: string): PermissionDecision => ({ behavior: 'deny', message });
 
+/** Below this the hook and the approval wait cannot keep their safety margins before the matcher timeout. */
+export const MIN_PRE_TOOL_USE_TIMEOUT_S = 10;
+export const PRE_TOOL_USE_TIMEOUT_MESSAGE =
+  `The recorded PreToolUse hook timeout (preToolUseTimeoutS) must be at least ${MIN_PRE_TOOL_USE_TIMEOUT_S} seconds.`;
+
+/** Throws when the findings' hook timeout is under the floor (or not a number). */
+export function assertPreToolUseTimeout(findings: Pick<SpikeFindings, 'preToolUseTimeoutS'>): void {
+  if (!(findings.preToolUseTimeoutS >= MIN_PRE_TOOL_USE_TIMEOUT_S)) throw new Error(PRE_TOOL_USE_TIMEOUT_MESSAGE);
+}
+
 /** Connects the gate and the approvals service to the agent engine's two permission hooks (spec §8.2, §8.3). */
 export function createPermissionHandlers(a: {
   ctx: GateContext;
@@ -20,6 +30,7 @@ export function createPermissionHandlers(a: {
   findings: SpikeFindings;
 }): EnginePermissions {
   const { ctx, approvals, taskId, findings } = a;
+  assertPreToolUseTimeout(findings);
 
   const decide = (r: { approved: boolean; note: string | null }): PermissionDecision =>
     r.approved ? { behavior: 'allow' } : deny(r.note?.trim() || DENY_DEFAULT_MESSAGE);
