@@ -62,6 +62,7 @@ describe('FakeEngine', () => {
     await expect(collect(new FakeEngine([[{ throw: 'boom' }]]), params)).rejects.toThrow('boom'));
   it('abort during waitForAbort throws AbortError', async () => {
     const p = collect(new FakeEngine([[{ waitForAbort: true }]]), params);
+    await new Promise((r) => setTimeout(r, 0));
     ac.abort();
     await expect(p).rejects.toThrow(AbortError);
   });
@@ -84,6 +85,29 @@ describe('FakeEngine', () => {
       for await (const m of it) { out.push(m); if (m.kind === 'text') ac.abort(); }
     })()).rejects.toThrow(AbortError);
     expect(texts(out)).toEqual(['a']);
+  });
+  it('abort while canUseTool is pending yields no tool messages', async () => {
+    perms.canUseTool = vi.fn((_n, _i, o: { signal: AbortSignal }) => new Promise((resolve) => {
+      o.signal.addEventListener('abort', () => resolve({ behavior: 'deny', message: 'aborted' }));
+    }));
+    const out: EngineMessage[] = [];
+    const run = (async () => { for await (const m of new FakeEngine([[{ tool: 'Bash', input: {} }]]).run(params)) out.push(m); })();
+    await new Promise((r) => setTimeout(r, 0));
+    ac.abort();
+    await expect(run).rejects.toThrow(AbortError);
+    expect(out.map((m) => m.kind)).toEqual(['session']);
+  });
+  it('abort while a never-resolving canUseTool is pending still rejects', async () => {
+    perms.canUseTool = vi.fn(() => new Promise<never>(() => {}));
+    const p = collect(new FakeEngine([[{ tool: 'Bash', input: {} }]]), params);
+    await new Promise((r) => setTimeout(r, 0));
+    ac.abort();
+    await expect(p).rejects.toThrow(AbortError);
+  });
+  it('abort during the final step does not end the run normally', async () => {
+    await expect((async () => {
+      for await (const m of new FakeEngine([[{ say: 'last' }]]).run(params)) if (m.kind === 'text') ac.abort();
+    })()).rejects.toThrow(AbortError);
   });
   it('match picks a reusable script', async () => {
     const e = new FakeEngine([{ match: 'STOP', steps: [{ say: 's' }] }, [{ say: 'fifo' }]]);

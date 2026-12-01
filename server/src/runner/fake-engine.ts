@@ -13,14 +13,16 @@ export interface FakeScript {
   steps: FakeStep[];
 }
 
-function waitForAbort(signal: AbortSignal): Promise<never> {
-  return new Promise((_, reject) => {
+// Rejects with AbortError when the signal aborts (immediately if already aborted); always removes its listener.
+function abortable<T>(signal: AbortSignal, work?: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
     if (signal.aborted) return reject(new AbortError('aborted'));
-    const onAbort = () => {
-      signal.removeEventListener('abort', onAbort);
-      reject(new AbortError('aborted'));
-    };
-    signal.addEventListener('abort', onAbort);
+    const onAbort = () => reject(new AbortError('aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    const done = () => signal.removeEventListener('abort', onAbort);
+    if (work) work.then((v) => { done(); resolve(v); }, (e) => { done(); reject(e); });
+    // For the pure wait, listener cleanup happens when the abort fires.
+    if (!work) signal.addEventListener('abort', done, { once: true });
   });
 }
 
@@ -46,7 +48,7 @@ export class FakeEngine implements AgentEngine {
   }
 
   private pick(prompt: string): FakeStep[] {
-    const hit = this.matched.find((s) => prompt.includes(s.match as string));
+    const hit = this.matched.find((s) => s.match !== undefined && prompt.includes(s.match));
     if (hit) return hit.steps;
     const next = this.queue.shift();
     if (!next) throw new Error('FakeEngine: no script for prompt');
@@ -64,20 +66,25 @@ export class FakeEngine implements AgentEngine {
         yield { kind: 'text', text: step.say };
       } else if ('tool' in step) {
         const o = { signal };
-        let decision = await p.permissions.preToolUse(step.tool, step.input, o);
-        if (decision?.behavior !== 'deny') decision = await p.permissions.canUseTool(step.tool, step.input, o);
+        let decision = await abortable(signal, p.permissions.preToolUse(step.tool, step.input, o));
+        if (signal.aborted) throw new AbortError('aborted');
+        if (decision?.behavior !== 'deny') {
+          decision = await abortable(signal, p.permissions.canUseTool(step.tool, step.input, o));
+          if (signal.aborted) throw new AbortError('aborted');
+        }
         const id = `fake-tool-${++this.toolIds}`;
         yield { kind: 'tool_use', id, toolName: step.tool, input: step.input };
         yield decision.behavior === 'deny'
           ? { kind: 'tool_result', toolUseId: id, isError: true, content: decision.message }
           : { kind: 'tool_result', toolUseId: id, isError: false, content: step.result ?? 'ok' };
       } else if ('waitForAbort' in step) {
-        await waitForAbort(signal);
+        await abortable<never>(signal);
       } else if ('throw' in step) {
         throw new Error(step.throw);
       } else {
         yield { kind: 'result', subtype: step.result.subtype ?? 'success', costUsd: step.result.costUsd, numTurns: 1, durationMs: 1 };
       }
     }
+    if (signal.aborted) throw new AbortError('aborted');
   }
 }
