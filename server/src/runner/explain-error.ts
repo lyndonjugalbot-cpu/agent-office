@@ -16,9 +16,10 @@ export function explainError(err: unknown): string {
   }
   const s = String(status ?? '');
   const has = (...needles: string[]) => needles.some((n) => message.includes(n));
-  if (s === '401' || has('401', 'authentication')) return API_KEY_REJECTED_MESSAGE;
-  if (s === '429' || has('429', 'rate_limit')) return "Claude's rate limit was reached. Try again in a minute.";
-  if (s === '529' || has('529', 'overloaded')) return 'Claude is overloaded right now. Try again shortly.';
+  const code = (n: string) => new RegExp(`\\b${n}\\b`).test(message);
+  if (s === '401' || code('401') || has('authentication')) return API_KEY_REJECTED_MESSAGE;
+  if (s === '429' || code('429') || has('rate_limit')) return "Claude's rate limit was reached. Try again in a minute.";
+  if (s === '529' || code('529') || has('overloaded')) return 'Claude is overloaded right now. Try again shortly.';
   if (has('ENOTFOUND', 'ECONNRESET', 'ETIMEDOUT', 'fetch failed')) return "Couldn't reach Claude. Check your internet connection.";
   if (has('exited with code', 'process exited')) return 'The agent process stopped unexpectedly.';
   return message.split('\n')[0]!.slice(0, 200);

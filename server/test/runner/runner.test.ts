@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerEvent } from '@agent-office/shared';
@@ -27,12 +27,13 @@ let emitted: ServerEvent[];
 let changed: number[];
 let apiKey: string | null;
 let home: string;
+let onChanged: (id: number) => void;
 
 function build(steps: FakeStep[][]) {
   engine = new FakeEngine(steps);
   runner = new Runner({
     engine, store, events: bus, approvals, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
-    apiKey: () => apiKey, onTaskChanged: (id) => changed.push(id), now: () => new Date(T),
+    apiKey: () => apiKey, onTaskChanged: (id) => onChanged(id), now: () => new Date(T),
   });
 }
 const runFake = (steps: FakeStep[]) => {
@@ -50,6 +51,7 @@ beforeEach(() => {
   bus = new EventBus();
   emitted = [];
   changed = [];
+  onChanged = (id) => changed.push(id);
   apiKey = 'sk-test';
   bus.subscribe((e) => emitted.push(e));
   approvals = new Approvals({ store, events: bus, onPendingChanged: () => {} });
@@ -130,7 +132,7 @@ describe('Runner', () => {
     await new Promise((r) => setTimeout(r, 5));
     runner.stop(task.id);
     expect(await p).toEqual({ status: 'stopped', costUsd: 0, error: null });
-    expect(calls).toEqual([task.id]);
+    expect(calls).toContain(task.id);
     expect((await runner.run(req)).status).toBe('done');
   });
 
@@ -184,5 +186,68 @@ describe('Runner', () => {
   it('gate blocks the owner Claude settings via blockedRoots(paths, home)', async () => {
     await runFake([{ tool: 'Write', input: { file_path: join(home, '.claude.json'), content: '{}' } }, { result: { costUsd: 0 } }]);
     expect(store.events.list(task.id).some((e) => e.kind === 'action_failed')).toBe(true);
+  });
+});
+
+describe('Runner fix round 1', () => {
+  it('I1: no budget left returns budget_reached without calling the engine', async () => {
+    const t = store.tasks.update(task.id, { costUsd: 5 });
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'budget_reached', costUsd: 0, error: null });
+    expect(engine.calls).toHaveLength(0);
+  });
+  it('I2: a throwing onTaskChanged never fails the run', async () => {
+    onChanged = () => { throw new Error('ui down'); };
+    const o = await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { result: { costUsd: 0 } }]);
+    expect(o.status).toBe('done');
+  });
+  it('I2: an engine throw with a pending approval leaves none pending', async () => {
+    build([[{ tool: 'Write', input: { file_path: '/outside/x.txt', content: 'x' } }]]);
+    engine.run = async function* (p) {
+      const pending = p.permissions.canUseTool('Write', { file_path: '/outside/x.txt', content: 'x' }, { signal: p.abortSignal });
+      pending.catch(() => {});
+      await new Promise((r) => setTimeout(r, 5));
+      throw new Error('boom');
+      yield undefined as never;
+    };
+    const o = await runner.run(req);
+    expect(o).toEqual({ status: 'failed', costUsd: 0, error: 'boom' });
+    expect(approvals.pending()).toHaveLength(0);
+  });
+  it('M1: paths under the folder as given or canonical show relative', async () => {
+    const real = join(base, 'real');
+    mkdirSync(real);
+    const link = join(base, 'link');
+    symlinkSync(real, link);
+    const p2 = { ...project, folderPath: link };
+    build([[{ tool: 'Read', input: { file_path: join(link, 'a.txt') } }, { tool: 'Read', input: { file_path: join(realpathSync(real), 'b.txt') } }, { result: { costUsd: 0 } }]]);
+    const before = store.events.list(task.id).length;
+    await runner.run({ ...req, project: p2 });
+    const sums = store.events.list(task.id).slice(before).filter((e) => e.kind === 'action').map((e) => e.summary);
+    expect(sums).toEqual(['Read a.txt', 'Read b.txt']);
+  });
+  it('M2: an empty error message gets a fallback', async () => {
+    build([[]]);
+    engine.run = async function* () { throw new Error(''); yield undefined as never; };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'The agent stopped with an unexpected error.' });
+  });
+  it('M4: a concurrent run of the same task is refused', async () => {
+    build([[{ waitForAbort: true }]]);
+    const p = runner.run(req);
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'This task is already running.' });
+    expect(engine.calls).toHaveLength(1);
+    runner.stop(task.id);
+    expect((await p).status).toBe('stopped');
+  });
+  it('M5: the api key is redacted from events', async () => {
+    await runFake([{ say: 'my key is sk-test ok' }, { tool: 'Glob', input: { pattern: 'sk-test' } }, { result: { costUsd: 0 } }]);
+    const all = JSON.stringify(store.events.list(task.id)) + JSON.stringify(emitted);
+    expect(all).not.toContain('sk-test');
+    expect(store.events.list(task.id)[0]!.summary).toBe('my key is [redacted] ok');
+  });
+  it('M8: action and action_failed carry the tool use id', async () => {
+    await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { tool: 'Read', input: { file_path: join(home, '.claude.json') } }, { result: { costUsd: 0 } }]);
+    const ev = store.events.list(task.id);
+    expect(ev.find((e) => e.kind === 'action')!.detail).toEqual({ toolName: 'Read', toolUseId: 'fake-tool-1' });
+    expect(ev.find((e) => e.kind === 'action_failed')!.detail).toMatchObject({ toolUseId: 'fake-tool-2' });
   });
 });

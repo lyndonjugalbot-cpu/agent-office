@@ -42,6 +42,7 @@ describe('summarizeToolUse', () => {
     expect(s('Glob', { pattern: '*.ts' })).toBe('Searched files for “*.ts”');
     expect(s('Grep', { pattern: 'foo' })).toBe('Searched files for “foo”');
   });
+  it('M7: empty content counts as 0 lines', () => expect(s('Write', { file_path: 'a', content: '' })).toBe('Wrote a (0 lines)'));
   it('other tools', () => expect(s('Agent', {})).toBe('Used Agent'));
   it('paths outside the root show as given, without ../ noise', () => {
     expect(s('Read', { file_path: '/etc/hosts' })).toBe('Read /etc/hosts');
@@ -65,6 +66,10 @@ describe('explainError', () => {
   it('first line, at most 200 chars', () => {
     expect(explainError(new Error('boom\nmore'))).toBe('boom');
     expect(explainError(new Error('y'.repeat(300)))).toHaveLength(200);
+  });
+  it('M3: status codes match whole tokens, in order', () => {
+    expect(explainError(new Error('took 4012ms'))).toBe('took 4012ms');
+    expect(explainError(new Error('401 and rate_limit'))).toBe('The API key was rejected. Check it in Settings.');
   });
   it('accepts non-Error values', () => {
     expect(explainError('429 slow down')).toBe("Claude's rate limit was reached. Try again in a minute.");

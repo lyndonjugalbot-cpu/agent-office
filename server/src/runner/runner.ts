@@ -64,8 +64,27 @@ export class Runner {
     return this.actions.get(taskId) ?? null;
   }
 
+  private redact<T>(v: T): T {
+    const key = this.d.apiKey();
+    if (!key) return v;
+    const walk = (x: unknown): unknown =>
+      typeof x === 'string' ? x.split(key).join('[redacted]')
+      : Array.isArray(x) ? x.map(walk)
+      : x !== null && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, val]) => [k, walk(val)]))
+      : x;
+    return walk(v) as T;
+  }
+
+  private notifyChanged(taskId: number): void {
+    try {
+      this.d.onTaskChanged(taskId);
+    } catch (err) {
+      console.error('Runner onTaskChanged failed:', err);
+    }
+  }
+
   private emit(taskId: number, kind: TaskEventKind, summary: string, detail?: unknown): void {
-    const event = this.d.store.events.append(taskId, kind, summary, detail, this.now().toISOString());
+    const event = this.d.store.events.append(taskId, kind, this.redact(summary), this.redact(detail), this.now().toISOString());
     this.d.events.emit({ type: 'task.event', event });
   }
 
@@ -73,6 +92,10 @@ export class Runner {
     const { task, agent, project } = r;
     const d = this.d;
     if (!isDir(project.folderPath)) return { status: 'failed', costUsd: 0, error: 'Project folder not found.' };
+
+    const remaining = task.budgetUsd - task.costUsd;
+    if (!(remaining > 0)) return { status: 'budget_reached', costUsd: 0, error: null };
+    if (this.controllers.has(task.id)) return { status: 'failed', costUsd: 0, error: 'This task is already running.' };
 
     const controller = new AbortController();
     this.controllers.set(task.id, controller);
@@ -91,7 +114,7 @@ export class Runner {
         cwd: project.folderPath,
         systemPromptAppend: buildPersonaBlock(agent, r.departmentLabel),
         model: agent.model,
-        budgetUsd: task.budgetUsd - task.costUsd,
+        budgetUsd: remaining,
         resumeSessionId: task.sessionId ?? undefined,
         apiKey: d.apiKey(),
         permissions,
@@ -106,14 +129,14 @@ export class Runner {
             this.emit(task.id, 'said', m.text);
             break;
           case 'tool_use': {
-            const summary = summarizeToolUse(m.toolName, m.input, ctx.projectRoot, d.findings.toolNames);
+            const summary = summarizeToolUse(m.toolName, m.input, [project.folderPath, ctx.projectRoot], d.findings.toolNames);
             this.actions.set(task.id, summary);
-            this.emit(task.id, 'action', summary, { toolName: m.toolName });
-            d.onTaskChanged(task.id);
+            this.emit(task.id, 'action', summary, { toolName: m.toolName, toolUseId: m.id });
+            this.notifyChanged(task.id);
             break;
           }
           case 'tool_result':
-            if (m.isError) this.emit(task.id, 'action_failed', m.content.split('\n')[0]!.slice(0, 300));
+            if (m.isError) this.emit(task.id, 'action_failed', m.content.split('\n')[0]!.slice(0, 300), { toolUseId: m.toolUseId });
             break;
           case 'result':
             costUsd = m.costUsd;
@@ -133,10 +156,14 @@ export class Runner {
         d.approvals.cancelForTask(task.id);
         return { status: 'stopped', costUsd, error: null };
       }
-      return { status: 'failed', costUsd, error: explainError(err) };
+      return { status: 'failed', costUsd, error: explainError(err) || 'The agent stopped with an unexpected error.' };
     } finally {
-      this.controllers.delete(task.id);
-      this.actions.delete(task.id);
+      controller.abort();
+      d.approvals.cancelForTask(task.id);
+      if (this.controllers.get(task.id) === controller) {
+        this.controllers.delete(task.id);
+        this.actions.delete(task.id);
+      }
     }
   }
 }
