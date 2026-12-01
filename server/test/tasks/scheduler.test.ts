@@ -35,6 +35,7 @@ let concurrency: number;
 let emitted: ServerEvent[];
 let onApiKeyRejected: ReturnType<typeof vi.fn>;
 let nowDate: Date;
+let schedKey: string | null = null;
 
 const roster = {
   get: () => undefined,
@@ -52,7 +53,7 @@ function build(scripts: FakeStep[][]) {
     team: new Team({ store, roster, events: bus }),
     projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
     settings: () => ({ concurrency, defaultBudgetUsd: 5 }),
-    onApiKeyRejected: () => onApiKeyRejected(), now: () => nowDate,
+    apiKey: () => schedKey, onApiKeyRejected: () => onApiKeyRejected(), now: () => nowDate,
   });
 }
 let approvalsRef: Approvals;
@@ -87,6 +88,7 @@ beforeEach(() => {
   concurrency = 3;
   nowDate = new Date(2026, 11, 1, 15, 30);
   onApiKeyRejected = vi.fn();
+  schedKey = null;
   approvalsRef = new Approvals({ store, events: bus, onPendingChanged: (id, n) => sched.onPendingChanged(id, n) });
   agents = [0, 1, 2].map(
     (i) =>
@@ -336,5 +338,93 @@ describe('TaskScheduler', () => {
     row({ agentId: agents[1]! });
     expect(sched.list({ agentId: agents[0]! }).map((t) => t.id)).toEqual([a.id]);
     expect(sched.list()).toHaveLength(2);
+  });
+  it('resume rejects a fired agent', () => {
+    const t = row({ status: 'stopped' });
+    store.agents.update(agents[0]!, { firedAt: T });
+    expect(() => sched.resume(t.id)).toThrow(new ConflictError('This agent has left the team.'));
+  });
+
+  it('pump fails a queued task whose agent was fired, without starting it', () => {
+    const q = row({ status: 'queued', nextPrompt: 'go' });
+    store.agents.update(agents[0]!, { firedAt: T });
+    sched.kick();
+    expect(sched.view(q.id)).toMatchObject({ status: 'failed', error: 'This agent has left the team.' });
+    expect(engine.calls).toHaveLength(0);
+  });
+
+  it('resume of a task with no session restarts with the first prompt', () => {
+    concurrency = 1;
+    sched.create(body(0));
+    const q = sched.create(body(1));
+    sched.stop(q.id);
+    concurrency = 2;
+    sched.resume(q.id);
+    expect(status(q.id)).toBe('working');
+    const call = engine.calls.at(-1)!;
+    expect(call.prompt).toBe(buildFirstPrompt('the brief', 'do it'));
+    expect(call.resumeSessionId).toBeUndefined();
+  });
+
+  it('resume with no budget left -> ConflictError', () => {
+    const t = row({ status: 'budget_reached', budgetUsd: 5, costUsd: 5 });
+    expect(() => sched.resume(t.id)).toThrow(new ConflictError('Add budget to continue this task'));
+    expect(() => sched.resume(t.id, 0)).toThrow(ConflictError);
+    expect(sched.resume(t.id, 1).status).toBe('working');
+  });
+
+  it('kick starts queued tasks after concurrency rises', () => {
+    concurrency = 1;
+    sched.create(body(0));
+    const q = sched.create(body(1));
+    expect(status(q.id)).toBe('queued');
+    concurrency = 2;
+    sched.kick();
+    expect(status(q.id)).toBe('working');
+  });
+
+  it('a lookup failure at run start fails the task instead of leaving it working', () => {
+    const real = Team.prototype.getRow;
+    let calls = 0;
+    vi.spyOn(Team.prototype, 'getRow').mockImplementation(function (this: Team, id: number) {
+      if (++calls === 2) throw new Error('lookup broke');
+      return real.call(this, id);
+    });
+    const t = sched.create(body());
+    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: 'lookup broke' });
+    vi.restoreAllMocks();
+  });
+
+  it('redacts the api key from a rejected run error', async () => {
+    schedKey = 'sk-secret';
+    vi.spyOn(runner, 'run').mockRejectedValueOnce(new Error('bad sk-secret token'));
+    const t = sched.create(body());
+    await settle();
+    expect(sched.view(t.id).error).toBe('bad [redacted] token');
+  });
+
+  it('a rejected key pauses the queue until kick()', async () => {
+    concurrency = 1;
+    build([[{ throw: '401 authentication_error' }], HOLD, HOLD]);
+    const t1 = sched.create(body(0));
+    const t2 = sched.create(body(1));
+    const t3 = sched.create(body(2));
+    await settle();
+    expect(status(t1.id)).toBe('failed');
+    expect([status(t2.id), status(t3.id)]).toEqual(['queued', 'queued']);
+    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
+    sched.kick();
+    expect(status(t2.id)).toBe('working');
+  });
+
+  it('cost is added on a stopped or failed outcome that reports cost', async () => {
+    vi.spyOn(runner, 'run').mockResolvedValueOnce({ status: 'stopped', costUsd: 0.2, error: null });
+    const t = sched.create(body());
+    await settle();
+    expect(sched.view(t.id)).toMatchObject({ status: 'stopped', costUsd: 0.2 });
+    vi.spyOn(runner, 'run').mockResolvedValueOnce({ status: 'failed', costUsd: 0.1, error: 'x' });
+    sched.resume(t.id);
+    await settle();
+    expect(sched.view(t.id).costUsd).toBeCloseTo(0.3);
   });
 });

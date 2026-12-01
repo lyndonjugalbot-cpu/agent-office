@@ -31,6 +31,8 @@ export class TaskScheduler {
   /** Tasks whose run is in flight (status working or waiting_for_you), by task id -> agent id. */
   private active = new Map<number, number>();
   private readonly now: () => Date;
+  /** Set after the API key was rejected: queued tasks wait until kick() (a new key was saved). */
+  private paused = false;
 
   constructor(
     private d: {
@@ -42,6 +44,7 @@ export class TaskScheduler {
       projects: Projects;
       settings: () => { concurrency: number; defaultBudgetUsd: number };
       onApiKeyRejected?: () => void;
+      apiKey?: () => string | null;
       now?: () => Date;
     },
   ) {
@@ -58,6 +61,20 @@ export class TaskScheduler {
     const row = this.d.team.getRow(agentId);
     if (row.firedAt !== null) throw new ConflictError(FIRED_MESSAGE);
     return row.id;
+  }
+
+  /** The prompt for a task: continues its session when it has one, otherwise starts over with the first prompt. */
+  private promptFor(row: TaskRow, text?: string): string {
+    if (row.sessionId) return text ?? RESUME_PROMPT;
+    const brief = this.d.store.projects.get(row.projectId)?.brief ?? '';
+    const first = buildFirstPrompt(brief, row.instructions);
+    return text === undefined ? first : `${first}\n\n${text}`;
+  }
+
+  /** Starts queued tasks and lifts a key-rejection pause. Call when concurrency rises or the API key changes. */
+  kick(): void {
+    this.paused = false;
+    this.pump();
   }
 
   view(taskId: number): Task {
@@ -101,18 +118,16 @@ export class TaskScheduler {
     const row = this.get(taskId);
     this.activeAgent(row.agentId);
     if (!REPLYABLE_STATUSES.includes(row.status)) throw new ConflictError('Task is still running');
-    let prompt = text;
-    if (!row.sessionId) {
-      const project = this.d.store.projects.get(row.projectId);
-      prompt = `${buildFirstPrompt(project?.brief ?? '', row.instructions)}\n\n${text}`;
-    }
-    return this.requeue(row, prompt, {});
+    return this.requeue(row, this.promptFor(row, text), {});
   }
 
   resume(taskId: number, extraBudgetUsd?: number): Task {
     const row = this.get(taskId);
     if (!RESUMABLE_STATUSES.includes(row.status)) throw new ConflictError('Task cannot be resumed from its current state');
-    return this.requeue(row, RESUME_PROMPT, extraBudgetUsd ? { budgetUsd: row.budgetUsd + extraBudgetUsd } : {});
+    this.activeAgent(row.agentId);
+    const budgetUsd = row.budgetUsd + (extraBudgetUsd ?? 0);
+    if (budgetUsd - row.costUsd <= 0) throw new ConflictError('Add budget to continue this task');
+    return this.requeue(row, this.promptFor(row), extraBudgetUsd ? { budgetUsd } : {});
   }
 
   private requeue(row: TaskRow, nextPrompt: string, patch: Partial<TaskRow>): Task {
@@ -162,7 +177,7 @@ export class TaskScheduler {
   private pump(): void {
     const { store } = this.d;
     for (;;) {
-      if (this.active.size >= this.d.settings().concurrency) return;
+      if (this.paused || this.active.size >= this.d.settings().concurrency) return;
       const busy = new Set(this.active.values());
       const next = store.tasks.list({ statuses: ['queued'] }).find((t) => !busy.has(t.agentId));
       if (!next) return;
@@ -172,10 +187,16 @@ export class TaskScheduler {
         this.changed(next.id);
         continue;
       }
+      const agent = store.agents.get(next.agentId);
+      if (!agent || agent.firedAt !== null) {
+        store.tasks.update(next.id, { status: 'failed', error: FIRED_MESSAGE, nextPrompt: null, finishedAt: this.now().toISOString() });
+        this.changed(next.id);
+        continue;
+      }
       const started = store.tasks.update(next.id, { status: 'working', startedAt: this.now().toISOString(), nextPrompt: null });
       this.active.set(next.id, next.agentId);
       this.changed(next.id);
-      this.start(started, next.nextPrompt ?? RESUME_PROMPT);
+      this.start(started, next.nextPrompt ?? this.promptFor(next));
     }
   }
 
@@ -184,22 +205,25 @@ export class TaskScheduler {
   }
 
   private start(task: TaskRow, prompt: string): void {
-    const agent = this.d.team.getRow(task.agentId);
-    const project = this.d.store.projects.get(task.projectId)!;
     void (async () => {
       let outcome: RunOutcome;
       try {
+        const agent = this.d.team.getRow(task.agentId);
+        const project = this.d.store.projects.get(task.projectId);
+        if (!project) throw new NotFoundError('Project not found');
         outcome = await this.d.runner.run({ task, agent, project, departmentLabel: this.departmentLabel(agent.division), prompt });
       } catch (err) {
-        outcome = { status: 'failed', costUsd: 0, error: explainError(err) || 'The agent stopped with an unexpected error.' };
+        const text = explainError(err) || 'The agent stopped with an unexpected error.';
+        const key = this.d.apiKey?.();
+        outcome = { status: 'failed', costUsd: 0, error: key ? text.split(key).join('[redacted]') : text };
       }
       this.finish(task.id, outcome);
     })();
   }
 
   private finish(taskId: number, outcome: RunOutcome): void {
+    this.active.delete(taskId);
     try {
-      this.active.delete(taskId);
       const row = this.d.store.tasks.get(taskId);
       if (row) {
         this.d.store.tasks.update(taskId, {
@@ -207,11 +231,13 @@ export class TaskScheduler {
         });
         this.changed(taskId);
       }
-      if (outcome.error === API_KEY_REJECTED_MESSAGE) this.d.onApiKeyRejected?.();
+      if (outcome.error === API_KEY_REJECTED_MESSAGE) {
+        this.paused = true;
+        this.d.onApiKeyRejected?.();
+      }
     } catch (err) {
       console.error('TaskScheduler: finishing a task failed:', err);
     } finally {
-      this.active.delete(taskId);
       try {
         this.pump();
       } catch (err) {
