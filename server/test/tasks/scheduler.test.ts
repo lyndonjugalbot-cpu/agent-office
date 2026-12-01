@@ -42,7 +42,7 @@ const roster = {
   divisions: () => [{ slug: 'engineering', label: 'Engineering Dept', color: '#fff', order: 0 }],
 };
 
-function build(scripts: FakeStep[][]) {
+function build(scripts: FakeStep[][], o: { paused?: boolean } = {}) {
   engine = new FakeEngine(scripts);
   runner = new Runner({
     engine, store, events: bus, approvals: approvalsRef, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
@@ -53,7 +53,7 @@ function build(scripts: FakeStep[][]) {
     team: new Team({ store, roster, events: bus }),
     projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
     settings: () => ({ concurrency, defaultBudgetUsd: 5 }),
-    apiKey: () => schedKey, onApiKeyRejected: () => onApiKeyRejected(), now: () => nowDate,
+    apiKey: () => schedKey, onApiKeyRejected: () => onApiKeyRejected(), now: () => nowDate, ...o,
   });
 }
 let approvalsRef: Approvals;
@@ -446,18 +446,42 @@ describe('TaskScheduler', () => {
     expect(sched.view(t.id).costUsd).toBeCloseTo(0.3);
   });
 
-  it('stopAll stops every running task and starts nothing new afterwards', async () => {
+  it('stopAll interrupts every running task (spec §12) and starts nothing new afterwards', async () => {
     concurrency = 1;
     const t1 = sched.create(body(0));
     const t2 = sched.create(body(1));
     expect(sched.activeCount()).toBe(1);
     sched.stopAll();
     await settle();
-    expect(status(t1.id)).toBe('stopped');
+    expect(status(t1.id)).toBe('interrupted');
     expect(status(t2.id)).toBe('queued');
     expect(sched.activeCount()).toBe(0);
     sched.kick();
     sched.apiKeyChanged();
     expect(status(t2.id)).toBe('queued');
+  });
+
+  it('an owner Stop stays stopped, even when shutdown follows before the run ends', async () => {
+    const t1 = sched.create(body(0));
+    const t2 = sched.create(body(1));
+    sched.stop(t1.id);
+    sched.stopAll();
+    await settle();
+    expect(status(t1.id)).toBe('stopped');
+    expect(status(t2.id)).toBe('interrupted');
+  });
+
+  it('starts paused when asked (no usable key): recovery leaves queued tasks queued until a key is saved', async () => {
+    build([HOLD, HOLD], { paused: true });
+    const t1 = sched.create(body(0));
+    expect(status(t1.id)).toBe('queued');
+    const t2 = row({ status: 'working' });
+    sched.recoverOnStartup();
+    expect(status(t1.id)).toBe('queued');
+    expect(status(t2.id)).toBe('interrupted');
+    sched.kick();
+    expect(status(t1.id)).toBe('queued');
+    sched.apiKeyChanged();
+    expect(status(t1.id)).toBe('working');
   });
 });

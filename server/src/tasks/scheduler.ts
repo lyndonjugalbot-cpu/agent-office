@@ -35,6 +35,10 @@ export class TaskScheduler {
   private paused = false;
   /** Set by stopAll() at shutdown: nothing new starts again in this process. */
   private halted = false;
+  /** Running tasks the owner asked to stop: they end `stopped`. */
+  private ownerStops = new Set<number>();
+  /** Running tasks stopped by a shutdown: they end `interrupted` (spec §12). */
+  private interrupts = new Set<number>();
 
   constructor(
     private d: {
@@ -47,10 +51,13 @@ export class TaskScheduler {
       settings: () => { concurrency: number; defaultBudgetUsd: number };
       onApiKeyRejected?: () => void;
       apiKey?: () => string | null;
+      /** Start paused, as after a rejected key: set when there is no usable key at startup. apiKeyChanged() lifts it. */
+      paused?: boolean;
       now?: () => Date;
     },
   ) {
     this.now = d.now ?? (() => new Date());
+    this.paused = d.paused ?? false;
   }
 
   private get(taskId: number): TaskRow {
@@ -150,6 +157,7 @@ export class TaskScheduler {
       this.d.store.tasks.update(taskId, { status: 'stopped', nextPrompt: null, finishedAt: this.now().toISOString() });
       this.changed(taskId);
     } else if (this.active.has(taskId)) {
+      if (!this.interrupts.has(taskId)) this.ownerStops.add(taskId);
       this.d.runner.stop(taskId);
     }
     return this.view(taskId);
@@ -160,10 +168,16 @@ export class TaskScheduler {
     return this.active.size;
   }
 
-  /** Shutdown: aborts every running task and never starts another one. Queued tasks stay queued for the next start. */
+  /**
+   * Shutdown: aborts every running task (they end `interrupted`, unless the owner already pressed Stop) and never
+   * starts another one. Queued tasks stay queued for the next start.
+   */
   stopAll(): void {
     this.halted = true;
-    for (const taskId of [...this.active.keys()]) this.d.runner.stop(taskId);
+    for (const taskId of [...this.active.keys()]) {
+      if (!this.ownerStops.has(taskId)) this.interrupts.add(taskId);
+      this.d.runner.stop(taskId);
+    }
   }
 
   /** After a restart nothing is running: working tasks become interrupted, stale approvals are cancelled. */
@@ -239,8 +253,11 @@ export class TaskScheduler {
     })();
   }
 
-  private finish(taskId: number, outcome: RunOutcome): void {
+  private finish(taskId: number, run: RunOutcome): void {
     this.active.delete(taskId);
+    const interrupted = this.interrupts.delete(taskId);
+    this.ownerStops.delete(taskId);
+    const outcome: Omit<RunOutcome, 'status'> & { status: RunOutcome['status'] | 'interrupted' } = interrupted && run.status === 'stopped' ? { ...run, status: 'interrupted' } : run;
     try {
       const row = this.d.store.tasks.get(taskId);
       if (row) {
