@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NotFoundError } from '../../src/errors.js';
+import { ConflictError, NotFoundError } from '../../src/errors.js';
 import { openStore } from '../../src/store/store.js';
 import type { AgentRow, ProjectRow, TaskRow } from '../../src/store/types.js';
 import type { Store } from '../../src/store/types.js';
@@ -155,6 +155,16 @@ describe('approvals', () => {
     const r = s.approvals.resolve(a.id, 'denied', 'no', '2026-11-30T05:00:00.000Z');
     expect(r).toMatchObject({ status: 'denied', note: 'no', resolvedAt: '2026-11-30T05:00:00.000Z' });
     expect(() => s.approvals.resolve(99, 'approved', null, 'x')).toThrow(NotFoundError);
+  });
+  it('resolve only changes a pending row (ConflictError otherwise)', () => {
+    const a = s.approvals.insert(approval());
+    s.approvals.resolve(a.id, 'approved', null, '2026-11-30T05:00:00.000Z');
+    expect(() => s.approvals.resolve(a.id, 'denied', 'late', '2026-11-30T06:00:00.000Z')).toThrow(ConflictError);
+    expect(s.approvals.get(a.id)).toMatchObject({ status: 'approved', note: null, resolvedAt: '2026-11-30T05:00:00.000Z' });
+  });
+  it('insert goes through the generic mapper and round-trips nested input', () => {
+    const a = s.approvals.insert(approval({ input: { command: 'ls', nested: { n: [1, 2] } } }));
+    expect(s.approvals.get(a.id)!.input).toEqual({ command: 'ls', nested: { n: [1, 2] } });
   });
   it('cancelPending only touches pending', () => {
     s.approvals.insert(approval());
