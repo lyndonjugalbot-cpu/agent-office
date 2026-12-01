@@ -258,6 +258,16 @@ describe('canUseTool wrapper', () => {
     expect(await canUse(buildQueryOptions(params, deps))).toEqual({ behavior: 'deny', message: CHECK_FAILED });
   });
 
+  it('denies with the fallback message when a deny has an empty message', async () => {
+    perms.canUseTool.mockResolvedValueOnce({ behavior: 'deny', message: '' });
+    expect(await canUse(buildQueryOptions(params, deps))).toEqual({ behavior: 'deny', message: CHECK_FAILED });
+  });
+
+  it.each([null, undefined])('denies when the check gives no result (%s)', async (r) => {
+    perms.canUseTool.mockResolvedValueOnce(r);
+    expect(await canUse(buildQueryOptions(params, deps))).toEqual({ behavior: 'deny', message: CHECK_FAILED });
+  });
+
   it('lets an AbortError propagate', async () => {
     perms.canUseTool.mockRejectedValueOnce(new AbortError('Approval cancelled'));
     await expect(canUse(buildQueryOptions(params, deps))).rejects.toThrow(AbortError);
@@ -462,6 +472,17 @@ describe('ClaudeAgentEngine', () => {
     runAc.abort();
     await expect(next).rejects.toThrow(AbortError);
     expect(q.calls[0]!.options.abortController!.signal.aborted).toBe(true);
+  });
+
+  it('reports a stop even when the SDK ends quietly after the abort', async () => {
+    const q = fakeQuery(async function* () {
+      yield initMsg;
+    });
+    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
+    const it = e.run(params)[Symbol.asyncIterator]();
+    await it.next();
+    runAc.abort();
+    await expect(it.next()).rejects.toThrow(new AbortError('The task was stopped.'));
   });
 
   it('does not start when the run is already stopped', async () => {

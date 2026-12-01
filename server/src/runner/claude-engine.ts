@@ -254,6 +254,8 @@ export class ClaudeAgentEngine implements AgentEngine {
         if (abortController.signal.aborted) throw new AbortError('The task was stopped.', { cause: err });
         throw err;
       }
+      // The SDK may also end quietly once aborted; that is still a stop, not a finished run.
+      if (abortController.signal.aborted) throw new AbortError('The task was stopped.');
       finished = true;
     } finally {
       p.abortSignal.removeEventListener('abort', link);
