@@ -19,8 +19,9 @@ export class EngineNotVerifiedError extends Error {
 }
 
 /**
- * Credential and routing variables the owner's own Claude setup may have in the server's environment. They are
- * removed (not set to undefined) from the agent's environment, so an agent only ever uses the app's own API key.
+ * Credential and routing variables the owner's own Claude setup may have in the server's environment, named for
+ * documentation (and AWS_BEARER_TOKEN_BEDROCK, which the pattern below does not cover). `agentEnv` removes these
+ * and every other ANTHROPIC_* / CLAUDE_* variable, so an agent only ever uses the app's own API key.
  */
 export const OWNER_CREDENTIAL_ENV = [
   'ANTHROPIC_API_KEY',
@@ -54,9 +55,18 @@ const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'obj
 const isAbortError = (e: unknown): boolean => (e as { name?: unknown } | null)?.name === 'AbortError';
 const deny = (message: string): PermissionDecision => ({ behavior: 'deny', message });
 
-function agentEnv(apiKey: string, claudeConfigDir: string): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  for (const k of OWNER_CREDENTIAL_ENV) delete env[k];
+/** Variables never inherited from the server: all of Claude's own settings, credentials and routing. */
+const OWNER_ENV_PATTERN = /^(ANTHROPIC_|CLAUDE_)/;
+
+/**
+ * The agent process environment: the server's environment without any ANTHROPIC_* or CLAUDE_* variable (nor the
+ * Bedrock bearer token), plus only the app's own values. The spike builds its env with this too.
+ */
+export function agentEnv(apiKey: string, claudeConfigDir: string): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!OWNER_ENV_PATTERN.test(k) && !(OWNER_CREDENTIAL_ENV as readonly string[]).includes(k)) env[k] = v;
+  }
   return {
     ...env,
     ANTHROPIC_API_KEY: apiKey,

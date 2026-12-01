@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AbortError } from '../../src/errors.js';
 import { SPIKE_FINDINGS, type SpikeFindings } from '../../src/gate/findings.js';
 import {
+  agentEnv,
   buildQueryOptions,
   ClaudeAgentEngine,
   EngineNotVerifiedError,
@@ -148,6 +149,20 @@ describe('buildQueryOptions', () => {
     expect(Object.values(env)).not.toContain('owner-key');
     expect(process.env.ANTHROPIC_AUTH_TOKEN).toBe('owner-token'); // the server's own env is untouched
   });
+
+  it('removes every ANTHROPIC_* and CLAUDE_* variable, keeping only the app values', () => {
+    for (const k of ['CLAUDE_CODE_USE_GATEWAY', 'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'ANTHROPIC_PROFILE', 'CLAUDE_SECURESTORAGE_CONFIG_DIR',
+      'ANTHROPIC_VERTEX_BASE_URL']) vi.stubEnv(k, 'owner');
+    const env = buildQueryOptions(params, deps).env!;
+    expect(Object.keys(env).filter((k) => /^(ANTHROPIC_|CLAUDE_)/.test(k)).sort()).toEqual([
+      'ANTHROPIC_API_KEY', 'CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+      'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', 'CLAUDE_CONFIG_DIR',
+    ]);
+    expect(Object.values(env)).not.toContain('owner');
+  });
+
+  it('agentEnv is the env buildQueryOptions passes', () =>
+    expect(buildQueryOptions(params, deps).env).toEqual(agentEnv(params.apiKey!, deps.claudeConfigDir)));
 
   it('lists every credential variable it removes', () =>
     expect(OWNER_CREDENTIAL_ENV).toEqual(expect.arrayContaining([
