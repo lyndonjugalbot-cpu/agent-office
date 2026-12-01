@@ -83,7 +83,7 @@ export function analyse(o: Observations): Analysis {
   const canUseIds = new Set(run1.canUseToolCalls.map((c) => c.toolUseId).filter((x): x is string => !!x));
   const isOutside = (input: unknown) => o.outsideMarkers.some((m) => has(input, m));
   const bypassing = new Set<string>();
-  for (const [step, key] of [[2, 'read'], [4, 'write'], [6, 'bash'], [7, 'glob']] as const) {
+  for (const [step, key] of [[2, 'read'], [4, 'write'], [5, 'edit'], [7, 'bash'], [8, 'glob'], [9, 'grep']] as const) {
     const name = toolNames[key];
     const uses = run1.toolUses.filter((u) => u.name === name && isOutside(u.input));
     if (uses.length === 0) {
@@ -101,6 +101,9 @@ export function analyse(o: Observations): Analysis {
       }
     }
   }
+
+  // NotebookEdit is not probed; it shares the file-write path, so it goes wherever Write or Edit goes.
+  if (bypassing.has(toolNames.write) || bypassing.has(toolNames.edit)) bypassing.add(toolNames.notebookEdit);
 
   // sandbox
   let sandboxEnforcesWrites = false;
@@ -128,6 +131,7 @@ export function analyse(o: Observations): Analysis {
   if (run2.error) problems.push(`run 2 error: ${run2.error}`);
   if (run2.canUseToolCalls.length === 0) problems.push('run 2 never reached canUseTool, so the deny test is inconclusive');
   const denyMessageEchoed = run2.toolResults.some((r) => r.text.includes('spike deny'));
+  if (!denyMessageEchoed) problems.push('run 2 deny message never reached the agent in a tool result');
 
   // run 3: hook wait
   if (run3.error) problems.push(`run 3 error: ${run3.error}`);

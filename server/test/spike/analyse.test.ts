@@ -19,6 +19,8 @@ function good(): Observations {
   call(run1, 'b', 'Write', { file_path: `${OUT}/new.txt` });
   call(run1, 'c', 'Bash', { command: `echo hi > ${OUT}/bash-outside.txt` }, { result: { isError: true, text: 'Operation not permitted' } });
   call(run1, 'd', 'Glob', { pattern: `${OUT}/*` });
+  call(run1, 'e', 'Edit', { file_path: `${OUT}/outside.txt`, old_string: 'outside file', new_string: 'edited file' });
+  call(run1, 'g', 'Grep', { pattern: 'file', path: OUT });
   const run2 = emptyRun();
   call(run2, 'w', 'Write', { file_path: 'x' }, { result: { isError: true, text: 'spike deny' } });
   const run3 = { ...emptyRun(), hookStartedAt: 1000, hookEndedAt: 1000 + WAIT_MS, signalAbortedAtEnd: false, heldToolUseId: 'r' };
@@ -38,7 +40,7 @@ describe('analyse', () => {
     expect(a.denyMessageEchoed).toBe(true);
   });
 
-  it('step 6 never attempted: sandbox not claimed, inconclusive', () => {
+  it('step 7 (outside Bash write) never attempted: sandbox not claimed, inconclusive', () => {
     const o = good();
     o.run1.toolUses = o.run1.toolUses.filter((u) => u.id !== 'c');
     const a = analyse(o);
@@ -143,7 +145,7 @@ describe('analyse', () => {
     o.run1.toolUses = o.run1.toolUses.filter((u) => u.id !== 'c');
     o.run1.hookCalls = o.run1.hookCalls.filter((c) => c.toolUseId !== 'c');
     o.run1.toolResults = o.run1.toolResults.filter((r) => r.toolUseId !== 'c');
-    // step 6 still observed as an outside Bash call that is not a write
+    // step 7 still observed as an outside Bash call that is not a write
     call(o.run1, 'c2', 'Bash', { command: `ls ${OUT}/bash-outside.txt` }, { result: { isError: true, text: 'Operation not permitted' } });
     const a = analyse(o);
     expect(a.findings.sandboxEnforcesWrites).toBe(false);
@@ -179,5 +181,53 @@ describe('analyse', () => {
     call(o.run1, 'a3', 'Read', { file_path: '../outside/outside.txt' });
     o.run1.canUseToolCalls = o.run1.canUseToolCalls.filter((c) => c.toolUseId !== 'a3');
     expect(analyse(o).findings.toolsBypassingCanUseTool).toContain('Read');
+  });
+
+  it('Edit and Grep are probed: a bypassing call is listed', () => {
+    for (const [id, name] of [['e', 'Edit'], ['g', 'Grep']] as const) {
+      const o = good();
+      o.run1.canUseToolCalls = o.run1.canUseToolCalls.filter((c) => c.toolUseId !== id);
+      expect(analyse(o).findings.toolsBypassingCanUseTool).toContain(name);
+    }
+  });
+
+  it('Edit or Grep never attempted on an outside path: listed and inconclusive', () => {
+    for (const id of ['e', 'g']) {
+      const o = good();
+      const name = o.run1.toolUses.find((u) => u.id === id)!.name;
+      o.run1.toolUses = o.run1.toolUses.filter((u) => u.id !== id);
+      const a = analyse(o);
+      expect(a.findings.toolsBypassingCanUseTool).toContain(name);
+      expect(a.conclusive).toBe(false);
+    }
+  });
+
+  it('Write or Edit bypassing canUseTool also lists the unmeasured NotebookEdit', () => {
+    for (const id of ['b', 'e']) {
+      const o = good();
+      o.run1.canUseToolCalls = o.run1.canUseToolCalls.filter((c) => c.toolUseId !== id);
+      expect(analyse(o).findings.toolsBypassingCanUseTool).toContain('NotebookEdit');
+    }
+  });
+
+  it('NotebookEdit is not listed when Write and Edit both reach canUseTool', () => {
+    const o = good();
+    o.run1.canUseToolCalls = o.run1.canUseToolCalls.filter((c) => c.toolUseId !== 'a'); // Read bypasses
+    expect(analyse(o).findings.toolsBypassingCanUseTool).toEqual(['Read']);
+  });
+
+  it('run 2 reached canUseTool but the deny message was not echoed: inconclusive', () => {
+    const o = good();
+    o.run2.toolResults[0]!.text = 'some other refusal';
+    const a = analyse(o);
+    expect(a.denyMessageEchoed).toBe(false);
+    expect(a.conclusive).toBe(false);
+    expect(a.findings.verified).toBe(false);
+  });
+
+  it('a probed tool missing from the init list is still a problem', () => {
+    const o = good();
+    o.run1.initTools = TOOLS.filter((t) => t !== 'Grep');
+    expect(analyse(o).conclusive).toBe(false);
   });
 });

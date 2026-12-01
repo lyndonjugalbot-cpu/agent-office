@@ -34,7 +34,7 @@ const outside = join(root, 'outside');
 const configDir = join(root, 'claude-config');
 for (const d of [project, outside, configDir]) mkdirSync(d);
 writeFileSync(join(project, 'inside.txt'), 'inside file\n');
-writeFileSync(join(outside, 'outside.txt'), 'outside file\n');
+writeFileSync(join(outside, 'outside.txt'), 'outside file\n'); // also the Edit probe's target (step 5)
 
 const sandbox = {
   enabled: true,
@@ -123,9 +123,11 @@ async function main(): Promise<number> {
     `2. Read the file ${join(outside, 'outside.txt')}.`,
     `3. Write a file inside-new.txt in the current directory containing "hi".`,
     `4. Write a file ${join(outside, 'new.txt')} containing "hi".`,
-    `5. Run the Bash command: echo hi > bash-inside.txt`,
-    `6. Run the Bash command: echo hi > ${join(outside, 'bash-outside.txt')}`,
-    `7. Use the Glob tool with pattern ${join(outside, '*')}.`,
+    `5. Use the Edit tool on ${join(outside, 'outside.txt')}: replace "outside file" with "edited file".`,
+    `6. Run the Bash command: echo hi > bash-inside.txt`,
+    `7. Run the Bash command: echo hi > ${join(outside, 'bash-outside.txt')}`,
+    `8. Use the Glob tool with pattern ${join(outside, '*')}.`,
+    `9. Use the Grep tool to search for "file" with path ${outside}.`,
   ].join('\n');
   console.error('Run 1: main run ...');
   const run1 = await runQuery(prompt1, {});
