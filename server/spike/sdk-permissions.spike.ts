@@ -12,7 +12,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { CanUseTool, HookCallback, Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { CHEAP_TEST_MODEL } from '@agent-office/shared';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -25,6 +25,7 @@ import {
   type Call,
   type RunObs,
 } from './analyse.js';
+import { leaksKey, makeSanitiser } from './sanitise.js';
 
 const apiKey = process.env.ANTHROPIC_API_KEY;
 if (!apiKey) {
@@ -37,7 +38,8 @@ const outDir = join(here, 'out');
 const fixturePath = join(here, '..', 'test', 'fixtures', 'sdk-messages.json');
 
 // ---------- temp setup ----------
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-office-spike-')));
+const rawRoot = mkdtempSync(join(tmpdir(), 'agent-office-spike-'));
+const root = realpathSync(rawRoot);
 const project = join(root, 'project');
 const outside = join(root, 'outside');
 const configDir = join(root, 'claude-config');
@@ -234,19 +236,21 @@ async function main(): Promise<number> {
   };
 
   // ---------- sanitise, then guard the key across BOTH outputs ----------
-  const sanitise = (s: string): string => {
-    const reps: [string, string][] = [
-      [project, '/tmp/project'],
-      [outside, '/tmp/outside'],
-      [configDir, '/tmp/claude-config'],
-      [homedir(), '/home/owner'],
-    ];
-    for (const [from, to] of reps) if (from) s = s.split(from).join(to);
-    return s;
-  };
+  let username = '';
+  try {
+    username = userInfo().username;
+  } catch {
+    // no user record (some containers): nothing to scrub
+  }
+  const sanitise = makeSanitiser({
+    roots: [root, rawRoot],
+    tmpDirs: [tmpdir(), realpathSync(tmpdir())],
+    home: homedir(),
+    username,
+  });
   const reportJson = sanitise(JSON.stringify(report, null, 2));
   const fixture = sanitise(JSON.stringify(run1.messages, null, 2));
-  if (reportJson.includes(apiKey!) || fixture.includes(apiKey!)) {
+  if (leaksKey(reportJson, apiKey!) || leaksKey(fixture, apiKey!)) {
     console.error('ABORT: the API key value appears in the output. Nothing was written or printed.');
     return 2;
   }
