@@ -1,4 +1,7 @@
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { prepareE2eEnv } from './prepare';
 
 export const E2E_API_KEY = 'sk-test-e2e-000000000000';
 
@@ -20,6 +23,19 @@ const API_HEADERS = { origin: 'http://localhost:7421', 'content-type': 'applicat
 export async function hire(from: Page | APIRequestContext, slug: string): Promise<number> {
   const request = 'request' in from ? from.request : from;
   const res = await request.post('/api/team', { headers: API_HEADERS, data: { slug } });
+  expect(res.ok()).toBeTruthy();
+  return (await res.json()).id as number;
+}
+
+/** A fresh, empty (no git) folder inside the e2e home, so every test works in a folder of its own. */
+export function freshFolder(prefix = 'proj'): string {
+  return mkdtempSync(join(prepareE2eEnv().home, `${prefix}-`));
+}
+
+/** Creates a project in a fresh folder through the API and returns its id. */
+export async function createProject(from: Page | APIRequestContext, name: string): Promise<number> {
+  const request = 'request' in from ? from.request : from;
+  const res = await request.post('/api/projects', { headers: API_HEADERS, data: { name, folderPath: freshFolder() } });
   expect(res.ok()).toBeTruthy();
   return (await res.json()).id as number;
 }
