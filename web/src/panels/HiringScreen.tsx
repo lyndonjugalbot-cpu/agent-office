@@ -1,0 +1,152 @@
+import { DEFAULT_MODEL, MODELS, type Model, type RosterAgent, type RosterCard } from '@agent-office/shared';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { api } from '../api';
+import { useOffice } from '../state/store';
+import { RosterCardView } from './RosterCardView';
+
+const SEARCH_DEBOUNCE_MS = 200;
+const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
+
+export function HiringScreen() {
+  const snapshot = useOffice((s) => s.snapshot)!;
+  const setScreen = useOffice((s) => s.setScreen);
+  const [query, setQuery] = useState('');
+  const [debounced, setDebounced] = useState('');
+  const [cards, setCards] = useState<RosterCard[]>([]);
+  const [rosterError, setRosterError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [picked, setPicked] = useState<RosterAgent | null>(null);
+  const [nickname, setNickname] = useState('');
+  const [model, setModel] = useState<Model>(DEFAULT_MODEL);
+  const [extra, setExtra] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const pickSeq = useRef(0);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(query.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  useEffect(() => {
+    let current = true;
+    api.roster(debounced || undefined).then(
+      (list) => {
+        if (!current) return;
+        setCards(list);
+        setRosterError(null);
+      },
+      (e: unknown) => current && setRosterError(errText(e, 'Could not load the roster')),
+    );
+    return () => {
+      current = false;
+    };
+  }, [debounced, reload, snapshot.roster.updatedAt]);
+
+  const retry = async (): Promise<void> => {
+    setRetrying(true);
+    try {
+      await api.updateRoster();
+      setReload((n) => n + 1);
+    } catch (e) {
+      setRosterError(errText(e, 'Could not update the roster'));
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  const pick = async (card: RosterCard): Promise<void> => {
+    setError(null);
+    const mine = ++pickSeq.current;
+    try {
+      const agent = await api.rosterAgent(card.slug);
+      if (mine !== pickSeq.current) return; // a later click owns the form
+      setPicked(agent);
+      setNickname(agent.name);
+      setModel(DEFAULT_MODEL);
+      setExtra('');
+    } catch (e) {
+      if (mine === pickSeq.current) setError(errText(e, 'Could not load that persona'));
+    }
+  };
+
+  const hire = async (e: FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!picked) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.hire({ slug: picked.slug, nickname: nickname.trim() || picked.name, model, extraInstructions: extra });
+      setScreen('office');
+    } catch (err) {
+      setError(errText(err, 'Could not hire'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unavailable = !snapshot.roster.available || rosterError !== null;
+  const groups = snapshot.divisions
+    .map((d) => ({ division: d, cards: cards.filter((c) => c.division === d.slug) }))
+    .filter((g) => g.cards.length > 0);
+
+  return (
+    <div className="flex h-full min-h-0 flex-1">
+      <section className="flex-1 space-y-4 overflow-y-auto p-4">
+        <div className="flex items-center gap-3">
+          <h1 className="text-lg font-semibold">Hire someone</h1>
+          <input
+            data-testid="roster-search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search the roster"
+            className="rounded bg-slate-800 px-3 py-1 text-sm outline-none ring-1 ring-slate-600 focus:ring-sky-500"
+          />
+          <button className="ml-auto text-sm text-slate-400 hover:text-white" onClick={() => setScreen('office')}>Close</button>
+        </div>
+        {unavailable && (
+          <div role="alert" data-testid="roster-error" className="flex items-center gap-3 rounded bg-red-950 p-3 text-sm text-red-200">
+            <span>{rosterError ?? snapshot.roster.error ?? 'The roster is unavailable.'}</span>
+            <button data-testid="roster-retry" disabled={retrying} className="rounded bg-red-800 px-3 py-1 disabled:opacity-50" onClick={() => void retry()}>Retry</button>
+          </div>
+        )}
+        {groups.map(({ division, cards: list }) => (
+          <div key={division.slug} className="space-y-2">
+            <h2 className="text-sm font-semibold" style={{ color: division.color }}>{division.label}</h2>
+            <div className="grid grid-cols-2 gap-2 xl:grid-cols-3">
+              {list.map((c) => (
+                <RosterCardView key={c.slug} card={c} selected={picked?.slug === c.slug} onSelect={() => void pick(c)} />
+              ))}
+            </div>
+          </div>
+        ))}
+      </section>
+      {picked && (
+        <form onSubmit={hire} className="w-96 shrink-0 space-y-3 overflow-y-auto bg-slate-900 p-4 text-sm">
+          <h2 className="text-lg font-semibold">{picked.emoji} {picked.name}</h2>
+          <pre data-testid="persona-text" className="max-h-64 overflow-y-auto whitespace-pre-wrap text-xs text-slate-300">{picked.persona}</pre>
+          <label className="block">Nickname
+            <input data-testid="hire-nickname" value={nickname} onChange={(e) => setNickname(e.target.value)}
+              className="mt-1 w-full rounded bg-slate-800 px-2 py-1" />
+          </label>
+          <label className="block">Model
+            <select data-testid="hire-model" value={model} onChange={(e) => setModel(e.target.value as Model)}
+              className="mt-1 w-full rounded bg-slate-800 px-2 py-1">
+              {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </label>
+          <label className="block">Extra instructions
+            <textarea data-testid="hire-extra" value={extra} onChange={(e) => setExtra(e.target.value)} rows={3}
+              className="mt-1 w-full rounded bg-slate-800 px-2 py-1" />
+          </label>
+          {error && <p role="alert" className="text-red-400">{error}</p>}
+          <button data-testid="hire-submit" type="submit" disabled={busy} className="rounded bg-sky-600 px-4 py-2 font-medium disabled:opacity-50">
+            Hire
+          </button>
+        </form>
+      )}
+      {!picked && error && <p role="alert" className="p-4 text-sm text-red-400">{error}</p>}
+    </div>
+  );
+}

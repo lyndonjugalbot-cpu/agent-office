@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_MODEL, MODELS, TASK_STATUSES } from './constants.js';
+import { BUDGET_MAX_USD, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_MODEL, MODELS, TASK_STATUSES } from './constants.js';
 
 const ModelSchema = z.enum(MODELS);
 const TaskStatusSchema = z.enum(TASK_STATUSES);
@@ -131,7 +131,7 @@ export const StateSnapshot = z.object({
 export type StateSnapshot = z.infer<typeof StateSnapshot>;
 
 // Request bodies
-const money = z.number().min(0.1).max(100);
+const money = z.number().min(BUDGET_MIN_USD).max(BUDGET_MAX_USD);
 
 export const HireBody = z.object({
   slug: z.string(),

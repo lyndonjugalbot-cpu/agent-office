@@ -1,0 +1,48 @@
+import { defineConfig } from '@playwright/test';
+import { prepareE2eEnv } from './e2e/prepare';
+
+const env = prepareE2eEnv();
+
+// Both servers use fixed ports (the API server's 7420, Vite's 7421: the API only trusts that origin in dev mode) and
+// reuseExistingServer is false on purpose: if the owner's real app is already running, this run fails loudly
+// instead of pointing the tests at real data.
+export default defineConfig({
+  testDir: 'e2e',
+  // One worker, tests in order: every test shares the one API server above (its data, its concurrency setting, its
+  // task queue). Tests assert only on what they created, put settings back in a finally, and stop their own unfinished
+  // tasks in an afterEach (stopOwnTasks), but they still assume nothing else runs against the server at the same time.
+  workers: 1,
+  fullyParallel: false,
+  reporter: 'list',
+  use: { baseURL: 'http://localhost:7421' },
+  projects: [
+    // The "first run" test needs a server that has no API key yet, so it goes first.
+    { name: 'first-run', testMatch: 'setup.spec.ts', use: { browserName: 'chromium' } },
+    { name: 'office', testIgnore: 'setup.spec.ts', dependencies: ['first-run'], use: { browserName: 'chromium' } },
+  ],
+  webServer: [
+    {
+      // tsx directly (not `pnpm dev`, which watches files): the server sees a temporary HOME as well as
+      // AGENT_OFFICE_HOME, so the project gate and folder browser never touch the owner's real home.
+      command: './node_modules/.bin/tsx src/main.ts',
+      cwd: '../server',
+      url: 'http://127.0.0.1:7420/api/state',
+      reuseExistingServer: false,
+      timeout: 60_000,
+      env: {
+        HOME: env.home,
+        AGENT_OFFICE_HOME: env.home,
+        AGENT_OFFICE_DEV: '1',
+        AGENT_OFFICE_ROSTER_URL: `file://${env.rosterRepo}`,
+        AGENT_OFFICE_ENGINE: 'fake',
+        AGENT_OFFICE_FAKE_SCRIPT: env.fakeScript,
+      },
+    },
+    {
+      command: 'pnpm exec vite',
+      url: 'http://localhost:7421',
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+  ],
+});

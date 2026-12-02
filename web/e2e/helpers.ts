@@ -1,0 +1,64 @@
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import type { StateSnapshot, TaskStatus } from '@agent-office/shared';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { prepareE2eEnv } from './prepare';
+
+export const E2E_API_KEY = 'sk-test-e2e-000000000000';
+
+/** Saves the API key through the API if the fresh server has none yet, then opens the office. Later tasks add helpers here. */
+export async function setup(page: Page): Promise<void> {
+  const headers = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
+  const settings = await (await page.request.get('/api/settings', { headers })).json();
+  if (!settings.apiKeySet) {
+    const res = await page.request.put('/api/settings', { headers, data: { apiKey: E2E_API_KEY } });
+    expect(res.ok()).toBeTruthy();
+  }
+  await page.goto('/');
+  await expect(page.getByTestId('topbar-spend')).toBeVisible();
+}
+
+const API_HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
+
+/** The agents the running test hired through `hire`, so `stopOwnTasks` can clean up after it. */
+const hiredByThisTest = new Set<number>();
+
+/** Hires an agent through the API (nickname defaults to the persona name) and returns its id. */
+export async function hire(from: Page | APIRequestContext, slug: string): Promise<number> {
+  const request = 'request' in from ? from.request : from;
+  const res = await request.post('/api/team', { headers: API_HEADERS, data: { slug } });
+  expect(res.ok()).toBeTruthy();
+  const id = (await res.json()).id as number;
+  hiredByThisTest.add(id);
+  return id;
+}
+
+/**
+ * Stops every task of the agents this test hired that is still queued, working or waiting for the owner. Use it in
+ * an afterEach: the server is shared by all tests, so a test that fails half-way must not leave tasks holding
+ * concurrency slots (or the queue) for the tests after it. Queued tasks are stopped first, so none starts meanwhile.
+ */
+export async function stopOwnTasks(page: Page): Promise<void> {
+  const agents = new Set(hiredByThisTest);
+  hiredByThisTest.clear();
+  if (agents.size === 0) return;
+  const state = (await (await page.request.get('/api/state', { headers: API_HEADERS })).json()) as StateSnapshot;
+  const unfinished: TaskStatus[] = ['queued', 'working', 'waiting_for_you'];
+  const live = state.tasks.filter((t) => agents.has(t.agentId) && unfinished.includes(t.status));
+  live.sort((a, b) => (a.status === 'queued' ? 0 : 1) - (b.status === 'queued' ? 0 : 1));
+  // A task can finish between the read and the stop; that 409 is fine.
+  for (const t of live) await page.request.post(`/api/tasks/${t.id}/stop`, { headers: API_HEADERS, data: {} });
+}
+
+/** A fresh, empty (no git) folder inside the e2e home, so every test works in a folder of its own. */
+export function freshFolder(prefix = 'proj'): string {
+  return mkdtempSync(join(prepareE2eEnv().home, `${prefix}-`));
+}
+
+/** Creates a project in a fresh folder through the API and returns its id. */
+export async function createProject(from: Page | APIRequestContext, name: string): Promise<number> {
+  const request = 'request' in from ? from.request : from;
+  const res = await request.post('/api/projects', { headers: API_HEADERS, data: { name, folderPath: freshFolder() } });
+  expect(res.ok()).toBeTruthy();
+  return (await res.json()).id as number;
+}

@@ -1,0 +1,65 @@
+import type {
+  Approval, ApprovalDecisionBody, CreateProjectBody, CreateTaskBody, EditAgentBody, EditProjectBody, HireBody, HiredAgent,
+  Project, RosterAgent, RosterCard, RosterStatus, SettingsPutBody, SettingsView, StateSnapshot, Task, TaskEvent,
+} from '@agent-office/shared';
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const write = method !== 'GET';
+  const res = await fetch(path, {
+    method,
+    // The server answers 415 to a write without a JSON content type, so every write sends a body ({} when empty).
+    ...(write ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) } : {}),
+  });
+  if (res.status === 204) return undefined as T;
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const message = (data as { error?: unknown } | null)?.error;
+    throw new ApiError(res.status, typeof message === 'string' ? message : `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+const qs = (params: Record<string, string | number | undefined>): string => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') p.set(k, String(v));
+  const s = p.toString();
+  return s ? `?${s}` : '';
+};
+
+const get = <T>(path: string) => request<T>('GET', path);
+const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body);
+
+export const api = {
+  state: () => get<StateSnapshot>('/api/state'),
+  roster: (q?: string, division?: string) => get<RosterCard[]>(`/api/roster${qs({ q, division })}`),
+  rosterAgent: (slug: string) => get<RosterAgent>(`/api/roster/${encodeURIComponent(slug)}`),
+  updateRoster: () => post<RosterStatus>('/api/roster/update'),
+  hire: (b: HireBody) => post<HiredAgent>('/api/team', b),
+  editAgent: (id: number, b: EditAgentBody) => request<HiredAgent>('PATCH', `/api/team/${id}`, b),
+  fire: (id: number) => request<void>('DELETE', `/api/team/${id}`),
+  personaDiff: (id: number) => get<{ current: string; latest: string; patch: string }>(`/api/team/${id}/persona-diff`),
+  acceptPersona: (id: number) => post<HiredAgent>(`/api/team/${id}/persona-update`),
+  dirs: (path?: string) =>
+    get<{ path: string; parent: string | null; dirs: string[]; shortcuts: string[] }>(`/api/fs/dirs${qs({ path })}`),
+  createProject: (b: CreateProjectBody) => post<Project>('/api/projects', b),
+  editProject: (id: number, b: EditProjectBody) => request<Project>('PATCH', `/api/projects/${id}`, b),
+  gitInit: (id: number) => post<Project>(`/api/projects/${id}/git-init`),
+  tasks: (q: { projectId?: number; agentId?: number }) => get<Task[]>(`/api/tasks${qs(q)}`),
+  task: (id: number, beforeSeq?: number) =>
+    get<{ task: Task; events: TaskEvent[]; approvals: Approval[] }>(`/api/tasks/${id}${qs({ beforeSeq })}`),
+  createTask: (b: CreateTaskBody) => post<Task>('/api/tasks', b),
+  reply: (id: number, text: string) => post<Task>(`/api/tasks/${id}/reply`, { text }),
+  stop: (id: number) => post<Task>(`/api/tasks/${id}/stop`),
+  resume: (id: number, extraBudgetUsd?: number) =>
+    post<Task>(`/api/tasks/${id}/resume`, extraBudgetUsd === undefined ? {} : { extraBudgetUsd }),
+  decide: (id: number, b: ApprovalDecisionBody) => post<Approval>(`/api/approvals/${id}`, b),
+  settings: () => get<SettingsView>('/api/settings'),
+  putSettings: (b: SettingsPutBody) => request<SettingsView>('PUT', '/api/settings', b),
+};

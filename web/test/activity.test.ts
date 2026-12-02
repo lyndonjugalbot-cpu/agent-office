@@ -1,0 +1,34 @@
+import type { Approval, TaskEvent } from '@agent-office/shared';
+import { describe, expect, it } from 'vitest';
+import { eventLine, mergeApprovals } from '../src/panels/activity';
+
+const ev = (kind: TaskEvent['kind'], summary: string, detail?: unknown): TaskEvent =>
+  ({ id: 1, taskId: 1, seq: 1, at: '', kind, summary, detail });
+const ap = (id: number, status: Approval['status']): Approval =>
+  ({ id, taskId: 1, toolName: 'Bash', input: {}, summary: 's', rule: 7, status, note: null, createdAt: '', resolvedAt: null });
+
+describe('eventLine', () => {
+  it('shows other kinds as their summary', () => expect(eventLine(ev('action', 'Read a.ts'))).toBe('Read a.ts'));
+  it('finished: cost and one turn', () =>
+    expect(eventLine(ev('finished', 'Finished', { subtype: 'success', costUsd: 0.01, numTurns: 1 }))).toBe('Done · $0.01 · 1 turn'));
+  it('finished: plural turns', () =>
+    expect(eventLine(ev('finished', 'Finished', { subtype: 'success', costUsd: 1.5, numTurns: 12 }))).toBe('Done · $1.50 · 12 turns'));
+  it('finished: a non-success subtype keeps the summary', () =>
+    expect(eventLine(ev('finished', 'Ended: error_max_turns', { subtype: 'error_max_turns', costUsd: 0.2, numTurns: 3 }))).toBe('Ended: error_max_turns · $0.20 · 3 turns'));
+  it('finished: missing cost and turns', () => expect(eventLine(ev('finished', 'Finished', { subtype: 'success' }))).toBe('Done'));
+  it('finished: no detail at all', () => expect(eventLine(ev('finished', 'Finished'))).toBe('Done'));
+});
+
+describe('mergeApprovals', () => {
+  const open = (a: Approval) => ({ approval: a, decided: false });
+  it('shows a live pending approval the view does not have yet', () =>
+    expect(mergeApprovals([], [ap(2, 'pending')])).toEqual([open(ap(2, 'pending'))]));
+  it('shows decided approvals from the view', () =>
+    expect(mergeApprovals([ap(1, 'approved')], [])).toEqual([open(ap(1, 'approved'))]));
+  it('keeps a view-pending approval the snapshot no longer lists in its place, marked decided (no jump)', () =>
+    expect(mergeApprovals([ap(1, 'pending'), ap(2, 'pending')], [ap(2, 'pending')])).toEqual([
+      { approval: ap(1, 'pending'), decided: true }, open(ap(2, 'pending')),
+    ]));
+  it('keeps one card for an approval in both, ordered by id', () =>
+    expect(mergeApprovals([ap(1, 'approved'), ap(2, 'pending')], [ap(2, 'pending'), ap(3, 'pending')]).map((c) => c.approval.id)).toEqual([1, 2, 3]));
+});

@@ -1,0 +1,53 @@
+import type { Task } from '@agent-office/shared';
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { useOffice } from '../state/store';
+import { statusLabel } from './status';
+
+/**
+ * The agent's tasks, newest first; picking one opens it in the Activity tab. The list is fetched (the snapshot only
+ * keeps recent tasks), and the snapshot's rows overlay it so statuses stay live.
+ */
+export function HistoryTab({ agentId, onPick }: { agentId: number; onPick: (taskId: number) => void }) {
+  const live = useOffice((s) => s.snapshot!.tasks);
+  const [fetched, setFetched] = useState<Task[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const liveCount = live.filter((t) => t.agentId === agentId).length;
+
+  useEffect(() => {
+    let current = true;
+    api.tasks({ agentId }).then(
+      (list) => {
+        if (!current) return;
+        setFetched(list);
+        setError(null);
+      },
+      (e: unknown) => current && setError(e instanceof Error ? e.message : 'Could not load the history'),
+    );
+    return () => {
+      current = false;
+    };
+  }, [agentId, liveCount]);
+
+  const mine = useMemo(() => {
+    const byId = new Map(fetched.map((t) => [t.id, t]));
+    for (const t of live) if (t.agentId === agentId) byId.set(t.id, t);
+    return [...byId.values()].sort((a, b) => b.id - a.id);
+  }, [fetched, live, agentId]);
+
+  if (error && mine.length === 0) return <p role="alert" className="text-sm text-red-400">{error}</p>;
+  if (mine.length === 0) return <p className="text-sm text-slate-400">No tasks yet.</p>;
+  return (
+    <ul className="space-y-1 text-sm">
+      {mine.map((t) => (
+        <li key={t.id}>
+          <button data-testid={`history-task-${t.id}`} className="flex w-full items-center gap-2 rounded bg-slate-900 px-2 py-1 text-left hover:bg-slate-800"
+            onClick={() => onPick(t.id)}>
+            <span className="min-w-0 flex-1 truncate">{t.instructions}</span>
+            <span className="text-xs text-slate-400">{statusLabel(t.status)} · ${t.costUsd.toFixed(2)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
