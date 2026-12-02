@@ -1,0 +1,54 @@
+import type { Approval, StateSnapshot, Task, TaskEvent } from '@agent-office/shared';
+import { describe, expect, it } from 'vitest';
+import { initialState, reduce, type OfficeState } from '../src/state/reduce';
+
+const task = (id: number, status: Task['status']): Task => ({
+  id, projectId: 1, agentId: 1, instructions: 'x', status, budgetUsd: 5, costUsd: 0, sessionId: null,
+  error: null, createdAt: '2026-01-01T00:00:00Z', startedAt: null, finishedAt: null, currentAction: null,
+});
+const approval = (id: number, status: Approval['status'] = 'pending'): Approval => ({
+  id, taskId: 1, toolName: 'Bash', input: {}, summary: 's', rule: 1, status, note: null,
+  createdAt: '2026-01-01T00:00:00Z', resolvedAt: null,
+});
+const ev = (taskId: number, seq: number): { type: 'task.event'; event: TaskEvent } => ({
+  type: 'task.event',
+  event: { id: seq, taskId, seq, at: '2026-01-01T00:00:00Z', kind: 'said', summary: `e${seq}`, detail: null },
+});
+const snapshot: StateSnapshot = {
+  team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [],
+  settings: { apiKeySet: true, defaultBudgetUsd: 5, concurrency: 3 }, todaySpendUsd: 0,
+  roster: { available: true, error: null, updatedAt: null },
+};
+const s: OfficeState = { ...initialState, snapshot };
+
+describe('reduce', () => {
+  it('upserts tasks', () => {
+    const next = reduce(s, { type: 'task.updated', task: task(1, 'done') });
+    expect(next.snapshot!.tasks).toHaveLength(1);
+    expect(next.snapshot!.tasks[0]!.status).toBe('done');
+    expect(reduce(s, { type: 'task.updated', task: task(2, 'queued') }).snapshot!.tasks).toHaveLength(2);
+  });
+  it('dedupes events by seq and keeps them sorted', () => {
+    const s1 = reduce(reduce(s, ev(1, 2)), ev(1, 1));
+    expect(s1.events[1]!.map((e) => e.seq)).toEqual([1, 2]);
+    expect(reduce(s1, ev(1, 1)).events[1]).toHaveLength(2);
+  });
+  it('adds a pending approval and removes it once resolved', () => {
+    const withPending = reduce(s, { type: 'approval.created', approval: approval(7) });
+    expect(withPending.snapshot!.approvals).toHaveLength(1);
+    const resolved = reduce(withPending, { type: 'approval.resolved', approval: approval(7, 'approved') });
+    expect(resolved.snapshot!.approvals).toHaveLength(0);
+  });
+  it('replaces the team slice', () => {
+    const full = reduce(s, { type: 'team.updated', team: [{ id: 1 } as never], departments: [] });
+    expect(reduce(full, { type: 'team.updated', team: [], departments: [] }).snapshot!.team).toEqual([]);
+  });
+  it('replaces the project, roster and settings slices', () => {
+    expect(reduce(s, { type: 'project.updated', projects: [{ id: 1 } as never] }).snapshot!.projects).toHaveLength(1);
+    expect(reduce(s, { type: 'roster.updated', roster: { available: false, error: 'x', updatedAt: null } }).snapshot!.roster.error).toBe('x');
+    expect(reduce(s, { type: 'settings.updated', settings: { apiKeySet: false, defaultBudgetUsd: 1, concurrency: 1 } }).snapshot!.settings.apiKeySet).toBe(false);
+  });
+  it('ignores snapshot events before the first snapshot arrives', () => {
+    expect(reduce(initialState, { type: 'task.updated', task: task(1, 'done') }).snapshot).toBeNull();
+  });
+});
