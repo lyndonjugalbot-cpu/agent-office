@@ -13,3 +13,11 @@ export async function setup(page: Page): Promise<void> {
   await page.goto('/');
   await expect(page.getByTestId('topbar-spend')).toBeVisible();
 }
+
+/** Hires an agent through the API (nickname defaults to the persona name) and returns its id. */
+export async function hire(page: Page, slug: string): Promise<number> {
+  const headers = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
+  const res = await page.request.post('/api/team', { headers, data: { slug } });
+  expect(res.ok()).toBeTruthy();
+  return (await res.json()).id as number;
+}

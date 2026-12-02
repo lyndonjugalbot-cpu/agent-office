@@ -1,25 +1,38 @@
 import { useEffect } from 'react';
 import { api } from './api';
 import { ReconnectingBanner } from './panels/ReconnectingBanner';
+import { HiringScreen } from './panels/HiringScreen';
+import { SettingsPanel } from './panels/SettingsPanel';
 import { SetupScreen } from './panels/SetupScreen';
+import { TeamList } from './panels/TeamList';
+import { TopBar } from './panels/TopBar';
+import { createBackoff } from './state/backoff';
 import { createLiveSync } from './state/live';
 import { useOffice } from './state/store';
 import { connectLive } from './ws';
 
+// If /api/state fails while the socket is open nothing else would retry, so retry with backoff until it loads.
+const backoff = createBackoff(() => sync.refetch());
+
 const sync = createLiveSync({
   fetchState: api.state,
-  setSnapshot: (s) => useOffice.getState().setSnapshot(s),
+  setSnapshot: (s) => {
+    backoff.reset();
+    useOffice.getState().setSnapshot(s);
+  },
   applyEvent: (e) => useOffice.getState().applyEvent(e),
   taskStatus: (id) => useOffice.getState().snapshot?.tasks.find((t) => t.id === id)?.status,
   onError: (err) => {
     console.error('State refetch failed:', err);
     useOffice.getState().setLoadFailed(true);
+    backoff.failed();
   },
 });
 
 export function App() {
   const snapshot = useOffice((s) => s.snapshot);
   const loadFailed = useOffice((s) => s.loadFailed);
+  const screen = useOffice((s) => s.screen);
 
   useEffect(
     () =>
@@ -31,6 +44,7 @@ export function App() {
         },
         onClose: () => {
           const s = useOffice.getState();
+          backoff.cancel();
           s.setConnected(false);
           if (!s.snapshot) s.setLoadFailed(true);
         },
@@ -48,10 +62,20 @@ export function App() {
       ) : !snapshot.settings.apiKeySet ? (
         <SetupScreen />
       ) : (
-        // Placeholder shell: Tasks 15-17 add the top bar, panels and the 3D office.
-        <header className="p-4">
-          <span data-testid="topbar-spend">${snapshot.todaySpendUsd.toFixed(2)}</span>
-        </header>
+        <div className="flex h-full flex-col">
+          <TopBar />
+          <div className="flex min-h-0 flex-1">
+            <TeamList />
+            {screen === 'hiring' ? (
+              <HiringScreen />
+            ) : screen === 'settings' ? (
+              <SettingsPanel />
+            ) : (
+              // Tasks 16-17 add the agent panel, projects and the 3D office here.
+              <main className="flex-1" />
+            )}
+          </div>
+        </div>
       )}
     </>
   );
