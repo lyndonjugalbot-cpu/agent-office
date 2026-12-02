@@ -10,5 +10,6 @@
       { "result": { "costUsd": 0.01 } }
     ]
   },
-  { "match": "E2E-WAIT", "steps": [{ "waitForAbort": true }] }
+  { "match": "E2E-WAIT", "steps": [{ "waitForAbort": true }] },
+  { "match": "E2E-FAIL", "steps": [{ "say": "Starting" }, { "throw": "E2E failure" }] }
 ]
