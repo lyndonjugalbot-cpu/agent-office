@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 import { FolderBrowser } from './FolderBrowser';
+import { editProjectBody } from './projectBody';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 const field = 'mt-1 w-full rounded bg-slate-800 px-2 py-1';
@@ -21,7 +22,7 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
     setBusy(true);
     setError(null);
     try {
-      if (project) await api.editProject(project.id, { name: name.trim(), folderPath: folder, brief });
+      if (project) await api.editProject(project.id, editProjectBody(project, { name: name.trim(), folderPath: folder, brief }));
       else await api.createProject({ name: name.trim(), folderPath: folder, brief });
       onDone();
     } catch (err) {

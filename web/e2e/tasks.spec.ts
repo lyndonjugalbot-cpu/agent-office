@@ -136,3 +136,22 @@ test('edit a project: rename and relink a missing folder', async ({ page }) => {
   await expect(row).toContainText(target);
   await expect(row.getByTestId('folder-missing')).toHaveCount(0);
 });
+
+test('rename a project whose folder is missing without relinking', async ({ page }) => {
+  await setup(page);
+  const gone = freshFolder('gone');
+  const created = await page.request.post('/api/projects', {
+    headers: { origin: 'http://localhost:7421', 'content-type': 'application/json' },
+    data: { name: `Rename ${Date.now()}`, folderPath: gone },
+  });
+  const id = (await created.json()).id as number;
+  rmSync(gone, { recursive: true });
+  await page.reload();
+  await page.getByTestId('open-projects').click();
+  const row = page.getByTestId(`project-row-${id}`);
+  await row.getByTestId(`project-edit-${id}`).click();
+  await page.getByTestId(`project-edit-form-${id}`).getByTestId('project-name').fill('Renamed only');
+  await page.getByTestId(`project-edit-form-${id}`).getByTestId('project-save').click();
+  await expect(row).toContainText('Renamed only');
+  await expect(row.getByTestId('folder-missing')).toBeVisible();
+});

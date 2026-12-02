@@ -26,6 +26,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
   const addEvents = useOffice((s) => s.addEvents);
   const [fetchedTask, setFetchedTask] = useState<Task | null>(null);
   const [fetched, setFetched] = useState<Approval[]>([]);
+  const [retry, setRetry] = useState(0);
   const [earlierBusy, setEarlierBusy] = useState(false);
   const [hasEarlier, setHasEarlier] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -39,6 +40,8 @@ function TaskActivity({ taskId }: { taskId: number }) {
   // connection (re)opens: events sent while it was down are missed, and the merge by seq makes the refetch safe.
   const approvalEvents = events.filter((e) => e.kind === 'approval').length;
   useEffect(() => {
+    // While disconnected a refetch would only fail; the reopen of the connection refetches.
+    if (!connected) return;
     let current = true;
     api.task(taskId).then(
       (view) => {
@@ -55,7 +58,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
     return () => {
       current = false;
     };
-  }, [taskId, approvalEvents, connected, addEvents]);
+  }, [taskId, approvalEvents, connected, retry, addEvents]);
 
   const showEarlier = async (): Promise<void> => {
     if (earlierBusy) return;
@@ -86,7 +89,16 @@ function TaskActivity({ taskId }: { taskId: number }) {
   };
 
   const task = snapshotTask ?? fetchedTask;
-  if (!task) return <p className="text-sm text-slate-400">Loading the task…</p>;
+  if (!task) {
+    return loadError ? (
+      <div className="space-y-2 text-sm">
+        <p role="alert" className="text-red-400">{loadError}</p>
+        <button data-testid="activity-retry" className="rounded bg-slate-700 px-3 py-1" onClick={() => setRetry((n) => n + 1)}>Retry</button>
+      </div>
+    ) : (
+      <p className="text-sm text-slate-400">Loading the task…</p>
+    );
+  }
 
   const cards = mergeApprovals(fetched, pending.filter((a) => a.taskId === taskId));
 
