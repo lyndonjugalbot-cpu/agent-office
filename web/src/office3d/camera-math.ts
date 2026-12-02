@@ -44,3 +44,41 @@ export function frameDistance(rect: Rect, fovDeg: number, aspect: number): numbe
   }
   return dist * 1.08;
 }
+
+/** Where the camera looks (floor-plan x, z), how far back it frames that view, and the owner's turn and zoom on top. */
+export interface CameraPose { x: number; z: number; dist: number; yaw: number; zoom: number }
+
+/** A view as it was framed: straight on (yaw 0) at zoom 1. Overview and every room focus fly here. */
+export const framedPose = (x: number, z: number, dist: number): CameraPose => ({ x, z, dist, yaw: 0, zoom: 1 });
+
+/** Writes the pose blended `k` (0..1) of the way from `from` to `to` into `out`, and returns `out`. */
+export function lerpPose(from: CameraPose, to: CameraPose, k: number, out: CameraPose): CameraPose {
+  out.x = from.x + (to.x - from.x) * k;
+  out.z = from.z + (to.z - from.z) * k;
+  out.dist = from.dist + (to.dist - from.dist) * k;
+  out.yaw = from.yaw + (to.yaw - from.yaw) * k;
+  out.zoom = from.zoom + (to.zoom - from.zoom) * k;
+  return out;
+}
+
+/**
+ * The camera's world position for a pose, written into `out`: `dist × zoom` from the look-at point, PITCH above the
+ * floor and turned by `yaw` (at yaw 0 it sits on the lobby side, world +z). The floor plan's (x, z) is world (x, -z).
+ */
+export function cameraPosition(p: CameraPose, out: [number, number, number]): [number, number, number] {
+  const d = p.dist * p.zoom;
+  const flat = d * Math.cos(PITCH);
+  out[0] = p.x + flat * Math.sin(p.yaw);
+  out[1] = d * Math.sin(PITCH);
+  out[2] = -p.z + flat * Math.cos(p.yaw);
+  return out;
+}
+
+/** The agent panel's width (Tailwind max-w-md); the camera frames the rest of the canvas while it is open. */
+export const AGENT_PANEL_PX = 448;
+/** Below this much uncovered width the panel is treated as covering everything, and the full canvas is framed. */
+const MIN_FRAMED_PX = 320;
+
+/** The pixels on the right that the agent panel covers, as far as framing is concerned. */
+export const coveredWidth = (canvasWidth: number, panelOpen: boolean): number =>
+  panelOpen && canvasWidth - AGENT_PANEL_PX >= MIN_FRAMED_PX ? AGENT_PANEL_PX : 0;

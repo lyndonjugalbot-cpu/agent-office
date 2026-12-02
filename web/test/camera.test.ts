@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { clampYaw, clampZoom, easeInOutCubic, frameDistance, MAX_YAW, ZOOM_MAX, ZOOM_MIN } from '../src/office3d/camera-math';
+import {
+  AGENT_PANEL_PX, cameraPosition, clampYaw, clampZoom, coveredWidth, easeInOutCubic, framedPose, frameDistance, lerpPose, MAX_YAW,
+  ZOOM_MAX, ZOOM_MIN,
+} from '../src/office3d/camera-math';
 
 const rect = (width: number, depth: number) => ({ x: 0, z: 0, width, depth });
 
@@ -44,5 +47,41 @@ describe('camera limits', () => {
     expect(easeInOutCubic(1)).toBe(1);
     expect(easeInOutCubic(0.5)).toBeCloseTo(0.5);
     expect(easeInOutCubic(2)).toBe(1);
+  });
+});
+
+describe('camera pose', () => {
+  it('a framed pose is straight on at zoom 1', () =>
+    expect(framedPose(3, 4, 20)).toEqual({ x: 3, z: 4, dist: 20, yaw: 0, zoom: 1 }));
+
+  it('blends every part of the pose, yaw and zoom included', () => {
+    const from = { x: 0, z: 0, dist: 10, yaw: MAX_YAW, zoom: 2 };
+    const to = framedPose(10, 20, 30);
+    const out = { x: 0, z: 0, dist: 0, yaw: 0, zoom: 0 };
+    expect(lerpPose(from, to, 0.5, out)).toEqual({ x: 5, z: 10, dist: 20, yaw: MAX_YAW / 2, zoom: 1.5 });
+    expect(lerpPose(from, to, 1, out)).toEqual(to);
+    expect(lerpPose(from, to, 0, out)).toEqual(from);
+  });
+
+  it('at yaw 0 the camera sits in front of the target at a 45° pitch', () => {
+    const [x, y, z] = cameraPosition(framedPose(5, 10, 20), [0, 0, 0]);
+    expect(x).toBeCloseTo(5);
+    expect(y).toBeCloseTo(20 * Math.SQRT1_2);
+    expect(z).toBeCloseTo(-10 + 20 * Math.SQRT1_2);
+  });
+
+  it('zoom scales the distance and yaw turns around the target', () => {
+    const [x, y, z] = cameraPosition({ x: 0, z: 0, dist: 10, yaw: Math.PI / 4, zoom: 2 }, [0, 0, 0]);
+    expect(Math.hypot(x, y, z)).toBeCloseTo(20);
+    expect(x).toBeCloseTo(z);
+    expect(x).toBeGreaterThan(0);
+  });
+});
+
+describe('coveredWidth', () => {
+  it('is the panel width while the panel is open on a wide canvas', () => expect(coveredWidth(1056, true)).toBe(AGENT_PANEL_PX));
+  it('is 0 when the panel is closed or would leave too little to frame', () => {
+    expect(coveredWidth(1056, false)).toBe(0);
+    expect(coveredWidth(600, true)).toBe(0);
   });
 });

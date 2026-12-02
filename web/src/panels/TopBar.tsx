@@ -7,7 +7,7 @@ export function TopBar() {
   const selectedProjectId = useOffice((s) => s.selectedProjectId);
   const selectProject = useOffice((s) => s.selectProject);
   const setScreen = useOffice((s) => s.setScreen);
-  const focusDivision = useOffice((s) => s.focusDivision);
+  const resetCamera = useOffice((s) => s.resetCamera);
   const working = snapshot.tasks.filter((t) => ACTIVE_STATUSES.includes(t.status)).length;
   const btn = 'rounded bg-slate-700 px-3 py-1 text-sm hover:bg-slate-600';
 
@@ -18,7 +18,7 @@ export function TopBar() {
         className={btn}
         onClick={() => {
           setScreen('office');
-          focusDivision(null);
+          resetCamera();
         }}
       >
         Overview

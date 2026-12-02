@@ -14,6 +14,8 @@ interface OfficeActions {
   selectAgent(id: number | null): void;
   selectProject(id: number | null): void;
   focusDivision(division: string | null): void;
+  /** Overview: no room focused, and the camera flies back to the overview framing (no turn, no zoom). */
+  resetCamera(): void;
   setScreen(screen: Screen): void;
   /** The owner opened this failed, over-budget or interrupted task: its red marker goes until it ends that way again. */
   markAlertSeen(taskId: number, finishedAt: string | null): void;
@@ -23,12 +25,15 @@ interface ClientState {
   loadFailed: boolean;
   /** Kept in localStorage (when the browser allows it) so markers stay cleared across reloads. */
   seenAlerts: SeenAlerts;
+  /** Bumped by resetCamera; the camera reframes on every change, even with no room focused. */
+  cameraReset: number;
 }
 
 export const useOffice = create<OfficeState & OfficeActions & ClientState>((set) => ({
   ...initialState,
   loadFailed: false,
   seenAlerts: loadSeen(),
+  cameraReset: 0,
   setSnapshot: (snapshot) => set({ snapshot, loadFailed: false }),
   setLoadFailed: (loadFailed) => set({ loadFailed }),
   applyEvent: (e) => set((s) => reduce(s, e)),
@@ -37,6 +42,7 @@ export const useOffice = create<OfficeState & OfficeActions & ClientState>((set)
   selectAgent: (selectedAgentId) => set({ selectedAgentId }),
   selectProject: (selectedProjectId) => set({ selectedProjectId }),
   focusDivision: (focusedDivision) => set({ focusedDivision }),
+  resetCamera: () => set((s) => ({ focusedDivision: null, cameraReset: s.cameraReset + 1 })),
   setScreen: (screen) => set({ screen }),
   markAlertSeen: (taskId, finishedAt) =>
     set((s) => {
