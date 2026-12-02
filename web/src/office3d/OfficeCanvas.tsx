@@ -1,10 +1,10 @@
 import type { HiredAgent, Task } from '@agent-office/shared';
 import { Stats } from '@react-three/drei';
 import { Canvas, useThree } from '@react-three/fiber';
-import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Component, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useOffice } from '../state/store';
 import { AgentFigure, AgentTag } from './AgentFigure';
-import { disposeAssets } from './assets';
+import { retainAssets } from './assets';
 import { FOV } from './camera-math';
 import { CameraRig } from './CameraRig';
 import { Desks, type DeskSpot } from './Desks';
@@ -75,17 +75,21 @@ interface OfficeModel {
   working: ReadonlySet<number>;
 }
 
-/** `Date.now()` as of the last task change, refreshed when a done tick should go (one timer, not one per figure). */
+/**
+ * The clock the done ticks are judged by: set when the tasks change and again when the next tick should go (one timer,
+ * not one per figure). A layout effect, so a stale clock is never painted.
+ */
 function useTickClock(tasks: Task[]): number {
+  const [now, setNow] = useState(Date.now);
   const [wake, setWake] = useState(0);
-  // Recomputed on purpose when the tasks change or the timer fires.
-  const now = useMemo(() => Date.now(), [tasks, wake]);
-  useEffect(() => {
-    const next = nextTickExpiry(tasks, now);
+  useLayoutEffect(() => {
+    const current = Date.now();
+    setNow(current);
+    const next = nextTickExpiry(tasks, current);
     if (next === null) return;
-    const timer = setTimeout(() => setWake((n) => n + 1), next - now + 20);
+    const timer = setTimeout(() => setWake((n) => n + 1), next - current + 20);
     return () => clearTimeout(timer);
-  }, [tasks, now]);
+  }, [tasks, wake]);
   return now;
 }
 
@@ -102,10 +106,10 @@ function useOfficeModel(): OfficeModel {
     () => new Map(desks.map((d) => [d.agentId, agentVisual(d.agentId, tasks, seen, now)])),
     [desks, tasks, seen, now],
   );
-  const working = useMemo(
-    () => new Set([...visuals].filter(([, v]) => v.status === 'working').map(([id]) => id)),
-    [visuals],
-  );
+  // Keyed on the ids, so the set (and the desks drawn from it) only changes when someone starts or stops working,
+  // not on every current-action update.
+  const workingKey = [...visuals].filter(([, v]) => v.status === 'working').map(([id]) => id).sort((a, b) => a - b).join(',');
+  const working = useMemo(() => new Set(workingKey ? workingKey.split(',').map(Number) : []), [workingKey]);
   return { layout, desks, agents, visuals, working };
 }
 
@@ -114,7 +118,7 @@ function Office() {
   const model = useOfficeModel();
   const [labels] = useState(createLabelRegistry);
   const [stats] = useState(() => new URLSearchParams(window.location.search).get('stats') === '1');
-  useEffect(() => disposeAssets, []);
+  useEffect(retainAssets, []);
   // Frames are drawn on demand (a change, a camera move, a working agent's typing). `?stats=1` draws every frame so the
   // fps counter measures the scene. Nothing is drawn while another screen covers the office.
   const frameloop = !visible ? 'never' : stats ? 'always' : 'demand';
@@ -157,6 +161,13 @@ function OfficeScene({ model, visible }: { model: OfficeModel; visible: boolean 
 /** The DOM labels over the canvas: lobby buttons, room signs and agent tags. Clicks on them never reach the canvas. */
 function OfficeLabels({ model, registry }: { model: OfficeModel; registry: LabelRegistry }) {
   const { layout, desks, agents, visuals } = model;
+  // Speech bubbles only in the focused room: in the overview they would pile up over each other (the team list shows
+  // every current action anyway). Markers and tags always show.
+  const focused = useOffice((s) => s.focusedDivision);
+  const talking = useMemo(
+    () => new Set(layout.rooms.find((r) => r.division === focused)?.desks.map((d) => d.agentId) ?? []),
+    [layout, focused],
+  );
   return (
     <div className="pointer-events-none absolute inset-0">
       <LobbyLabels lobby={layout.lobby} registry={registry} />
@@ -166,7 +177,7 @@ function OfficeLabels({ model, registry }: { model: OfficeModel; registry: Label
         if (!agent) return null;
         const v = visuals.get(d.agentId) ?? IDLE;
         return (
-          <AgentTag key={d.agentId} agent={agent} desk={d.position} status={v.status} action={v.action} alert={v.alert} tick={v.tick} registry={registry} />
+          <AgentTag key={d.agentId} agent={agent} desk={d.position} status={v.status} action={talking.has(d.agentId) ? v.action : null} alert={v.alert} tick={v.tick} registry={registry} />
         );
       })}
     </div>

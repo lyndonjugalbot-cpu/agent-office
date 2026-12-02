@@ -69,8 +69,8 @@ interface TagProps {
 }
 
 /**
- * Above the agent: its emoji and nickname (clicking opens its panel), its status marker and, while it works or waits,
- * a speech bubble with its current action.
+ * Above the agent: its emoji and nickname (clicking opens its panel), its status marker and, when given an `action`,
+ * a speech bubble with it (the office passes one only in the focused room).
  */
 export const AgentTag = memo(function AgentTag({ agent, desk, status, action, alert, tick, registry }: TagProps) {
   const selectAgent = useOffice((s) => s.selectAgent);
