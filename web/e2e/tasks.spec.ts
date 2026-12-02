@@ -29,6 +29,34 @@ test('give a task, approve the install, finish', async ({ page }) => {
   await expect(panel.getByTestId('activity-line').last()).toContainText('$0.01');
 });
 
+test('an agent waiting on an approval keeps its flag and card when another task is queued for it', async ({ page }) => {
+  const { agentId, projectId } = await startTask(page, 'Write notes E2E-INSTALL');
+  const panel = page.getByTestId('agent-panel');
+  const approve = panel.locator('[data-testid^="approve-"]');
+  await expect(approve).toBeVisible();
+  const id = (await approve.getAttribute('data-testid'))!.slice('approve-'.length);
+  // The server runs one task per agent, so this one waits in the queue behind the approval.
+  const queued = await page.request.post('/api/tasks', {
+    headers: { origin: 'http://localhost:7421', 'content-type': 'application/json' },
+    data: { agentId, projectId, instructions: 'Next job [e2e:quick]' },
+  });
+  expect(queued.ok()).toBeTruthy();
+  const queuedId = (await queued.json()).id as number;
+  await expect.poll(async () => {
+    const state = await (await page.request.get('/api/state')).json();
+    return state.tasks.find((t: { id: number }) => t.id === queuedId)?.status;
+  }).toBe('queued');
+  await expect(page.getByTestId(`team-row-${agentId}`)).toHaveAttribute('data-status', 'waiting_for_you');
+  await expect(page.getByTestId(`agent-flag-${agentId}`)).toBeVisible();
+  // Reopened, the panel shows the waiting task with its approval card, not the queued one.
+  await panel.getByRole('button', { name: 'Close panel' }).click();
+  await page.getByTestId(`team-row-${agentId}`).click();
+  await expect(panel.getByTestId('task-status')).toHaveText('Waiting for you');
+  await expect(panel.getByTestId(`approve-${id}`)).toBeVisible();
+  await panel.getByTestId(`approve-${id}`).click();
+  await expect(page.getByTestId(`team-row-${agentId}`)).toHaveAttribute('data-status', 'idle');
+});
+
 test('deny with a note reaches the agent', async ({ page }) => {
   const { agentId } = await startTask(page, 'Write notes E2E-INSTALL');
   const panel = page.getByTestId('agent-panel');

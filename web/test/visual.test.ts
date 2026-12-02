@@ -23,6 +23,11 @@ describe('agentVisual', () => {
       status: 'waiting_for_you', action: 'Install',
     }));
 
+  it('waiting for the owner with a newer queued task keeps the flag status and the action', () =>
+    expect(agentVisual(1, [task(1, 'waiting_for_you', { currentAction: 'Install' }), task(2, 'queued')], {}, T0)).toMatchObject({
+      status: 'waiting_for_you', action: 'Install', alert: false,
+    }));
+
   it('queued has no action', () => expect(agentVisual(1, [task(1, 'queued', { currentAction: 'x' })], {}, T0).action).toBeNull());
 
   it.each(['failed', 'budget_reached', 'interrupted'] as const)('%s shows the red marker until the task is opened', (status) => {
