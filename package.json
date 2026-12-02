@@ -10,5 +10,9 @@
     "test:smoke": "pnpm --filter @agent-office/server test:smoke",
     "spike": "pnpm --filter @agent-office/server spike",
     "start": "pnpm --filter @agent-office/web build && pnpm --filter @agent-office/server start"
-  }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@11.21.0"
 }
