@@ -6,26 +6,18 @@ import { SettingsPanel } from './panels/SettingsPanel';
 import { SetupScreen } from './panels/SetupScreen';
 import { TeamList } from './panels/TeamList';
 import { TopBar } from './panels/TopBar';
-import { createBackoff } from './state/backoff';
-import { createLiveSync } from './state/live';
+import { createOfficeSync } from './state/office-sync';
 import { useOffice } from './state/store';
 import { connectLive } from './ws';
 
-// If /api/state fails while the socket is open nothing else would retry, so retry with backoff until it loads.
-const backoff = createBackoff(() => sync.refetch());
-
-const sync = createLiveSync({
+const sync = createOfficeSync({
   fetchState: api.state,
-  setSnapshot: (s) => {
-    backoff.reset();
-    useOffice.getState().setSnapshot(s);
-  },
+  setSnapshot: (s) => useOffice.getState().setSnapshot(s),
   applyEvent: (e) => useOffice.getState().applyEvent(e),
   taskStatus: (id) => useOffice.getState().snapshot?.tasks.find((t) => t.id === id)?.status,
   onError: (err) => {
     console.error('State refetch failed:', err);
     useOffice.getState().setLoadFailed(true);
-    backoff.failed();
   },
 });
 
@@ -34,23 +26,25 @@ export function App() {
   const loadFailed = useOffice((s) => s.loadFailed);
   const screen = useOffice((s) => s.screen);
 
-  useEffect(
-    () =>
-      connectLive({
+  useEffect(() => {
+    const stop = connectLive({
         onEvent: sync.onEvent,
         onOpen: () => {
           useOffice.getState().setConnected(true);
-          sync.refetch();
+          sync.onOpen();
         },
         onClose: () => {
           const s = useOffice.getState();
-          backoff.cancel();
+          sync.onClose();
           s.setConnected(false);
           if (!s.snapshot) s.setLoadFailed(true);
         },
-      }),
-    [],
-  );
+      });
+    return () => {
+      stop();
+      sync.dispose();
+    };
+  }, []);
 
   return (
     <>
