@@ -1,0 +1,3 @@
+[
+  { "match": "[e2e:quick]", "steps": [{ "say": "Starting the work." }, { "result": { "costUsd": 0.01 } }] }
+]
