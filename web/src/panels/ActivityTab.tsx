@@ -144,7 +144,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
           </li>
         ))}
       </ul>
-      {cards.map((a) => <ApprovalCard key={a.id} approval={a} />)}
+      {cards.map(({ approval: a, decided }) => <ApprovalCard key={a.id} approval={a} decided={decided} />)}
       {c.reply && (
         <form className="flex gap-2" onSubmit={(e) => {
           e.preventDefault();

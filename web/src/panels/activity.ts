@@ -10,14 +10,23 @@ export function eventLine(e: TaskEvent): string {
   return `${head}${cost}${turns}`;
 }
 
+/** One approval card: `decided` means it just left the pending list and its outcome has not loaded yet. */
+export interface ApprovalCardModel {
+  approval: Approval;
+  decided: boolean;
+}
+
 /**
  * The approval cards for a task. Pending ones come from the live snapshot (`live`); decided ones from the task view
- * (`fetched`). A pending row in the view that the snapshot no longer lists was just decided, so it is left out until
- * the view reloads with its outcome.
+ * (`fetched`). A pending row in the view that the snapshot no longer lists was just decided: it keeps its place,
+ * marked decided, until the view reloads with its outcome, so the cards around it do not jump.
  */
-export function mergeApprovals(fetched: Approval[], live: Approval[]): Approval[] {
+export function mergeApprovals(fetched: Approval[], live: Approval[]): ApprovalCardModel[] {
   const liveById = new Map(live.map((a) => [a.id, a]));
-  const fromView = fetched.filter((a) => a.status !== 'pending' || liveById.has(a.id)).map((a) => liveById.get(a.id) ?? a);
-  const onlyLive = live.filter((a) => !fetched.some((f) => f.id === a.id));
-  return [...fromView, ...onlyLive].sort((a, b) => a.id - b.id);
+  const fromView = fetched.map((a) => {
+    const now = liveById.get(a.id);
+    return now ? { approval: now, decided: false } : { approval: a, decided: a.status === 'pending' };
+  });
+  const onlyLive = live.filter((a) => !fetched.some((f) => f.id === a.id)).map((a) => ({ approval: a, decided: false }));
+  return [...fromView, ...onlyLive].sort((a, b) => a.approval.id - b.approval.id);
 }

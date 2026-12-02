@@ -103,6 +103,8 @@ test('approvals list decides an approval without opening the agent', async ({ pa
   const card = page.getByTestId('approvals-list').getByTestId(`approval-${id}`);
   await expect(card).toContainText('npm install left-pad');
   await card.getByTestId(`approve-${id}`).click();
+  // The decided card stays in its place for a moment, showing the answer, before the list closes up.
+  await expect(card.getByTestId(`approval-answered-${id}`)).toHaveText('Approved');
   // A finished task no longer counts toward the agent's status, so the row goes back to idle.
   await expect(page.getByTestId(`team-row-${agentId}`)).toHaveAttribute('data-status', 'idle');
   await expect(card).toBeHidden();

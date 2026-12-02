@@ -20,12 +20,15 @@ describe('eventLine', () => {
 });
 
 describe('mergeApprovals', () => {
+  const open = (a: Approval) => ({ approval: a, decided: false });
   it('shows a live pending approval the view does not have yet', () =>
-    expect(mergeApprovals([], [ap(2, 'pending')])).toEqual([ap(2, 'pending')]));
+    expect(mergeApprovals([], [ap(2, 'pending')])).toEqual([open(ap(2, 'pending'))]));
   it('shows decided approvals from the view', () =>
-    expect(mergeApprovals([ap(1, 'approved')], [])).toEqual([ap(1, 'approved')]));
-  it('hides a view-pending approval the snapshot no longer lists (just decided)', () =>
-    expect(mergeApprovals([ap(1, 'pending')], [])).toEqual([]));
+    expect(mergeApprovals([ap(1, 'approved')], [])).toEqual([open(ap(1, 'approved'))]));
+  it('keeps a view-pending approval the snapshot no longer lists in its place, marked decided (no jump)', () =>
+    expect(mergeApprovals([ap(1, 'pending'), ap(2, 'pending')], [ap(2, 'pending')])).toEqual([
+      { approval: ap(1, 'pending'), decided: true }, open(ap(2, 'pending')),
+    ]));
   it('keeps one card for an approval in both, ordered by id', () =>
-    expect(mergeApprovals([ap(1, 'approved'), ap(2, 'pending')], [ap(2, 'pending'), ap(3, 'pending')]).map((a) => a.id)).toEqual([1, 2, 3]));
+    expect(mergeApprovals([ap(1, 'approved'), ap(2, 'pending')], [ap(2, 'pending'), ap(3, 'pending')]).map((c) => c.approval.id)).toEqual([1, 2, 3]));
 });

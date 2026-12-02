@@ -2,21 +2,26 @@ import type { Approval } from '@agent-office/shared';
 import { useState } from 'react';
 import { api, ApiError } from '../api';
 
-/** One approval: the summary, tool and input, with Approve/Deny while pending, or the decision once resolved. */
-export function ApprovalCard({ approval }: { approval: Approval }) {
+/**
+ * One approval: the summary, tool and input, with Approve/Deny while pending, or the decision once resolved.
+ * `decided` means the approval has left the pending list but its outcome has not loaded yet: the card keeps its
+ * layout (buttons off, the answer beside them) so nothing below it moves.
+ */
+export function ApprovalCard({ approval, decided = false }: { approval: Approval; decided?: boolean }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  // After a successful answer the buttons stay off until the live event replaces this card.
-  const [decided, setDecided] = useState(false);
+  // The answer this card sent; the buttons stay off once it is accepted.
+  const [answered, setAnswered] = useState<'approve' | 'deny' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pending = approval.status === 'pending';
+  const closed = decided || answered !== null;
 
   const decide = async (decision: 'approve' | 'deny'): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
       await api.decide(approval.id, { decision, ...(decision === 'deny' && note.trim() ? { note: note.trim() } : {}) });
-      setDecided(true);
+      setAnswered(decision);
     } catch (e) {
       // A 409 means someone else answered first; the live event will clear this card.
       setError(e instanceof ApiError && e.status === 409 ? 'Already decided' : e instanceof Error ? e.message : 'Could not send the answer');
@@ -36,13 +41,19 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
       </details>
       {pending ? (
         <div className="space-y-2">
-          <input data-testid={`deny-note-${id}`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note for the agent (optional)"
-            className="w-full rounded bg-slate-800 px-2 py-1" />
-          <div className="flex gap-2">
-            <button data-testid={`approve-${id}`} disabled={busy || decided} className="rounded bg-emerald-600 px-3 py-1 disabled:opacity-50"
-              onClick={() => void decide('approve')}>Approve</button>
-            <button data-testid={`deny-${id}`} disabled={busy || decided} className="rounded bg-red-700 px-3 py-1 disabled:opacity-50"
-              onClick={() => void decide('deny')}>Deny</button>
+          <input data-testid={`deny-note-${id}`} value={note} disabled={closed} onChange={(e) => setNote(e.target.value)}
+            placeholder="Note for the agent (optional)" className="w-full rounded bg-slate-800 px-2 py-1" />
+          {/* e.detail > 1: the later clicks of a double-click, which must not answer anything. */}
+          <div className="flex items-center gap-2">
+            <button data-testid={`approve-${id}`} disabled={busy || closed} className="rounded bg-emerald-600 px-3 py-1 disabled:opacity-50"
+              onClick={(e) => e.detail <= 1 && void decide('approve')}>Approve</button>
+            <button data-testid={`deny-${id}`} disabled={busy || closed} className="rounded bg-red-700 px-3 py-1 disabled:opacity-50"
+              onClick={(e) => e.detail <= 1 && void decide('deny')}>Deny</button>
+            {closed && (
+              <span data-testid={`approval-answered-${id}`} className="text-xs text-slate-300">
+                {answered === 'approve' ? 'Approved' : answered === 'deny' ? 'Denied' : 'Answered'}
+              </span>
+            )}
           </div>
         </div>
       ) : (
