@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useOffice } from '../state/store';
 import { ApprovalCard } from './ApprovalCard';
 import { eventLine, mergeApprovals } from './activity';
+import { ALERT_STATUSES } from '../office3d/visual';
 import { taskControls } from './controls';
 import { statusLabel } from './status';
 
@@ -24,6 +25,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
   const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const events = useOffice((s) => s.events[taskId]) ?? NO_EVENTS;
   const addEvents = useOffice((s) => s.addEvents);
+  const markAlertSeen = useOffice((s) => s.markAlertSeen);
   const [fetchedTask, setFetchedTask] = useState<Task | null>(null);
   const [fetched, setFetched] = useState<Approval[]>([]);
   const [retry, setRetry] = useState(0);
@@ -89,6 +91,13 @@ function TaskActivity({ taskId }: { taskId: number }) {
   };
 
   const task = snapshotTask ?? fetchedTask;
+  // Opening a failed, over-budget or interrupted task clears its red marker in the office.
+  const alert = !!task && ALERT_STATUSES.includes(task.status);
+  const finishedAt = task?.finishedAt ?? null;
+  useEffect(() => {
+    if (alert) markAlertSeen(taskId, finishedAt);
+  }, [taskId, alert, finishedAt, markAlertSeen]);
+
   if (!task) {
     return loadError ? (
       <div className="space-y-2 text-sm">
