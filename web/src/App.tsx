@@ -1,37 +1,39 @@
-import type { ServerEvent, TaskStatus } from '@agent-office/shared';
 import { useEffect } from 'react';
 import { api } from './api';
 import { ReconnectingBanner } from './panels/ReconnectingBanner';
 import { SetupScreen } from './panels/SetupScreen';
+import { createLiveSync } from './state/live';
 import { useOffice } from './state/store';
 import { connectLive } from './ws';
 
-/** A task reaching one of these has final cost, so the day's spend is refetched (spec §11.4). */
-const FINISHED: TaskStatus[] = ['done', 'failed', 'stopped', 'budget_reached', 'interrupted'];
-
-const refetchState = (): void => {
-  api.state().then(useOffice.getState().setSnapshot).catch((err: unknown) => console.error('State refetch failed:', err));
-};
-
-function onEvent(e: ServerEvent): void {
-  const s = useOffice.getState();
-  const prev = e.type === 'task.updated' ? s.snapshot?.tasks.find((t) => t.id === e.task.id) : undefined;
-  s.applyEvent(e);
-  if (e.type === 'task.updated' && FINISHED.includes(e.task.status) && prev?.status !== e.task.status) refetchState();
-}
+const sync = createLiveSync({
+  fetchState: api.state,
+  setSnapshot: (s) => useOffice.getState().setSnapshot(s),
+  applyEvent: (e) => useOffice.getState().applyEvent(e),
+  taskStatus: (id) => useOffice.getState().snapshot?.tasks.find((t) => t.id === id)?.status,
+  onError: (err) => {
+    console.error('State refetch failed:', err);
+    useOffice.getState().setLoadFailed(true);
+  },
+});
 
 export function App() {
   const snapshot = useOffice((s) => s.snapshot);
+  const loadFailed = useOffice((s) => s.loadFailed);
 
   useEffect(
     () =>
       connectLive({
-        onEvent,
+        onEvent: sync.onEvent,
         onOpen: () => {
           useOffice.getState().setConnected(true);
-          refetchState();
+          sync.refetch();
         },
-        onClose: () => useOffice.getState().setConnected(false),
+        onClose: () => {
+          const s = useOffice.getState();
+          s.setConnected(false);
+          if (!s.snapshot) s.setLoadFailed(true);
+        },
       }),
     [],
   );
@@ -40,7 +42,9 @@ export function App() {
     <>
       <ReconnectingBanner />
       {!snapshot ? (
-        <p className="p-6 text-slate-400">Loading…</p>
+        <p className="p-6 text-slate-400">
+          {loadFailed ? "Can't reach Agent Office. Is the server running?" : 'Loading…'}
+        </p>
       ) : !snapshot.settings.apiKeySet ? (
         <SetupScreen />
       ) : (

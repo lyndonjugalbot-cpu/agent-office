@@ -31,7 +31,12 @@ export function mergeEvents(list: TaskEvent[] | undefined, incoming: TaskEvent[]
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
-/** Applies one live event. Events that change the snapshot are dropped until the first snapshot has loaded. */
+/**
+ * Applies one live event. `roster.updated` replaces only the roster status: the divisions come from /api/state,
+ * which the live layer refetches after it.
+ *
+ * Events that change the snapshot are dropped until the first snapshot has loaded.
+ */
 export function reduce(s: OfficeState, e: ServerEvent): OfficeState {
   if (e.type === 'task.event') {
     const id = e.event.taskId;

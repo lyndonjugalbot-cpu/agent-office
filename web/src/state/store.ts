@@ -6,6 +6,8 @@ interface OfficeActions {
   setSnapshot(snapshot: StateSnapshot): void;
   applyEvent(e: ServerEvent): void;
   setConnected(connected: boolean): void;
+  /** True when the first state could not be loaded (server unreachable); cleared by the next snapshot. */
+  setLoadFailed(failed: boolean): void;
   /** Merges a fetched page of a task's events (deduplicated by seq). */
   addEvents(taskId: number, events: TaskEvent[]): void;
   selectAgent(id: number | null): void;
@@ -14,9 +16,11 @@ interface OfficeActions {
   setScreen(screen: Screen): void;
 }
 
-export const useOffice = create<OfficeState & OfficeActions>((set) => ({
+export const useOffice = create<OfficeState & OfficeActions & { loadFailed: boolean }>((set) => ({
   ...initialState,
-  setSnapshot: (snapshot) => set({ snapshot }),
+  loadFailed: false,
+  setSnapshot: (snapshot) => set({ snapshot, loadFailed: false }),
+  setLoadFailed: (loadFailed) => set({ loadFailed }),
   applyEvent: (e) => set((s) => reduce(s, e)),
   setConnected: (connected) => set({ connected }),
   addEvents: (taskId, events) => set((s) => ({ events: { ...s.events, [taskId]: mergeEvents(s.events[taskId], events) } })),

@@ -1,8 +1,8 @@
 import { useOffice } from '../state/store';
 
-/** Shown while the live connection is down (after the first state has loaded). */
+/** Shown while the live connection is down, once the first state has loaded or the first load has failed. */
 export function ReconnectingBanner() {
-  const down = useOffice((s) => s.snapshot !== null && !s.connected);
+  const down = useOffice((s) => !s.connected && (s.snapshot !== null || s.loadFailed));
   if (!down) return null;
   return (
     <div
