@@ -15,6 +15,10 @@ describe('shared schemas', () => {
   it('HireBody defaults the model', () => expect(HireBody.parse({ slug: 'x' }).model).toBe('claude-opus-5-5'));
   it('CreateTaskBody rejects empty instructions', () =>
     expect(CreateTaskBody.safeParse({ agentId: 1, projectId: 1, instructions: '' }).success).toBe(false));
+  it('M9: SettingsPutBody trims the API key and needs at least 20 characters', () => {
+    for (const apiKey of ['   ', 'x', `  ${'k'.repeat(19)}  `]) expect(SettingsPutBody.safeParse({ apiKey }).success).toBe(false);
+    expect(SettingsPutBody.parse({ apiKey: `  ${'k'.repeat(20)}\n` }).apiKey).toBe('k'.repeat(20));
+  });
   it('SettingsPutBody accepts concurrency 1-4 and rejects 5', () => {
     for (const c of [1, 4]) expect(SettingsPutBody.safeParse({ concurrency: c }).success).toBe(true);
     expect(SettingsPutBody.safeParse({ concurrency: 5 }).success).toBe(false);

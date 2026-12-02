@@ -14,7 +14,7 @@ skipped until it runs.
 | `preToolUseTimeoutS` | `60` | Hook matcher timeout. |
 | `sandboxEnforcesWrites` | `false` | Bash is not trusted to stay inside the project folder, so Bash calls ask (spec §8.1). |
 | `sandboxOption` | `null` | No `sandbox` option is passed to the SDK. |
-| `toolNames.subagent` | `Agent` | The installed SDK names the subagent tool `Agent` (`Task` was the older name). The spike accepts either. |
+| `toolNames.subagent` | `Agent` | The installed SDK names the subagent tool `Agent` (`Task` was the older name). The spike can no longer detect it: the `tools` allow-list leaves it out of the session, so it stays `Agent`. The allow-list is the primary line; `disallowedTools` is the second. |
 
 What makes these defaults safe is `verified: false`: it locks the real engine, so nothing runs on
 the other values until the spike is recorded. Some of them would not be safe on their own (for
@@ -26,6 +26,12 @@ fixture, Task 12's `mapSdkMessage` tests use the fallback: messages hand-built f
 - Every run uses the cheap test model, a $0.50 budget cap, `settingSources: []`,
   `disallowedTools: ['Agent', 'WebFetch', 'WebSearch']`, and a PreToolUse matcher with
   `onFailure: 'block'`. Per-run extras cannot override any of these (`server/spike/options.ts`).
+- It measures what ships: the child env is the engine's own `agentEnv` (every `ANTHROPIC_*` and
+  `CLAUDE_*` variable from the owner's environment removed; then only the API key, the temp
+  `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`
+  and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`), and `tools` is the engine's `agentTools` allow-list
+  (Read, Write, Edit, NotebookEdit, Glob, Grep, Bash, WebSearch, WebFetch), with the spike's
+  `disallowedTools` on top (`server/src/runner/claude-engine.ts`).
 - The `sandbox` option holds no path (`filesystem.allowWrite` is not set: the working folder is
   writable by default, and `allowWrite` only adds extra paths). Run 1 still checks that a Bash
   write inside the working folder succeeds.
@@ -35,7 +41,9 @@ fixture, Task 12's `mapSdkMessage` tests use the fallback: messages hand-built f
   outside the spike's temp folder (a `~` or missing path counts as outside).
 - The analysis is conclusive only with positive evidence: a probe that was never attempted, a
   deny message that never reached the agent, or a missing init tool list makes it inconclusive.
-  Disallowed tools are not required to appear in the init tool list.
+  Disallowed tools are not required to appear in the init tool list. Any init tool outside the
+  shipped `tools` allow-list (for example `Agent`, `Task` or `TodoWrite`) also makes it
+  inconclusive: it means the allow-list did not take effect.
 
 ## Running it later
 
@@ -60,7 +68,31 @@ When recording a conclusive result:
   their ask reaches `canUseTool` at all (delivery), not how a path is classified. The analysis lists
   NotebookEdit as bypassing whenever Write or Edit bypasses; WebFetch and WebSearch keep the gate's
   own checks regardless of the result;
-- set `verified: true` and un-skip the findings test.
+- set `verified: true` and un-skip the findings test, but only once every unlock condition below holds.
+
+## Unlock conditions
+
+A conclusive spike is necessary but not enough. `verified: true` may be set only when all of these
+hold (Ruling R43):
+
+1. **Oversized output read-back (F5).** When a tool output is too large, the SDK saves it to a file
+   under `CLAUDE_CONFIG_DIR`, which sits inside the app's blocked root, and the agent is told to read
+   it. The smoke test asserts that the agent, after `seq 1 200000`, reads the saved output back and
+   every read succeeds. If the gate or the sandbox blocks it, agents lose large outputs: that needs a
+   measured fix (no carve-out for the tool-results folder is added before it is measured).
+2. **Cumulative cost (Ruling R42).** The SDK's `total_cost_usd` is cumulative for a session, also
+   on resume. The runner charges each run the change in that total (`tasks.session_cost_usd` keeps
+   the last one). The smoke test's reply run must show the second total at or above the first and a
+   run cost equal to the difference; its stop-then-resume log shows what a resumed session reports.
+3. **Stopped runs record $0 (known limitation).** A stopped run gets no result message, so its spend
+   is not charged to the task or to today's spend when it stops. If the resumed session's total
+   includes the stopped run's spend (the SDK resumes from the total its transcript saved, when it
+   has one), the next run in that session is charged it; the smoke test's stop-then-resume log shows
+   whether it does. Spend of a stopped run that is never resumed is never counted. The owner must
+   accept this, or it must be fixed, before unlocking.
+4. **Smoke test on the recorded findings.** After the spike's findings are recorded in
+   `SPIKE_FINDINGS`, `pnpm test:smoke` passes on them (it only forces `verified` on for itself),
+   including the assertions above.
 
 ## Requirements for Task 12
 

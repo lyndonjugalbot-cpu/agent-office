@@ -148,4 +148,14 @@ describe('listDirs', () => {
     expect(() => listDirs(join(tmp, 'nope'), tmp)).toThrow(ValidationError);
     expect(() => listDirs('relative', tmp)).toThrow(ValidationError);
   });
+  it('refuses to list a blocked root or anything inside it, also through a symlink (R41)', () => {
+    const blocked = join(tmp, '.hidden');
+    mkdirSync(join(blocked, 'deep'));
+    symlinkSync(blocked, join(tmp, 'alias'));
+    for (const p of [blocked, join(blocked, 'deep'), join(tmp, 'alias'), join(tmp, 'alias', 'deep')]) {
+      expect(() => listDirs(p, tmp, [blocked])).toThrow('That folder is off limits.');
+    }
+    expect(listDirs(tmp, tmp, [blocked]).dirs).toEqual(['alias', 'alpha', 'Beta']);
+    expect(listDirs(join(tmp, 'alpha'), tmp, [blocked]).dirs).toEqual([]);
+  });
 });

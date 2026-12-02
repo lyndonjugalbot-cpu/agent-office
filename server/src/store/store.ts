@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Approval, TaskEvent, TaskEventKind } from '@agent-office/shared';
-import { NotFoundError } from '../errors.js';
+import { ConflictError, NotFoundError } from '../errors.js';
 import type { AgentRow, ProjectRow, Store, TaskRow } from './types.js';
 
 const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'migrations');
@@ -35,6 +35,8 @@ function migrate(db: Db): void {
 function table<Row extends { id: number }>(
   db: Db,
   name: string,
+  /** What a row is called in the owner's words, for "… not found". */
+  label: string,
   cols: string[],
   fromDb: (r: Rec) => Row = (r) => r as unknown as Row,
   toDb: (r: Rec) => Rec = (r) => r,
@@ -62,7 +64,7 @@ function table<Row extends { id: number }>(
       return get(Number(res.lastInsertRowid))!;
     },
     update(id: number, patch: Rec): Row {
-      if (!get(id)) throw new NotFoundError(`${name} ${id} not found`);
+      if (!get(id)) throw new NotFoundError(`${label} not found`);
       const { keys, values } = prep(patch);
       if (keys.length) db.prepare(`UPDATE ${name} SET ${keys.map((k) => `${snake(k)} = ?`).join(',')} WHERE id = ?`).run(...values, id);
       return get(id)!;
@@ -76,39 +78,29 @@ export function openStore(file: string): Store {
   db.pragma('foreign_keys = ON');
   migrate(db);
 
-  const agentT = table<AgentRow>(db, 'hired_agents', [
+  const agentT = table<AgentRow>(db, 'hired_agents', 'Agent', [
     'rosterSlug', 'division', 'nickname', 'emoji', 'color', 'model', 'personaSnapshot', 'personaHash',
     'extraInstructions', 'deskIndex', 'hiredAt', 'firedAt',
   ]);
-  const projectT = table<ProjectRow>(db, 'projects', ['name', 'folderPath', 'brief', 'createdAt']);
-  const taskT = table<TaskRow>(db, 'tasks', [
+  const projectT = table<ProjectRow>(db, 'projects', 'Project', ['name', 'folderPath', 'brief', 'createdAt']);
+  const taskT = table<TaskRow>(db, 'tasks', 'Task', [
     'projectId', 'agentId', 'instructions', 'status', 'budgetUsd', 'costUsd', 'sessionId', 'error',
-    'createdAt', 'startedAt', 'finishedAt', 'nextPrompt',
+    'createdAt', 'startedAt', 'finishedAt', 'nextPrompt', 'sessionCostUsd',
   ]);
   const approvalT = table<Approval>(
     db,
     'approvals',
-    ['taskId', 'toolName', 'input', 'summary', 'rule', 'status', 'note', 'createdAt', 'resolvedAt'],
+    'Approval',
+    ['taskId', 'toolName', 'inputJson', 'summary', 'rule', 'status', 'note', 'createdAt', 'resolvedAt'],
     (r) => {
       const { inputJson, ...rest } = r;
       return { ...rest, input: JSON.parse(inputJson as string) } as unknown as Approval;
     },
     (r) => {
       const { input, ...rest } = r;
-      return input === undefined ? rest : { ...rest, input: JSON.stringify(input) };
+      return input === undefined ? rest : { ...rest, inputJson: JSON.stringify(input) };
     },
   );
-  // approvals.input is stored in input_json
-  const approvalInsert = (a: Omit<Approval, 'id'>): Approval => {
-    const res = db
-      .prepare(
-        `INSERT INTO approvals (task_id, tool_name, input_json, summary, rule, status, note, created_at, resolved_at)
-         VALUES (?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(a.taskId, a.toolName, JSON.stringify(a.input), a.summary, a.rule, a.status, a.note, a.createdAt, a.resolvedAt);
-    return approvalT.get(Number(res.lastInsertRowid))!;
-  };
-
   const readEvent = (r: Rec): TaskEvent => ({
     id: r.id as number,
     taskId: r.task_id as number,
@@ -191,11 +183,12 @@ export function openStore(file: string): Store {
         ).s,
     },
     approvals: {
-      insert: approvalInsert,
+      insert: (a) => approvalT.insert(a),
       get: (id) => approvalT.get(id),
       resolve: (id, status, note, at) => {
-        if (!approvalT.get(id)) throw new NotFoundError(`approval ${id} not found`);
-        db.prepare('UPDATE approvals SET status = ?, note = ?, resolved_at = ? WHERE id = ?').run(status, note, at, id);
+        if (!approvalT.get(id)) throw new NotFoundError('Approval not found');
+        const res = db.prepare("UPDATE approvals SET status = ?, note = ?, resolved_at = ? WHERE id = ? AND status = 'pending'").run(status, note, at, id);
+        if (res.changes === 0) throw new ConflictError('Approval already resolved');
         return approvalT.get(id)!;
       },
       list: (o = {}) => {

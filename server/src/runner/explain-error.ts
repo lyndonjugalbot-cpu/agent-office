@@ -1,0 +1,45 @@
+export const API_KEY_REJECTED_MESSAGE = 'The API key was rejected. Check it in Settings.';
+export const BILLING_MESSAGE = 'Your Anthropic account has a billing problem. Check it in the Anthropic Console.';
+export const RATE_LIMIT_MESSAGE = "Claude's rate limit was reached. Try again in a minute.";
+export const OVERLOADED_MESSAGE = 'Claude is overloaded right now. Try again shortly.';
+
+export function explainError(err: unknown): string {
+  let message = '';
+  let status: unknown;
+  try {
+    if (typeof err === 'string') message = err;
+    else if (err instanceof Error) message = err.message;
+    else if (typeof err === 'object' && err !== null) {
+      const o = err as { message?: unknown; status?: unknown };
+      if (typeof o.message === 'string') message = o.message;
+    } else if (err !== undefined && err !== null) message = String(err);
+    if (typeof err === 'object' && err !== null) status = (err as { status?: unknown }).status;
+  } catch {
+    // fall through with whatever was read
+  }
+  const s = String(status ?? '');
+  const has = (...needles: string[]) => needles.some((n) => message.includes(n));
+  const code = (n: string) => new RegExp(`\\b${n}\\b`).test(message);
+  // Not a bare "authentication": a proxy's 407 "Proxy Authentication Required" is not a rejected key.
+  if (s === '401' || code('401') || has('authentication_error', 'authentication_failed')) return API_KEY_REJECTED_MESSAGE;
+  if (has('billing_error')) return BILLING_MESSAGE;
+  if (s === '429' || code('429') || has('rate_limit')) return RATE_LIMIT_MESSAGE;
+  if (s === '529' || code('529') || has('overloaded')) return OVERLOADED_MESSAGE;
+  if (has('ENOTFOUND', 'ECONNRESET', 'ETIMEDOUT', 'fetch failed')) return "Couldn't reach Claude. Check your internet connection.";
+  if (has('exited with code', 'process exited')) return 'The agent process stopped unexpectedly.';
+  return message.split('\n')[0]!.slice(0, 200);
+}
+
+/**
+ * The owner's message for a run the SDK ended with an error: an assistant error code (SDKAssistantMessageError), the
+ * result's api_error_status, its error text and its subtype, in that order of preference.
+ */
+export function explainResultError(e: { code?: string | null; status?: number | null; text?: string | null; subtype?: string | null }): string {
+  if (e.code === 'authentication_failed' || e.status === 401) return API_KEY_REJECTED_MESSAGE;
+  if (e.code === 'billing_error') return BILLING_MESSAGE;
+  if (e.code === 'rate_limit' || e.status === 429) return RATE_LIMIT_MESSAGE;
+  if (e.code === 'overloaded' || e.status === 529) return OVERLOADED_MESSAGE;
+  const line = (e.text ?? '').trim().split('\n')[0]!.trim().slice(0, 200);
+  if (line) return line;
+  return e.subtype && e.subtype !== 'success' ? `The agent stopped with an error (${e.subtype}).` : 'The agent stopped with an error.';
+}

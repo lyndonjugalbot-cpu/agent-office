@@ -5,6 +5,7 @@
  */
 import { isAbsolute, relative, resolve } from 'node:path';
 import type { SpikeFindings, ToolNames } from '../src/gate/findings.js';
+import { agentTools } from '../src/runner/claude-engine.js';
 
 export const WAIT_MS = 90_000;
 export const HOOK_TIMEOUT_S = 3600;
@@ -89,7 +90,13 @@ export function analyse(o: Observations): Analysis {
   if (run1.initTools.length === 0) problems.push('run 1 has no init tool list');
   if (run1.resultSubtype !== 'success') problems.push(`run 1 result is ${run1.resultSubtype ?? 'missing'}, not success`);
 
-  // tool names
+  // The shipped `tools` allow-list must have taken effect: nothing outside it may be in the session.
+  const allowed = new Set(agentTools(DEFAULT_NAMES));
+  for (const t of run1.initTools) {
+    if (!allowed.has(t)) problems.push(`init tool list has ${t}, which the tools allow-list should have removed`);
+  }
+
+  // tool names (the subagent tool is not allow-listed, so it can't be detected here and stays 'Agent')
   const toolNames = { ...DEFAULT_NAMES };
   for (const key of Object.keys(ALIASES) as (keyof ToolNames)[]) {
     const hit = ALIASES[key].map((a) => run1.initTools.find((t) => t.toLowerCase() === a.toLowerCase())).find(Boolean);

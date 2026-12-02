@@ -2,9 +2,9 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NotFoundError } from '../../src/errors.js';
+import { ConflictError, NotFoundError } from '../../src/errors.js';
 import { openStore } from '../../src/store/store.js';
-import type { AgentRow, ProjectRow, TaskRow } from '../../src/store/types.js';
+import type { AgentRow, ProjectRow, TaskInsert } from '../../src/store/types.js';
 import type { Store } from '../../src/store/types.js';
 
 const agent = (o: Partial<Omit<AgentRow, 'id'>> = {}): Omit<AgentRow, 'id'> => ({
@@ -15,7 +15,7 @@ const agent = (o: Partial<Omit<AgentRow, 'id'>> = {}): Omit<AgentRow, 'id'> => (
 const project = (o: Partial<Omit<ProjectRow, 'id'>> = {}): Omit<ProjectRow, 'id'> => ({
   name: 'P', folderPath: '/p', brief: '', createdAt: '2026-11-30T00:00:00.000Z', ...o,
 });
-const task = (o: Partial<Omit<TaskRow, 'id'>> = {}): Omit<TaskRow, 'id'> => ({
+const task = (o: Partial<TaskInsert> = {}): TaskInsert => ({
   projectId: 1, agentId: 1, instructions: 'do', status: 'queued', budgetUsd: 1, costUsd: 0, sessionId: null,
   error: null, createdAt: '2026-11-30T00:00:00.000Z', startedAt: null, finishedAt: null, nextPrompt: null, ...o,
 });
@@ -43,12 +43,36 @@ describe('migrations', () => {
     const db = new Database(file);
     const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
     expect(names).toEqual(['approvals', 'hired_agents', 'projects', 'settings', 'task_events', 'tasks']);
-    expect(db.pragma('user_version', { simple: true })).toBe(1);
+    expect(db.pragma('user_version', { simple: true })).toBe(2);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     db.close();
   });
+  it('I1: 002 adds tasks.session_cost_usd to a version 1 database, existing rows default to 0', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ao-db-')), 'o.db');
+    const { default: Database } = await import('better-sqlite3');
+    const { readFileSync } = await import('node:fs');
+    const v1 = new Database(file);
+    v1.exec(readFileSync(new URL('../../migrations/001_init.sql', import.meta.url), 'utf8'));
+    v1.pragma('user_version = 1');
+    v1.exec("INSERT INTO hired_agents (roster_slug, division, nickname, emoji, color, model, persona_snapshot, persona_hash, desk_index, hired_at) VALUES ('a','d','n','e','c','m','p','h',0,'t')");
+    v1.exec("INSERT INTO projects (name, folder_path, created_at) VALUES ('p','/p','t')");
+    v1.exec("INSERT INTO tasks (project_id, agent_id, instructions, status, budget_usd, created_at) VALUES (1,1,'i','done',1,'t')");
+    v1.close();
+    const up = openStore(file);
+    expect(up.tasks.get(1)!.sessionCostUsd).toBe(0);
+    up.close();
+  });
   it('enforces foreign keys', () => {
     expect(() => s.tasks.insert(task({ projectId: 99 }))).toThrow();
+  });
+});
+
+describe('M10: friendly not-found messages', () => {
+  it('name the thing, not the table or id', () => {
+    expect(() => s.agents.update(99, { nickname: 'x' })).toThrow(new NotFoundError('Agent not found'));
+    expect(() => s.projects.update(99, { name: 'x' })).toThrow(new NotFoundError('Project not found'));
+    expect(() => s.tasks.update(99, { status: 'working' })).toThrow(new NotFoundError('Task not found'));
+    expect(() => s.approvals.resolve(99, 'approved', null, 'x')).toThrow(new NotFoundError('Approval not found'));
   });
 });
 
@@ -105,6 +129,11 @@ describe('tasks', () => {
     expect(s.tasks.list({ projectId: 1, agentId: 1, limit: 1 })).toHaveLength(1);
     expect(s.tasks.list({ projectId: 2 })).toEqual([]);
   });
+  it('I1: sessionCostUsd defaults to 0 and can be updated', () => {
+    expect(s.tasks.get(1)!.sessionCostUsd).toBe(0);
+    expect(s.tasks.update(1, { sessionCostUsd: 1.25 }).sessionCostUsd).toBe(1.25);
+    expect(s.tasks.insert(task({ sessionCostUsd: 0.5 })).sessionCostUsd).toBe(0.5);
+  });
   it('list limit takes the newest tasks, ascending', () => {
     s.tasks.insert(task());
     s.tasks.insert(task());
@@ -155,6 +184,16 @@ describe('approvals', () => {
     const r = s.approvals.resolve(a.id, 'denied', 'no', '2026-11-30T05:00:00.000Z');
     expect(r).toMatchObject({ status: 'denied', note: 'no', resolvedAt: '2026-11-30T05:00:00.000Z' });
     expect(() => s.approvals.resolve(99, 'approved', null, 'x')).toThrow(NotFoundError);
+  });
+  it('resolve only changes a pending row (ConflictError otherwise)', () => {
+    const a = s.approvals.insert(approval());
+    s.approvals.resolve(a.id, 'approved', null, '2026-11-30T05:00:00.000Z');
+    expect(() => s.approvals.resolve(a.id, 'denied', 'late', '2026-11-30T06:00:00.000Z')).toThrow(ConflictError);
+    expect(s.approvals.get(a.id)).toMatchObject({ status: 'approved', note: null, resolvedAt: '2026-11-30T05:00:00.000Z' });
+  });
+  it('insert goes through the generic mapper and round-trips nested input', () => {
+    const a = s.approvals.insert(approval({ input: { command: 'ls', nested: { n: [1, 2] } } }));
+    expect(s.approvals.get(a.id)!.input).toEqual({ command: 'ls', nested: { n: [1, 2] } });
   });
   it('cancelPending only touches pending', () => {
     s.approvals.insert(approval());

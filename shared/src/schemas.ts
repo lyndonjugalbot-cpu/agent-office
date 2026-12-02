@@ -183,7 +183,8 @@ export const ApprovalDecisionBody = z.object({
 export type ApprovalDecisionBody = z.infer<typeof ApprovalDecisionBody>;
 
 export const SettingsPutBody = z.object({
-  apiKey: z.string().min(1).optional(),
+  // Trimmed before it is checked and saved; real keys are far longer than 20 characters.
+  apiKey: z.string().trim().min(20).optional(),
   defaultBudgetUsd: money.optional(),
   concurrency: z.number().int().min(CONCURRENCY_MIN).max(CONCURRENCY_MAX).optional(),
 });

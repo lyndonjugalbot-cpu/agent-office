@@ -4,6 +4,8 @@
  */
 import type { CanUseTool, HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
 import { CHEAP_TEST_MODEL } from '@agent-office/shared';
+import { SPIKE_FINDINGS } from '../src/gate/findings.js';
+import { agentEnv, agentTools } from '../src/runner/claude-engine.js';
 import { DISALLOWED_TOOLS } from './analyse.js';
 
 export const MAX_BUDGET_USD = 0.5;
@@ -18,6 +20,14 @@ export const SPIKE_SANDBOX = {
   autoAllowBashIfSandboxed: false,
   allowUnsandboxedCommands: false,
 } satisfies NonNullable<Options['sandbox']>;
+
+/**
+ * Where a spike run happens. The child env is the shipped `agentEnv` (no owner ANTHROPIC_* / CLAUDE_* variables,
+ * the app's key, the temp config dir and the shipped CLAUDE_* flags), so the spike measures what ships.
+ */
+export function spikeWhere(cwd: string, apiKey: string, configDir: string): { cwd: string; env: Options['env'] } {
+  return { cwd, env: agentEnv(apiKey, configDir) };
+}
 
 export function buildOptions(
   where: { cwd: string; env: Options['env'] },
@@ -34,6 +44,8 @@ export function buildOptions(
     settingSources: [],
     strictMcpConfig: true,
     permissionMode: 'default',
+    // The shipped tools allow-list; the spike's own disallowedTools stay on top of it.
+    tools: agentTools(SPIKE_FINDINGS.toolNames),
     disallowedTools: [...DISALLOWED_TOOLS],
     sandbox: SPIKE_SANDBOX,
     // 'block': a hook that throws or returns invalid output blocks the tool call (SDK default: continue).

@@ -1,15 +1,24 @@
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { ValidationError } from '../errors.js';
-import { resolvePath } from '../gate/paths.js';
+import { isInside, resolvePath } from '../gate/paths.js';
 
+export const OFF_LIMITS_MESSAGE = 'That folder is off limits.';
+
+/**
+ * The folder browser: the directories inside `path` (default: home). Refuses anything inside a blocked root (the
+ * app's data and the owner's Claude settings, R41), judged on the resolved path so a symlink cannot get around it.
+ */
 export function listDirs(
   path: string | undefined,
   home: string,
+  blockedRoots: string[] = [],
 ): { path: string; parent: string | null; dirs: string[]; shortcuts: string[] } {
   const raw = path ?? home;
   if (!isAbsolute(raw)) throw new ValidationError('Folder not found or not a directory');
-  const resolved = resolvePath(raw, { cwd: '/', home });
+  const ctx = { cwd: '/', home };
+  const resolved = resolvePath(raw, ctx);
+  if (blockedRoots.some((b) => isInside(resolved, resolvePath(b, ctx)))) throw new ValidationError(OFF_LIMITS_MESSAGE);
   let names: string[];
   try {
     if (!statSync(resolved).isDirectory()) throw new Error('not a directory');

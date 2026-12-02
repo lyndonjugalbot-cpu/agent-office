@@ -1,0 +1,433 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ServerEvent } from '@agent-office/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Approvals } from '../../src/approvals/approvals.js';
+import { appPaths } from '../../src/config/paths.js';
+import { EventBus } from '../../src/events/bus.js';
+import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
+import { FakeEngine, type FakeStep } from '../../src/runner/fake-engine.js';
+import { Runner, type RunRequest } from '../../src/runner/runner.js';
+import { openStore } from '../../src/store/store.js';
+import type { AgentRow, ProjectRow, Store, TaskRow } from '../../src/store/types.js';
+
+const T = '2026-12-01T00:00:00.000Z';
+let base: string;
+let store: Store;
+let bus: EventBus;
+let approvals: Approvals;
+let engine: FakeEngine;
+let runner: Runner;
+let project: ProjectRow;
+let agent: AgentRow;
+let task: TaskRow;
+let req: RunRequest;
+let emitted: ServerEvent[];
+let changed: number[];
+let apiKey: string | null;
+let home: string;
+let onChanged: (id: number) => void;
+
+function build(steps: FakeStep[][]) {
+  engine = new FakeEngine(steps);
+  runner = new Runner({
+    engine, store, events: bus, approvals, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
+    apiKey: () => apiKey, onTaskChanged: (id) => onChanged(id), now: () => new Date(T),
+  });
+}
+const runFake = (steps: FakeStep[]) => {
+  build([steps]);
+  return runner.run(req);
+};
+
+beforeEach(() => {
+  base = mkdtempSync(join(tmpdir(), 'runner-'));
+  home = join(base, 'home');
+  mkdirSync(home);
+  const folder = join(base, 'proj');
+  mkdirSync(folder);
+  store = openStore(':memory:');
+  bus = new EventBus();
+  emitted = [];
+  changed = [];
+  onChanged = (id) => changed.push(id);
+  apiKey = 'sk-test';
+  bus.subscribe((e) => emitted.push(e));
+  approvals = new Approvals({ store, events: bus, onPendingChanged: () => {} });
+  agent = store.agents.insert({
+    rosterSlug: 'eng', division: 'engineering', nickname: 'Vid', emoji: 'x', color: '#fff', model: 'claude-opus-5-5',
+    personaSnapshot: 'persona text', personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: T, firedAt: null,
+  });
+  project = store.projects.insert({ name: 'P', folderPath: folder, brief: 'brief', createdAt: T });
+  task = store.tasks.insert({
+    projectId: project.id, agentId: agent.id, instructions: 'do it', status: 'working', budgetUsd: 5, costUsd: 1.5, sessionId: 's1',
+    error: null, createdAt: T, startedAt: null, finishedAt: null, nextPrompt: null,
+  });
+  req = { task, agent, project, departmentLabel: 'Marketing', prompt: 'go' };
+  build([[]]);
+});
+afterEach(() => {
+  store.close();
+  rmSync(base, { recursive: true, force: true });
+});
+
+describe('Runner', () => {
+  it('happy path events and outcome', async () => {
+    build([[{ say: 'hi' }, { tool: 'Write', input: { file_path: 'a.txt', content: 'x' } }, { result: { costUsd: 0.12 } }]]);
+    store.tasks.update(task.id, { sessionId: null });
+    const t = store.tasks.get(task.id)!;
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'done', costUsd: 0.12, error: null });
+    expect(store.events.list(task.id).map((e) => e.kind)).toEqual(['said', 'action', 'finished']);
+    expect(store.tasks.get(task.id)!.sessionId).toBe('fake-session-1');
+    expect(store.events.list(task.id)[1]!.summary).toBe('Wrote a.txt (1 lines)');
+    expect(store.events.list(task.id)[2]!.detail).toEqual({ costUsd: 0.12, sessionTotalUsd: 0.12, numTurns: 1, durationMs: 1, subtype: 'success' });
+  });
+
+  it('emits task.event on the bus for each persisted event, stamped with now()', async () => {
+    await runFake([{ say: 'hi' }, { result: { costUsd: 0 } }]);
+    const ev = emitted.filter((e) => e.type === 'task.event');
+    expect(ev).toHaveLength(2);
+    const stored = store.events.list(task.id);
+    expect(ev.map((e) => (e as { event: unknown }).event)).toEqual(stored);
+    expect(stored.every((e) => e.at === T)).toBe(true);
+  });
+
+  it('tool_use sets the current action and notifies; it is cleared afterwards', async () => {
+    let during: string | null = null;
+    bus.subscribe((e) => {
+      if (e.type === 'task.event' && e.event.kind === 'action') during = runner.currentAction(task.id);
+    });
+    await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { result: { costUsd: 0 } }]);
+    expect(during).toBe('Read a.txt');
+    expect(changed.length).toBeGreaterThan(0);
+    expect(runner.currentAction(task.id)).toBeNull();
+  });
+
+  it('passes cwd, model, remaining budget, resume, persona and api key', async () => {
+    await runFake([{ result: { costUsd: 0 } }]);
+    expect(engine.calls[0]).toMatchObject({
+      cwd: project.folderPath, model: agent.model, budgetUsd: 3.5, resumeSessionId: 's1', apiKey: 'sk-test', prompt: 'go',
+    });
+    expect(engine.calls[0]!.systemPromptAppend).toContain('- You are Vid in the Marketing department, working for one person.');
+  });
+
+  it('budget subtype maps to budget_reached', async () => {
+    const o = await runFake([{ result: { subtype: 'error_max_budget_usd', costUsd: 5 } }]);
+    expect(o).toEqual({ status: 'budget_reached', costUsd: 5, error: null });
+  });
+
+  it('I2: the budget subtype is budget_reached even when flagged is_error', async () => {
+    const o = await runFake([{ result: { subtype: 'error_max_budget_usd', costUsd: 5, isError: true } }]);
+    expect(o).toEqual({ status: 'budget_reached', costUsd: 5, error: null });
+  });
+
+  it('other subtype fails, naming the subtype in a sentence', async () => {
+    expect(await runFake([{ result: { subtype: 'error_during_execution', costUsd: 0.3 } }])).toEqual({
+      status: 'failed', costUsd: 0.3, error: 'The agent stopped with an error (error_during_execution).',
+    });
+  });
+
+  it('I2: a success result with is_error and status 401 is a rejected key, not done', async () => {
+    expect(await runFake([{ result: { costUsd: 0, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' } }])).toEqual({
+      status: 'failed', costUsd: 0, error: 'The API key was rejected. Check it in Settings.',
+    });
+  });
+
+  it('I2: any other is_error result fails with the first line of its text', async () => {
+    expect(await runFake([{ result: { costUsd: 0.1, isError: true, apiErrorStatus: 500, errorText: 'API Error: 500 oops\nmore' } }])).toEqual({
+      status: 'failed', costUsd: 0.1, error: 'API Error: 500 oops',
+    });
+  });
+
+  it('I2: an assistant error code decides the message (billing), and the run is not done', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1' };
+      yield { kind: 'error', code: 'billing_error', text: 'Credit balance is too low' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, errorText: 'Credit balance is too low' };
+    };
+    expect(await runner.run(req)).toEqual({
+      status: 'failed', costUsd: 0, error: 'Your Anthropic account has a billing problem. Check it in the Anthropic Console.',
+    });
+  });
+
+  it('I2: an assistant error code followed by a clean success result is still done', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'error', code: 'max_output_tokens', text: 'Output cut' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect((await runner.run(req)).status).toBe('done');
+  });
+
+  it('I2: an assistant error with no result after it still fails with that error', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'error', code: 'authentication_failed', text: 'Invalid API key' };
+    };
+    expect((await runner.run(req)).error).toBe('The API key was rejected. Check it in Settings.');
+  });
+
+  it('stop during work: stopped, approvals cancelled, second run works', async () => {
+    const calls: number[] = [];
+    const orig = approvals.cancelForTask.bind(approvals);
+    approvals.cancelForTask = (id: number) => { calls.push(id); orig(id); };
+    build([[{ waitForAbort: true }], [{ result: { costUsd: 0 } }]]);
+    const p = runner.run(req);
+    await new Promise((r) => setTimeout(r, 5));
+    runner.stop(task.id);
+    expect(await p).toEqual({ status: 'stopped', costUsd: 0, error: null });
+    expect(calls).toEqual([task.id]);
+    expect((await runner.run(req)).status).toBe('done');
+  });
+
+  it('stop is a no-op when nothing is running', () => {
+    expect(() => runner.stop(999)).not.toThrow();
+  });
+
+  it('a non-AbortError thrown after abort still counts as stopped', async () => {
+    build([[{ waitForAbort: true }]]);
+    const orig = engine.run.bind(engine);
+    engine.run = async function* (p) {
+      try {
+        yield* orig(p);
+      } catch {
+        throw new Error('process exited with code 143');
+      }
+    };
+    const p = runner.run(req);
+    await new Promise((r) => setTimeout(r, 5));
+    runner.stop(task.id);
+    expect((await p).status).toBe('stopped');
+  });
+
+  it('a thrown error fails with an explained message, keeping the cost seen so far', async () => {
+    build([[{ result: { costUsd: 0.4 } }, { throw: '429 rate_limit_error' }]]);
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0.4, error: "Claude's rate limit was reached. Try again in a minute." });
+    expect(runner.currentAction(task.id)).toBeNull();
+  });
+
+  it('fails cleanly when the folder vanishes', async () => {
+    rmSync(project.folderPath, { recursive: true });
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'Project folder not found.' });
+    expect(engine.calls).toHaveLength(0);
+  });
+
+  it('fails when the project path is a file', async () => {
+    rmSync(project.folderPath, { recursive: true });
+    writeFileSync(project.folderPath, 'x');
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'Project folder not found.' });
+    expect(engine.calls).toHaveLength(0);
+  });
+
+  it('a denied tool becomes action_failed (first line)', async () => {
+    const o = await runFake([{ tool: 'Read', input: { file_path: join(home, '.claude', 'settings.json') } }, { result: { costUsd: 0 } }]);
+    expect(o.status).toBe('done');
+    const failed = store.events.list(task.id).filter((e) => e.kind === 'action_failed');
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.summary).not.toContain('\n');
+  });
+
+  it('gate blocks the owner Claude settings via blockedRoots(paths, home)', async () => {
+    await runFake([{ tool: 'Write', input: { file_path: join(home, '.claude.json'), content: '{}' } }, { result: { costUsd: 0 } }]);
+    expect(store.events.list(task.id).some((e) => e.kind === 'action_failed')).toBe(true);
+  });
+});
+
+describe('Runner fix round 1', () => {
+  it('I1: no budget left returns budget_reached without calling the engine', async () => {
+    const t = store.tasks.update(task.id, { costUsd: 5 });
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'budget_reached', costUsd: 0, error: null });
+    expect(engine.calls).toHaveLength(0);
+  });
+  it('M1: a remainder under $0.01 is budget_reached without calling the engine', async () => {
+    const t = store.tasks.update(task.id, { costUsd: 4.995 });
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'budget_reached', costUsd: 0, error: null });
+    expect(engine.calls).toHaveLength(0);
+  });
+  it('M4: an AbortError when nobody stopped the run is a failure, not a stop', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+      yield undefined as never;
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'The operation was aborted' });
+  });
+  it('M12: a run that fails after the project folder vanished says so, keeping its cost', async () => {
+    build([[{ result: { costUsd: 0.2 } }, { throw: 'ENOENT: no such file or directory, uv_cwd' }]]);
+    const orig = engine.run.bind(engine);
+    engine.run = async function* (p) {
+      for await (const m of orig(p)) {
+        if (m.kind === 'result') rmSync(project.folderPath, { recursive: true });
+        yield m;
+      }
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0.2, error: 'Project folder not found.' });
+  });
+  it('M12 (round 2): a stopped run stays stopped even when its folder has gone', async () => {
+    build([[{ waitForAbort: true }]]);
+    const p = runner.run(req);
+    await new Promise((r) => setTimeout(r, 5));
+    rmSync(project.folderPath, { recursive: true });
+    runner.stop(task.id);
+    expect(await p).toEqual({ status: 'stopped', costUsd: 0, error: null });
+  });
+  it('M12: a done run is left alone even if the folder has gone', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      rmSync(project.folderPath, { recursive: true });
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect((await runner.run(req)).status).toBe('done');
+  });
+  it('I2: a throwing onTaskChanged never fails the run', async () => {
+    onChanged = () => { throw new Error('ui down'); };
+    const o = await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { result: { costUsd: 0 } }]);
+    expect(o.status).toBe('done');
+  });
+  it('I2: an engine throw with a pending approval leaves none pending', async () => {
+    build([[{ tool: 'Write', input: { file_path: '/outside/x.txt', content: 'x' } }]]);
+    engine.run = async function* (p) {
+      const pending = p.permissions.canUseTool('Write', { file_path: '/outside/x.txt', content: 'x' }, { signal: p.abortSignal });
+      pending.catch(() => {});
+      await new Promise((r) => setTimeout(r, 5));
+      throw new Error('boom');
+      yield undefined as never;
+    };
+    const o = await runner.run(req);
+    expect(o).toEqual({ status: 'failed', costUsd: 0, error: 'boom' });
+    expect(approvals.pending()).toHaveLength(0);
+  });
+  it('M1: paths under the folder as given or canonical show relative', async () => {
+    const real = join(base, 'real');
+    mkdirSync(real);
+    const link = join(base, 'link');
+    symlinkSync(real, link);
+    const p2 = { ...project, folderPath: link };
+    build([[{ tool: 'Read', input: { file_path: join(link, 'a.txt') } }, { tool: 'Read', input: { file_path: join(realpathSync(real), 'b.txt') } }, { result: { costUsd: 0 } }]]);
+    const before = store.events.list(task.id).length;
+    await runner.run({ ...req, project: p2 });
+    const sums = store.events.list(task.id).slice(before).filter((e) => e.kind === 'action').map((e) => e.summary);
+    expect(sums).toEqual(['Read a.txt', 'Read b.txt']);
+  });
+  it('M2: an empty error message gets a fallback', async () => {
+    build([[]]);
+    engine.run = async function* () { throw new Error(''); yield undefined as never; };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'The agent stopped with an unexpected error.' });
+  });
+  it('M4: a concurrent run of the same task is refused', async () => {
+    build([[{ waitForAbort: true }]]);
+    const p = runner.run(req);
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'This task is already running.' });
+    expect(engine.calls).toHaveLength(1);
+    runner.stop(task.id);
+    expect((await p).status).toBe('stopped');
+  });
+  it('M5: the api key is redacted from events', async () => {
+    await runFake([{ say: 'my key is sk-test ok' }, { tool: 'Glob', input: { pattern: 'sk-test' } }, { result: { costUsd: 0 } }]);
+    const all = JSON.stringify(store.events.list(task.id)) + JSON.stringify(emitted);
+    expect(all).not.toContain('sk-test');
+    expect(store.events.list(task.id)[0]!.summary).toBe('my key is [redacted] ok');
+  });
+  it('M5: the current action and the outcome error are redacted too', async () => {
+    let during: string | null = null;
+    bus.subscribe((e) => { if (e.type === 'task.event' && e.event.kind === 'action') during = runner.currentAction(task.id); });
+    const out = await runFake([{ tool: 'Glob', input: { pattern: 'sk-test' } }, { throw: 'bad key sk-test' }]);
+    expect(during).toBe('Searched files for “[redacted]”');
+    expect(out.error).not.toContain('sk-test');
+  });
+  it('M8: action and action_failed carry the tool use id', async () => {
+    await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { tool: 'Read', input: { file_path: join(home, '.claude.json') } }, { result: { costUsd: 0 } }]);
+    const ev = store.events.list(task.id);
+    expect(ev.find((e) => e.kind === 'action')!.detail).toEqual({ toolName: 'Read', toolUseId: 'fake-tool-1' });
+    expect(ev.find((e) => e.kind === 'action_failed')!.detail).toMatchObject({ toolUseId: 'fake-tool-2' });
+  });
+});
+
+describe('Runner cost accounting (I1, Ruling R42)', () => {
+  it('a resumed session reports cumulative totals: the run costs the difference and the new total is stored', async () => {
+    const t = store.tasks.update(task.id, { sessionCostUsd: 1.0 });
+    build([[{ result: { costUsd: 1.5 } }]]);
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'done', costUsd: 0.5, error: null });
+    expect(store.tasks.get(task.id)!.sessionCostUsd).toBe(1.5);
+    const fin = store.events.list(task.id).find((e) => e.kind === 'finished')!;
+    expect(fin.detail).toMatchObject({ costUsd: 0.5, sessionTotalUsd: 1.5 });
+  });
+
+  it('a lower total means a fresh session: the whole total is the run cost', async () => {
+    const t = store.tasks.update(task.id, { sessionCostUsd: 2.0 });
+    build([[{ result: { costUsd: 0.3 } }]]);
+    expect((await runner.run({ ...req, task: t })).costUsd).toBeCloseTo(0.3);
+    expect(store.tasks.get(task.id)!.sessionCostUsd).toBe(0.3);
+  });
+
+  it('a repeated session message for the same new session does not reset the count again', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 'new' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0.5, numTurns: 1, durationMs: 1, isError: false };
+      yield { kind: 'session', sessionId: 'new' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0.8, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect((await runner.run(req)).costUsd).toBeCloseTo(0.8);
+  });
+
+  it('a different session id than the task had starts counting from 0', async () => {
+    const t = store.tasks.update(task.id, { sessionCostUsd: 0.2 });
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 'brand-new' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0.7, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect((await runner.run({ ...req, task: t })).costUsd).toBeCloseTo(0.7);
+    expect(store.tasks.get(task.id)).toMatchObject({ sessionId: 'brand-new', sessionCostUsd: 0.7 });
+  });
+});
+
+describe('Runner group C round 2', () => {
+  it('1: a throw after an is_error 401 result still reports the rejected key', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1' };
+      yield { kind: 'error', code: 'authentication_failed', text: 'Invalid API key' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' };
+      throw new Error('Claude Code returned an error result: Invalid API key');
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'The API key was rejected. Check it in Settings.' });
+  });
+
+  it('1: a throw with no collected error keeps explainError', async () => {
+    expect((await runFake([{ say: 'hi' }, { throw: 'boom\nstack' }])).error).toBe('boom');
+  });
+
+  it('3: a new session is saved with a zero total at once, so a stop before its result does not keep the old total', async () => {
+    const t = store.tasks.update(task.id, { sessionId: 'A', sessionCostUsd: 2.0 });
+    build([[]]);
+    engine.run = async function* (p) {
+      yield { kind: 'session', sessionId: 'B' };
+      await new Promise<void>((_r, reject) => p.abortSignal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+    };
+    const running = runner.run({ ...req, task: t });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(store.tasks.get(task.id)).toMatchObject({ sessionId: 'B', sessionCostUsd: 0 });
+    runner.stop(task.id);
+    expect((await running).status).toBe('stopped');
+    build([[{ result: { costUsd: 2.3 } }]]);
+    const resumed = await runner.run({ ...req, task: store.tasks.get(task.id)! });
+    expect(engine.calls[0]!.resumeSessionId).toBe('B');
+    expect(resumed.costUsd).toBeCloseTo(2.3);
+  });
+
+  it('4: an API error code is forgotten once the agent goes on (text or tool use)', async () => {
+    for (const next of [{ kind: 'text', text: 'carrying on' }, { kind: 'tool_use', id: 't1', toolName: 'Read', input: { file_path: 'a.txt' } }] as const) {
+      build([[]]);
+      engine.run = async function* () {
+        yield { kind: 'error', code: 'rate_limit', text: 'Rate limited' };
+        yield next;
+        yield { kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: 1, durationMs: 1, isError: true };
+      };
+      expect((await runner.run(req)).error).toBe('The agent stopped with an error (error_max_turns).');
+    }
+  });
+});

@@ -2,7 +2,9 @@ import type { Approval, HiredAgent, Project, Task, TaskEvent, TaskEventKind, Tas
 
 export type AgentRow = Omit<HiredAgent, 'personaUpdateAvailable'> & { personaSnapshot: string };
 export type ProjectRow = Omit<Project, 'folderExists' | 'hasGit'>;
-export type TaskRow = Omit<Task, 'currentAction'> & { nextPrompt: string | null };
+/** `sessionCostUsd`: the last cumulative cost the SDK reported for the task's session (Ruling R42). */
+export type TaskRow = Omit<Task, 'currentAction'> & { nextPrompt: string | null; sessionCostUsd: number };
+export type TaskInsert = Omit<TaskRow, 'id' | 'sessionCostUsd'> & { sessionCostUsd?: number };
 
 export interface Store {
   settings: { get(key: string): string | null; set(key: string, value: string): void };
@@ -19,7 +21,7 @@ export interface Store {
     list(): ProjectRow[];
   };
   tasks: {
-    insert(t: Omit<TaskRow, 'id'>): TaskRow;
+    insert(t: TaskInsert): TaskRow;
     update(id: number, patch: Partial<Omit<TaskRow, 'id'>>): TaskRow;
     get(id: number): TaskRow | undefined;
     list(o?: { projectId?: number; agentId?: number; statuses?: TaskStatus[]; limit?: number }): TaskRow[];
