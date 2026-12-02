@@ -32,7 +32,7 @@ test('search filters roster cards', async ({ page }) => {
   await expect(page.locator('[data-testid^="roster-card-"]')).toHaveCount(1);
 });
 
-test('settings saves the budget and shows the roster status', async ({ page }) => {
+test('settings saves the default budget', async ({ page }) => {
   await setup(page);
   await page.getByTestId('open-settings').click();
   await page.getByTestId('settings-budget').fill('7');
