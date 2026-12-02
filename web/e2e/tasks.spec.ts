@@ -1,8 +1,10 @@
 import { rmSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { createProject, freshFolder, hire, setup } from './helpers';
+import { createProject, freshFolder, hire, setup, stopOwnTasks } from './helpers';
 
 const SLUG = 'engineering-frontend-developer';
+
+test.afterEach(({ page }) => stopOwnTasks(page));
 
 /** Hires an agent and a project, opens the agent's panel and gives it a task. Returns the ids. */
 async function startTask(page: Page, instructions: string, budget?: string): Promise<{ agentId: number; projectId: number }> {

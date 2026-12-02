@@ -36,9 +36,10 @@ test('settings saves the default budget', async ({ page }) => {
     await expect(page.getByTestId('settings-saved')).toBeVisible();
     expect((await (await page.request.get('/api/settings')).json()).defaultBudgetUsd).toBe(7);
   } finally {
-    await page.request.put('/api/settings', {
+    const restored = await page.request.put('/api/settings', {
       headers: { origin: 'http://localhost:7421', 'content-type': 'application/json' },
       data: { defaultBudgetUsd: original },
     });
+    expect(restored.ok()).toBeTruthy();
   }
 });

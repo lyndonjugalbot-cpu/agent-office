@@ -1,9 +1,11 @@
 import type { Approval, StateSnapshot, Task } from '@agent-office/shared';
 import { expect, test, type Page } from '@playwright/test';
-import { createProject, hire, setup } from './helpers';
+import { createProject, hire, setup, stopOwnTasks } from './helpers';
 
 const SLUG = 'engineering-frontend-developer';
 const HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
+
+test.afterEach(({ page }) => stopOwnTasks(page));
 
 /** Gives the agent a task through the API (in a project of its own) and returns the task id. */
 async function giveTask(page: Page, agentId: number, instructions: string): Promise<number> {
@@ -40,9 +42,13 @@ async function approveTask(page: Page, taskId: number): Promise<void> {
 }
 
 test('hiring creates a room and the agent shows its status', async ({ page }) => {
+  // Marketing: a division no other test hires into, so its room cannot exist before this hire.
+  const slug = 'marketing-video-optimization-specialist';
   await setup(page);
-  const id = await hire(page, SLUG);
-  await expect(page.getByTestId('room-sign-engineering')).toBeVisible();
+  await expect(page.getByTestId('lobby-hiring-desk')).toBeVisible();
+  await expect(page.getByTestId('room-sign-marketing')).toHaveCount(0);
+  const id = await hire(page, slug);
+  await expect(page.getByTestId('room-sign-marketing')).toBeVisible();
   await expect(page.getByTestId(`agent-tag-${id}`)).toHaveAttribute('data-status', 'idle');
   const taskId = await giveTask(page, id, 'Write notes E2E-INSTALL');
   try {
@@ -50,7 +56,7 @@ test('hiring creates a room and the agent shows its status', async ({ page }) =>
     await expect(page.getByTestId(`agent-flag-${id}`)).toBeVisible();
     // The speech bubble shows the current action, in the focused room only.
     await expect(page.getByTestId(`agent-bubble-${id}`)).toHaveCount(0);
-    await page.getByTestId('room-sign-engineering').click();
+    await page.getByTestId('room-sign-marketing').click();
     await expect(page.getByTestId(`agent-bubble-${id}`)).toBeVisible();
     await expect(page.getByTestId(`agent-bubble-${id}`)).not.toBeEmpty();
   } finally {
@@ -99,7 +105,7 @@ test('a queued task shows the clock', async ({ page }) => {
     await expect(page.getByTestId(`agent-clock-${b}`)).toBeVisible();
   } finally {
     for (const t of tasks.reverse()) await page.request.post(`/api/tasks/${t}/stop`, { headers: HEADERS, data: {} });
-    await page.request.put('/api/settings', { headers: HEADERS, data: { concurrency: original } });
+    expect((await page.request.put('/api/settings', { headers: HEADERS, data: { concurrency: original } })).ok()).toBeTruthy();
   }
 });
 

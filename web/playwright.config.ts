@@ -8,6 +8,9 @@ const env = prepareE2eEnv();
 // instead of pointing the tests at real data.
 export default defineConfig({
   testDir: 'e2e',
+  // One worker, tests in order: every test shares the one API server above (its data, its concurrency setting, its
+  // task queue). Tests assert only on what they created, put settings back in a finally, and stop their own unfinished
+  // tasks in an afterEach (stopOwnTasks), but they still assume nothing else runs against the server at the same time.
   workers: 1,
   fullyParallel: false,
   reporter: 'list',
