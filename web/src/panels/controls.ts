@@ -2,7 +2,7 @@ import { REPLYABLE_STATUSES, type TaskStatus } from '@agent-office/shared';
 
 export interface TaskControls {
   stop: boolean;
-  /** "Retry" for failed and interrupted tasks, "Resume" for stopped ones; both call resume. */
+  /** "Retry" for failed tasks, "Resume" for stopped and interrupted ones (spec §2.2, §12); both call resume. */
   resume: 'Retry' | 'Resume' | null;
   /** "Continue with +$" when the task ran out of budget. */
   continueWithBudget: boolean;
@@ -13,7 +13,7 @@ export interface TaskControls {
 export function taskControls(status: TaskStatus): TaskControls {
   return {
     stop: status === 'queued' || status === 'working' || status === 'waiting_for_you',
-    resume: status === 'failed' || status === 'interrupted' ? 'Retry' : status === 'stopped' ? 'Resume' : null,
+    resume: status === 'failed' ? 'Retry' : status === 'stopped' || status === 'interrupted' ? 'Resume' : null,
     continueWithBudget: status === 'budget_reached',
     reply: REPLYABLE_STATUSES.includes(status),
   };

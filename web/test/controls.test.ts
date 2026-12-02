@@ -6,11 +6,11 @@ describe('taskControls', () => {
   it.each(['queued', 'working', 'waiting_for_you'] as const)('%s can be stopped only', (s) => {
     expect(taskControls(s)).toEqual({ stop: true, resume: null, continueWithBudget: false, reply: false });
   });
-  it.each(['failed', 'interrupted'] as const)('%s can be retried and replied to', (s) => {
-    expect(taskControls(s)).toEqual({ stop: false, resume: 'Retry', continueWithBudget: false, reply: true });
+  it('failed can be retried and replied to', () => {
+    expect(taskControls('failed')).toEqual({ stop: false, resume: 'Retry', continueWithBudget: false, reply: true });
   });
-  it('stopped can be resumed and replied to', () => {
-    expect(taskControls('stopped')).toEqual({ stop: false, resume: 'Resume', continueWithBudget: false, reply: true });
+  it.each(['stopped', 'interrupted'] as const)('%s can be resumed and replied to', (s) => {
+    expect(taskControls(s)).toEqual({ stop: false, resume: 'Resume', continueWithBudget: false, reply: true });
   });
   it('budget_reached continues with more budget', () => {
     expect(taskControls('budget_reached')).toEqual({ stop: false, resume: null, continueWithBudget: true, reply: true });
