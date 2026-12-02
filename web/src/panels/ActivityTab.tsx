@@ -1,9 +1,10 @@
-import { ACTIVITY_PAGE, type Approval, type Task, type TaskEvent } from '@agent-office/shared';
+import { ACTIVITY_PAGE, BUDGET_MAX_USD, BUDGET_MIN_USD, type Approval, type Task, type TaskEvent } from '@agent-office/shared';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 import { ApprovalCard } from './ApprovalCard';
 import { eventLine, mergeApprovals } from './activity';
+import { BUDGET_HINT, parseBudget } from './budget';
 import { taskControls } from './controls';
 import { ALERT_STATUSES, statusLabel } from './status';
 
@@ -117,6 +118,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
   const cards = mergeApprovals(fetched, pending.filter((a) => a.taskId === taskId));
 
   const c = taskControls(task.status);
+  const extraUsd = parseBudget(extra);
   const btn = 'rounded bg-slate-700 px-3 py-1 text-sm hover:bg-slate-600 disabled:opacity-50';
   return (
     <div className="space-y-3 text-sm">
@@ -130,13 +132,14 @@ function TaskActivity({ taskId }: { taskId: number }) {
       <p className="text-slate-300">{task.instructions}</p>
       {task.error && <p data-testid="task-error" className="text-red-400">{task.error}</p>}
       {c.continueWithBudget && (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <label className="text-xs text-slate-400">Add (USD)
-            <input data-testid="continue-budget" type="number" min="0.1" max="100" step="0.1" value={extra} onChange={(e) => setExtra(e.target.value)}
-              className="ml-2 w-20 rounded bg-slate-800 px-2 py-1 text-sm text-white" />
+            <input data-testid="continue-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" value={extra}
+              onChange={(e) => setExtra(e.target.value)} className="ml-2 w-20 rounded bg-slate-800 px-2 py-1 text-sm text-white" />
           </label>
-          <button data-testid="task-continue" disabled={busy} className={btn}
-            onClick={() => void run(() => api.resume(taskId, Number(extra)), 'Could not continue the task')}>Continue with +$</button>
+          <button data-testid="task-continue" disabled={busy || extraUsd === null} className={btn}
+            onClick={() => extraUsd !== null && void run(() => api.resume(taskId, extraUsd), 'Could not continue the task')}>Continue with +$</button>
+          <span data-testid="continue-hint" className={`text-xs ${extraUsd === null ? 'text-amber-400' : 'text-slate-500'}`}>{BUDGET_HINT}</span>
         </div>
       )}
       {actionError && <p role="alert" className="text-red-400">{actionError}</p>}

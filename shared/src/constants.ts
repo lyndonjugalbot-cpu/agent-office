@@ -4,6 +4,9 @@ export type Model = (typeof MODELS)[number];
 export const DEFAULT_MODEL: Model = 'claude-opus-5-5';
 export const CHEAP_TEST_MODEL: Model = 'claude-haiku-5-5';
 export const DEFAULT_BUDGET_USD = 5;
+/** The allowed range for any budget in USD (a task's, the default, or the extra one to continue with). */
+export const BUDGET_MIN_USD = 0.1;
+export const BUDGET_MAX_USD = 100;
 export const DEFAULT_CONCURRENCY = 3;
 export const CONCURRENCY_MIN = 1;
 export const CONCURRENCY_MAX = 4;

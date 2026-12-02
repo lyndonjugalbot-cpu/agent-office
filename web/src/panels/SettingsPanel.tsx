@@ -1,4 +1,4 @@
-import { CONCURRENCY_MAX, CONCURRENCY_MIN, type RosterStatus } from '@agent-office/shared';
+import { BUDGET_MAX_USD, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, type RosterStatus } from '@agent-office/shared';
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
@@ -60,7 +60,7 @@ export function SettingsPanel() {
               onChange={(e) => setApiKey(e.target.value)} placeholder="Leave empty to keep the current key" className={field} />
           </label>
           <label className="block">Default budget per task (USD)
-            <input data-testid="settings-budget" type="number" min="0.1" max="100" step="0.1" value={budget}
+            <input data-testid="settings-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" value={budget}
               onChange={(e) => setBudget(e.target.value)} className={field} />
           </label>
           <label className="block">Tasks at the same time

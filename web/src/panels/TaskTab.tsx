@@ -1,4 +1,4 @@
-import type { HiredAgent } from '@agent-office/shared';
+import { BUDGET_MAX_USD, BUDGET_MIN_USD, type HiredAgent } from '@agent-office/shared';
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
@@ -53,7 +53,7 @@ export function TaskTab({ agent, onCreated }: { agent: HiredAgent; onCreated: (t
           className="mt-1 w-full rounded bg-slate-800 px-2 py-1" />
       </label>
       <label className="block">Budget for this task (USD)
-        <input data-testid="task-budget" type="number" min="0.1" max="100" step="0.1" required value={budget} onChange={(e) => setBudget(e.target.value)}
+        <input data-testid="task-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" required value={budget} onChange={(e) => setBudget(e.target.value)}
           className="mt-1 w-full rounded bg-slate-800 px-2 py-1" />
       </label>
       {error && <p role="alert" className="text-red-400">{error}</p>}
