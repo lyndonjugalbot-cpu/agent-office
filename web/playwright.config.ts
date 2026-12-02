@@ -8,7 +8,6 @@ const env = prepareE2eEnv();
 // instead of pointing the tests at real data.
 export default defineConfig({
   testDir: 'e2e',
-  globalTeardown: './e2e/global-teardown.ts',
   workers: 1,
   fullyParallel: false,
   reporter: 'list',

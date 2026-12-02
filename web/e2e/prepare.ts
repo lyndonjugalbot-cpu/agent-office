@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +26,7 @@ const git = (cwd: string, ...args: string[]): void => {
  *
  * This runs from playwright.config.ts, not from a Playwright globalSetup: Playwright starts the `webServer`
  * processes before globalSetup, and the server needs these folders and env values to exist when it boots. The
- * config is evaluated again in every worker, so the result is remembered in AGENT_OFFICE_E2E_ROOT (workers inherit it).
+ * config is evaluated again in every worker, so the result is remembered in AGENT_OFFICE_E2E_ROOT (workers inherit it), so one run makes one root.
  */
 export function prepareE2eEnv(): E2eEnv {
   const existing = process.env.AGENT_OFFICE_E2E_ROOT;
@@ -41,6 +41,10 @@ export function prepareE2eEnv(): E2eEnv {
     git(rosterRepo, 'add', '-A');
     git(rosterRepo, 'commit', '-q', '-m', 'fixture');
     process.env.AGENT_OFFICE_E2E_ROOT = root;
+    // Removed when this process exits, however the run ends (a --list, a server that fails to start, Ctrl-C). Only the
+    // process that made the root registers this; workers find it in the env. Playwright stops the webServers before
+    // the main process exits, so nothing is still using the folder.
+    process.once('exit', () => rmSync(root, { recursive: true, force: true }));
   }
   return { root, home, projectDir, rosterRepo, fakeScript: join(here, 'fake-script.json') };
 }
