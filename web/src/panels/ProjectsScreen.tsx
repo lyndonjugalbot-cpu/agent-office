@@ -5,9 +5,63 @@ import { useOffice } from '../state/store';
 import { FolderBrowser } from './FolderBrowser';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
+const field = 'mt-1 w-full rounded bg-slate-800 px-2 py-1';
+
+/** Create (no `project`) or edit a project: name, brief and folder (chosen with the folder browser). */
+function ProjectForm({ project, onDone }: { project?: Project; onDone: () => void }) {
+  const [name, setName] = useState(project?.name ?? '');
+  const [brief, setBrief] = useState(project?.brief ?? '');
+  const [folder, setFolder] = useState<string | null>(project?.folderPath ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const save = async (e: FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!folder) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (project) await api.editProject(project.id, { name: name.trim(), folderPath: folder, brief });
+      else await api.createProject({ name: name.trim(), folderPath: folder, brief });
+      onDone();
+    } catch (err) {
+      setError(errText(err, project ? 'Could not save the project' : 'Could not create the project'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form data-testid={project ? `project-edit-form-${project.id}` : 'project-form'} onSubmit={save} className="space-y-3 rounded border border-slate-700 p-3">
+      <label className="block">Name
+        <input data-testid="project-name" required value={name} onChange={(e) => setName(e.target.value)} className={field} />
+      </label>
+      <label className="block">Brief (optional)
+        <textarea data-testid="project-brief" rows={3} value={brief} onChange={(e) => setBrief(e.target.value)} className={field} />
+      </label>
+      <div>
+        <p>Folder</p>
+        {folder ? (
+          <p data-testid="folder-chosen" className="break-all text-slate-300">
+            {folder} <button type="button" data-testid="folder-change" className="ml-2 text-xs text-sky-400" onClick={() => setFolder(null)}>Change</button>
+          </p>
+        ) : (
+          <FolderBrowser onChoose={setFolder} />
+        )}
+      </div>
+      {error && <p role="alert" className="text-red-400">{error}</p>}
+      <div className="flex gap-2">
+        <button data-testid="project-save" type="submit" disabled={busy || !folder || !name.trim()}
+          className="rounded bg-sky-600 px-4 py-2 font-medium disabled:opacity-50">Save</button>
+        <button type="button" className="rounded bg-slate-700 px-4 py-2" onClick={onDone}>Cancel</button>
+      </div>
+    </form>
+  );
+}
 
 function ProjectRow({ project }: { project: Project }) {
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const gitInit = async (): Promise<void> => {
     setBusy(true);
@@ -20,15 +74,20 @@ function ProjectRow({ project }: { project: Project }) {
       setBusy(false);
     }
   };
+  if (editing) return <li><ProjectForm project={project} onDone={() => setEditing(false)} /></li>;
   return (
     <li data-testid={`project-row-${project.id}`} className="space-y-1 rounded bg-slate-900 p-3">
-      <p className="font-medium">{project.name}</p>
+      <div className="flex items-center">
+        <p className="flex-1 font-medium">{project.name}</p>
+        <button data-testid={`project-edit-${project.id}`} className="rounded bg-slate-700 px-2 py-1 text-xs hover:bg-slate-600"
+          onClick={() => setEditing(true)}>{project.folderExists ? 'Edit' : 'Relink folder'}</button>
+      </div>
       <p className="break-all text-xs text-slate-400">{project.folderPath}</p>
       {project.brief && <p className="text-xs text-slate-300">{project.brief}</p>}
-      {!project.folderExists && <p data-testid="folder-missing" className="text-xs text-red-400">Folder not found</p>}
+      {!project.folderExists && <p data-testid="folder-missing" className="text-xs text-red-400">Folder not found. Relink it to keep working here.</p>}
       {project.folderExists && !project.hasGit && (
         <div className="flex items-center gap-2 text-xs text-amber-400">
-          <span data-testid="git-warning">This folder doesn't use git, so there is no history to roll back to.</span>
+          <span data-testid="git-warning">Agents' changes can't be undone.</span>
           <button data-testid="git-init" disabled={busy} className="rounded bg-slate-700 px-2 py-1 disabled:opacity-50"
             onClick={() => void gitInit()}>Set up git</button>
         </div>
@@ -42,31 +101,7 @@ export function ProjectsScreen() {
   const snapshot = useOffice((s) => s.snapshot)!;
   const setScreen = useOffice((s) => s.setScreen);
   const [adding, setAdding] = useState(false);
-  const [name, setName] = useState('');
-  const [brief, setBrief] = useState('');
-  const [folder, setFolder] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
-  const save = async (e: FormEvent): Promise<void> => {
-    e.preventDefault();
-    if (!folder) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.createProject({ name: name.trim(), folderPath: folder, brief });
-      setAdding(false);
-      setName('');
-      setBrief('');
-      setFolder(null);
-    } catch (err) {
-      setError(errText(err, 'Could not create the project'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const field = 'mt-1 w-full rounded bg-slate-800 px-2 py-1';
   return (
     <div className="flex-1 overflow-y-auto p-4">
       <div className="mx-auto max-w-xl space-y-4 text-sm">
@@ -76,33 +111,10 @@ export function ProjectsScreen() {
         </div>
         {snapshot.projects.length === 0 && !adding && <p className="text-slate-400">No projects yet. A project is a folder your team works in.</p>}
         <ul className="space-y-2">{snapshot.projects.map((p) => <ProjectRow key={p.id} project={p} />)}</ul>
-        {!adding ? (
-          <button data-testid="project-new" className="rounded bg-sky-600 px-4 py-2 font-medium" onClick={() => setAdding(true)}>New project</button>
+        {adding ? (
+          <ProjectForm onDone={() => setAdding(false)} />
         ) : (
-          <form onSubmit={save} className="space-y-3 rounded border border-slate-700 p-3">
-            <label className="block">Name
-              <input data-testid="project-name" required value={name} onChange={(e) => setName(e.target.value)} className={field} />
-            </label>
-            <label className="block">Brief (optional)
-              <textarea data-testid="project-brief" rows={3} value={brief} onChange={(e) => setBrief(e.target.value)} className={field} />
-            </label>
-            <div>
-              <p>Folder</p>
-              {folder ? (
-                <p data-testid="folder-chosen" className="break-all text-slate-300">
-                  {folder} <button type="button" className="ml-2 text-xs text-sky-400" onClick={() => setFolder(null)}>Change</button>
-                </p>
-              ) : (
-                <FolderBrowser onChoose={setFolder} />
-              )}
-            </div>
-            {error && <p role="alert" className="text-red-400">{error}</p>}
-            <div className="flex gap-2">
-              <button data-testid="project-save" type="submit" disabled={busy || !folder || !name.trim()}
-                className="rounded bg-sky-600 px-4 py-2 font-medium disabled:opacity-50">Save</button>
-              <button type="button" className="rounded bg-slate-700 px-4 py-2" onClick={() => setAdding(false)}>Cancel</button>
-            </div>
-          </form>
+          <button data-testid="project-new" className="rounded bg-sky-600 px-4 py-2 font-medium" onClick={() => setAdding(true)}>New project</button>
         )}
       </div>
     </div>

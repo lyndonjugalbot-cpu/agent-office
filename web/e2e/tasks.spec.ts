@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { createProject, freshFolder, hire, setup } from './helpers';
 
@@ -91,4 +92,33 @@ test('create a project with the folder browser and see the git warning', async (
   await expect(row.getByTestId('git-warning')).toBeVisible();
   await row.getByTestId('git-init').click();
   await expect(row.getByTestId('git-warning')).toBeHidden();
+});
+
+test('edit a project: rename and relink a missing folder', async ({ page }) => {
+  await setup(page);
+  const gone = freshFolder('gone');
+  const created = await page.request.post('/api/projects', {
+    headers: { origin: 'http://localhost:7421', 'content-type': 'application/json' },
+    data: { name: `Relink ${Date.now()}`, folderPath: gone },
+  });
+  const id = (await created.json()).id as number;
+  rmSync(gone, { recursive: true });
+  const target = freshFolder('relinked');
+  const targetName = target.split('/').pop()!;
+  await page.getByTestId('open-projects').click();
+  const row = page.getByTestId(`project-row-${id}`);
+  // The snapshot is refreshed on events only; reopen so the missing folder is seen.
+  await page.reload();
+  await page.getByTestId('open-projects').click();
+  await expect(row.getByTestId('folder-missing')).toBeVisible();
+  await row.getByTestId(`project-edit-${id}`).click();
+  const form = page.getByTestId(`project-edit-form-${id}`);
+  await form.getByTestId('project-name').fill('Renamed project');
+  await form.getByTestId('folder-change').click();
+  await form.getByTestId(`folder-entry-${targetName}`).click();
+  await form.getByTestId('folder-choose').click();
+  await form.getByTestId('project-save').click();
+  await expect(row).toContainText('Renamed project');
+  await expect(row).toContainText(target);
+  await expect(row.getByTestId('folder-missing')).toHaveCount(0);
 });

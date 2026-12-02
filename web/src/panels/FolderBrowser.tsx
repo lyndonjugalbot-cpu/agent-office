@@ -8,6 +8,7 @@ export function FolderBrowser({ onChoose }: { onChoose: (path: string) => void }
   const [path, setPath] = useState<string | undefined>(undefined);
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -22,7 +23,7 @@ export function FolderBrowser({ onChoose }: { onChoose: (path: string) => void }
     return () => {
       current = false;
     };
-  }, [path]);
+  }, [path, attempt]);
 
   const btn = 'rounded bg-slate-700 px-2 py-1 text-xs hover:bg-slate-600';
   return (
@@ -33,7 +34,12 @@ export function FolderBrowser({ onChoose }: { onChoose: (path: string) => void }
         ))}
       </div>
       {listing && <p data-testid="folder-path" className="break-all text-xs text-slate-300">{listing.path}</p>}
-      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+      {error && (
+        <div className="flex items-center gap-2">
+          <p role="alert" className="text-xs text-red-400">{error}</p>
+          <button type="button" data-testid="folder-retry" className={btn} onClick={() => { setPath(undefined); setAttempt((n) => n + 1); }}>Back to home</button>
+        </div>
+      )}
       {listing && (
         <ul className="max-h-48 overflow-y-auto text-sm">
           {listing.parent !== null && (
