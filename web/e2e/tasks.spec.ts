@@ -5,13 +5,14 @@ import { createProject, freshFolder, hire, setup } from './helpers';
 const SLUG = 'engineering-frontend-developer';
 
 /** Hires an agent and a project, opens the agent's panel and gives it a task. Returns the ids. */
-async function startTask(page: Page, instructions: string): Promise<{ agentId: number; projectId: number }> {
+async function startTask(page: Page, instructions: string, budget?: string): Promise<{ agentId: number; projectId: number }> {
   await setup(page);
   const agentId = await hire(page, SLUG);
   const projectId = await createProject(page, `Project ${Date.now()}`);
   await page.getByTestId(`team-row-${agentId}`).click();
   const panel = page.getByTestId('agent-panel');
   await panel.getByTestId('task-project').selectOption(String(projectId));
+  if (budget) await panel.getByTestId('task-budget').fill(budget);
   await panel.getByTestId('task-instructions').fill(instructions);
   await panel.getByTestId('task-submit').click();
   return { agentId, projectId };
@@ -29,14 +30,16 @@ test('give a task, approve the install, finish', async ({ page }) => {
 });
 
 test('deny with a note reaches the agent', async ({ page }) => {
-  await startTask(page, 'Write notes E2E-INSTALL');
+  const { agentId } = await startTask(page, 'Write notes E2E-INSTALL');
   const panel = page.getByTestId('agent-panel');
   const card = panel.locator('[data-testid^="approval-"]').first();
   await expect(card).toContainText('npm install left-pad');
   await card.locator('[data-testid^="deny-note-"]').fill('use pnpm');
   await card.locator('[data-testid^="deny-"]:not([data-testid^="deny-note-"])').click();
   await expect(panel.getByTestId('task-status')).toHaveText('Done');
-  await expect(panel.getByTestId('activity-line').filter({ hasText: 'use pnpm' }).first()).toBeVisible();
+  // The note is the message of the denied tool call, which the server logs as an action_failed line.
+  await expect(panel.locator('[data-testid="activity-line"][data-kind="action_failed"]')).toContainText('use pnpm');
+  await expect(page.getByTestId(`team-row-${agentId}`)).toHaveAttribute('data-status', 'idle');
 });
 
 test('stop a running task', async ({ page }) => {
@@ -61,16 +64,27 @@ test('reply to a finished task', async ({ page }) => {
 
 test('approvals list decides an approval without opening the agent', async ({ page }) => {
   const { agentId } = await startTask(page, 'Write notes E2E-INSTALL');
+  const panel = page.getByTestId('agent-panel');
+  // This test's own approval, found by its id.
+  const approve = panel.locator('[data-testid^="approve-"]');
+  await expect(approve).toBeVisible();
+  const id = (await approve.getAttribute('data-testid'))!.slice('approve-'.length);
   await expect(page.getByTestId(`team-row-${agentId}`)).toHaveAttribute('data-status', 'waiting_for_you');
   await page.getByTestId('overview-button').click();
   await page.getByTestId('topbar-approvals').click();
-  const list = page.getByTestId('approvals-list');
-  const card = list.locator('[data-testid^="approval-"]').filter({ hasText: 'npm install left-pad' }).first();
-  await expect(card).toBeVisible();
-  await card.locator('[data-testid^="approve-"]').click();
+  const card = page.getByTestId('approvals-list').getByTestId(`approval-${id}`);
+  await expect(card).toContainText('npm install left-pad');
+  await card.getByTestId(`approve-${id}`).click();
   // A finished task no longer counts toward the agent's status, so the row goes back to idle.
   await expect(page.getByTestId(`team-row-${agentId}`)).toHaveAttribute('data-status', 'idle');
   await expect(card).toBeHidden();
+});
+
+test('the budget typed for a task is the one the task gets', async ({ page }) => {
+  await startTask(page, 'Quick job [e2e:quick]', '2.5');
+  const panel = page.getByTestId('agent-panel');
+  await expect(panel.getByTestId('task-status')).toHaveText('Done');
+  await expect(panel).toContainText('of $2.50');
 });
 
 test('create a project with the folder browser and see the git warning', async ({ page }) => {
