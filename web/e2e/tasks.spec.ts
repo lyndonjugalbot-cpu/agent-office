@@ -187,11 +187,9 @@ test('edit a project: rename and relink a missing folder', async ({ page }) => {
   rmSync(gone, { recursive: true });
   const target = freshFolder('relinked');
   const targetName = target.split('/').pop()!;
+  // No event says the folder went; opening the Projects screen loads fresh flags.
   await page.getByTestId('open-projects').click();
   const row = page.getByTestId(`project-row-${id}`);
-  // The snapshot is refreshed on events only; reopen so the missing folder is seen.
-  await page.reload();
-  await page.getByTestId('open-projects').click();
   await expect(row.getByTestId('folder-missing')).toBeVisible();
   await row.getByTestId(`project-edit-${id}`).click();
   const form = page.getByTestId(`project-edit-form-${id}`);
@@ -214,9 +212,9 @@ test('rename a project whose folder is missing without relinking', async ({ page
   });
   const id = (await created.json()).id as number;
   rmSync(gone, { recursive: true });
-  await page.reload();
   await page.getByTestId('open-projects').click();
   const row = page.getByTestId(`project-row-${id}`);
+  await expect(row.getByTestId('folder-missing')).toBeVisible();
   await row.getByTestId(`project-edit-${id}`).click();
   await page.getByTestId(`project-edit-form-${id}`).getByTestId('project-name').fill('Renamed only');
   await page.getByTestId(`project-edit-form-${id}`).getByTestId('project-save').click();

@@ -1,7 +1,8 @@
 import type { Project } from '@agent-office/shared';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
+import { officeSync } from '../state/sync';
 import { FolderBrowser } from './FolderBrowser';
 import { editProjectBody } from './projectBody';
 
@@ -102,6 +103,8 @@ export function ProjectsScreen() {
   const snapshot = useOffice((s) => s.snapshot)!;
   const setScreen = useOffice((s) => s.setScreen);
   const [adding, setAdding] = useState(false);
+  // Folder and git flags change outside the app (a folder moved, git set up by hand) with no event: load them fresh.
+  useEffect(() => officeSync.refetch(), []);
 
   return (
     <div className="flex-1 overflow-y-auto p-4">
