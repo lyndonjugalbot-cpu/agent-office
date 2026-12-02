@@ -12,6 +12,8 @@ export interface OfficeSyncDeps extends Omit<LiveSyncDeps, 'onError'> {
  */
 export function createOfficeSync(d: OfficeSyncDeps): {
   onEvent(e: ServerEvent): void;
+  /** Reloads /api/state now (sequenced with every other load, so an older response never wins). */
+  refetch(): void;
   onOpen(): void;
   onClose(): void;
   dispose(): void;
@@ -31,6 +33,7 @@ export function createOfficeSync(d: OfficeSyncDeps): {
   });
   return {
     onEvent: sync.onEvent,
+    refetch: () => sync.refetch(),
     onOpen() {
       open = true;
       backoff.reset();

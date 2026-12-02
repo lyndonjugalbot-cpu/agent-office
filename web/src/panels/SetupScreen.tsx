@@ -1,10 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
+import { officeSync } from '../state/sync';
 
-/** First run: the owner pastes their Anthropic API key once. It is write-only; the server never sends it back. */
+/**
+ * First run: the owner pastes their Anthropic API key once. It is write-only; the server never sends it back.
+ * The same screen comes back when the server rejected the saved key; an office that already has a team or tasks
+ * says so instead of welcoming the owner again.
+ */
 export function SetupScreen() {
-  const setSnapshot = useOffice((s) => s.setSnapshot);
+  const rejected = useOffice((s) => !!s.snapshot && (s.snapshot.team.length > 0 || s.snapshot.tasks.length > 0));
   const [key, setKey] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -15,7 +20,8 @@ export function SetupScreen() {
     setError(null);
     try {
       await api.putSettings({ apiKey: key });
-      setSnapshot(await api.state());
+      // The settings.updated event flips this screen; the sequenced refetch covers a socket that is down right now.
+      officeSync.refetch();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the key');
     } finally {
@@ -26,9 +32,11 @@ export function SetupScreen() {
   return (
     <main className="flex h-full items-center justify-center p-6">
       <form onSubmit={save} className="w-full max-w-md space-y-4 rounded-lg bg-slate-800 p-6 shadow-lg">
-        <h1 className="text-xl font-semibold">Welcome to Agent Office</h1>
-        <p className="text-sm text-slate-300">
-          Paste your Anthropic API key to get started. It is stored on this computer only and is never shown again.
+        <h1 className="text-xl font-semibold">{rejected ? 'API key needed' : 'Welcome to Agent Office'}</h1>
+        <p data-testid="setup-message" className="text-sm text-slate-300">
+          {rejected
+            ? 'Your API key was rejected. Enter a new one to continue.'
+            : 'Paste your Anthropic API key to get started. It is stored on this computer only and is never shown again.'}
         </p>
         <input
           data-testid="setup-api-key"

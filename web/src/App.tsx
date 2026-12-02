@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { api } from './api';
 import { AgentPanel } from './panels/AgentPanel';
 import { ApprovalsList } from './panels/ApprovalsList';
 import { ReconnectingBanner } from './panels/ReconnectingBanner';
@@ -10,20 +9,9 @@ import { SetupScreen } from './panels/SetupScreen';
 import { TeamList } from './panels/TeamList';
 import { TopBar } from './panels/TopBar';
 import { OfficeView } from './office3d/OfficeCanvas';
-import { createOfficeSync } from './state/office-sync';
 import { useOffice } from './state/store';
+import { officeSync as sync } from './state/sync';
 import { connectLive } from './ws';
-
-const sync = createOfficeSync({
-  fetchState: api.state,
-  setSnapshot: (s) => useOffice.getState().setSnapshot(s),
-  applyEvent: (e) => useOffice.getState().applyEvent(e),
-  taskStatus: (id) => useOffice.getState().snapshot?.tasks.find((t) => t.id === id)?.status,
-  onError: (err) => {
-    console.error('State refetch failed:', err);
-    useOffice.getState().setLoadFailed(true);
-  },
-});
 
 export function App() {
   const snapshot = useOffice((s) => s.snapshot);

@@ -46,6 +46,22 @@ describe('createOfficeSync', () => {
     expect(fetchState).toHaveBeenCalledTimes(2);
   });
 
+  it('refetch loads the state on demand, and only the newest of overlapping loads is used', async () => {
+    const { fetchState, setSnapshot, sync } = setup();
+    let first!: (s: StateSnapshot) => void;
+    const older = { tag: 'older' } as unknown as StateSnapshot;
+    const newer = { tag: 'newer' } as unknown as StateSnapshot;
+    fetchState.mockReturnValueOnce(new Promise((r) => (first = r))).mockResolvedValueOnce(newer);
+    sync.refetch();
+    sync.refetch();
+    await Promise.resolve();
+    first(older);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchState).toHaveBeenCalledTimes(2);
+    expect(setSnapshot).toHaveBeenCalledTimes(1);
+    expect(setSnapshot).toHaveBeenCalledWith(newer);
+  });
+
   it('dispose cancels a pending retry', async () => {
     vi.useFakeTimers();
     const { fetchState, sync } = setup();

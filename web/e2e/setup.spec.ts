@@ -4,6 +4,7 @@ import { E2E_API_KEY, setup } from './helpers';
 // Runs first (the `first-run` project): it needs the fresh server that has no API key yet.
 test('first run asks for the API key, then shows the office', async ({ page }) => {
   await page.goto('/');
+  await expect(page.getByTestId('setup-message')).toContainText('to get started');
   await page.getByTestId('setup-api-key').fill(E2E_API_KEY);
   await page.getByTestId('setup-save').click();
   await expect(page.getByTestId('topbar-spend')).toBeVisible();
