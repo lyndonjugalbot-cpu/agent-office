@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { api } from './api';
 import { AgentPanel } from './panels/AgentPanel';
+import { ApprovalsList } from './panels/ApprovalsList';
 import { ReconnectingBanner } from './panels/ReconnectingBanner';
 import { HiringScreen } from './panels/HiringScreen';
 import { SettingsPanel } from './panels/SettingsPanel';
@@ -68,6 +69,8 @@ export function App() {
               <ProjectsScreen />
             ) : screen === 'settings' ? (
               <SettingsPanel />
+            ) : screen === 'approvals' ? (
+              <ApprovalsList />
             ) : (
               // Task 17 adds the 3D office here.
               <>
