@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
 
 export const E2E_API_KEY = 'sk-test-e2e-000000000000';
 
@@ -14,10 +14,12 @@ export async function setup(page: Page): Promise<void> {
   await expect(page.getByTestId('topbar-spend')).toBeVisible();
 }
 
+const API_HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
+
 /** Hires an agent through the API (nickname defaults to the persona name) and returns its id. */
-export async function hire(page: Page, slug: string): Promise<number> {
-  const headers = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
-  const res = await page.request.post('/api/team', { headers, data: { slug } });
+export async function hire(from: Page | APIRequestContext, slug: string): Promise<number> {
+  const request = 'request' in from ? from.request : from;
+  const res = await request.post('/api/team', { headers: API_HEADERS, data: { slug } });
   expect(res.ok()).toBeTruthy();
   return (await res.json()).id as number;
 }
