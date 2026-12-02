@@ -8,7 +8,7 @@ export const backoffMs = (attempt: number): number => Math.min(MIN_DELAY_MS * 2 
 
 /**
  * Connects to /ws and keeps reconnecting with backoff. `onOpen` fires on every (re)open (the caller refetches
- * state then); `onClose` fires when an open socket drops. Returns a function that stops everything.
+ * state then); `onClose` fires whenever the connection is lost or an attempt to connect fails (so it can fire repeatedly while the server is down). Returns a function that stops everything.
  */
 export function connectLive(h: { onEvent(e: ServerEvent): void; onOpen(): void; onClose(): void }): () => void {
   let socket: WebSocket | null = null;
@@ -40,14 +40,17 @@ export function connectLive(h: { onEvent(e: ServerEvent): void; onOpen(): void; 
     };
   };
 
+  const hookWindow = window as unknown as { __agentOfficeDropLive?: () => void };
+  const hook = (): void => socket?.close();
   if (import.meta.env.DEV) {
     // Test hook: lets the e2e tests drop the connection and watch it recover.
-    (window as unknown as { __agentOfficeDropLive?: () => void }).__agentOfficeDropLive = () => socket?.close();
+    hookWindow.__agentOfficeDropLive = hook;
   }
 
   open();
   return () => {
     stopped = true;
+    if (hookWindow.__agentOfficeDropLive === hook) delete hookWindow.__agentOfficeDropLive;
     clearTimeout(timer);
     socket?.close();
   };
