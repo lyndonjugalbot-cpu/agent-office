@@ -1,23 +1,14 @@
-import { ACTIVITY_PAGE, type Approval, type TaskEvent } from '@agent-office/shared';
+import { ACTIVITY_PAGE, type Approval, type Task, type TaskEvent } from '@agent-office/shared';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 import { ApprovalCard } from './ApprovalCard';
+import { eventLine, mergeApprovals } from './activity';
 import { taskControls } from './controls';
 import { statusLabel } from './status';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 const NO_EVENTS: TaskEvent[] = [];
-
-/** The one-line text of a timeline entry; `finished` shows the outcome, cost and turns. */
-export function eventLine(e: TaskEvent): string {
-  if (e.kind !== 'finished') return e.summary;
-  const d = (e.detail ?? {}) as { costUsd?: unknown; numTurns?: unknown; subtype?: unknown };
-  const head = d.subtype === 'success' || d.subtype === undefined ? 'Done' : e.summary;
-  const cost = typeof d.costUsd === 'number' ? ` · $${d.costUsd.toFixed(2)}` : '';
-  const turns = typeof d.numTurns === 'number' ? ` · ${d.numTurns} ${d.numTurns === 1 ? 'turn' : 'turns'}` : '';
-  return `${head}${cost}${turns}`;
-}
 
 /** A task's timeline (newest page, then live events), its approval cards and its controls. Remount per task. */
 export function ActivityTab({ taskId }: { taskId: number | null }) {
@@ -26,12 +17,16 @@ export function ActivityTab({ taskId }: { taskId: number | null }) {
 }
 
 function TaskActivity({ taskId }: { taskId: number }) {
-  const task = useOffice((s) => s.snapshot!.tasks.find((t) => t.id === taskId));
+  // The snapshot only keeps recent tasks, so an older task comes from the task view; the snapshot row wins when present (live).
+  const snapshotTask = useOffice((s) => s.snapshot!.tasks.find((t) => t.id === taskId));
+  const connected = useOffice((s) => s.connected);
   const pending = useOffice((s) => s.snapshot!.approvals);
   const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const events = useOffice((s) => s.events[taskId]) ?? NO_EVENTS;
   const addEvents = useOffice((s) => s.addEvents);
+  const [fetchedTask, setFetchedTask] = useState<Task | null>(null);
   const [fetched, setFetched] = useState<Approval[]>([]);
+  const [earlierBusy, setEarlierBusy] = useState(false);
   const [hasEarlier, setHasEarlier] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reply, setReply] = useState('');
@@ -40,7 +35,8 @@ function TaskActivity({ taskId }: { taskId: number }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const firstLoad = useRef(true);
 
-  // Reload the task when an approval event arrives, so decided approvals show their outcome.
+  // Reload the task when an approval event arrives (decided approvals show their outcome) and whenever the live
+  // connection (re)opens: events sent while it was down are missed, and the merge by seq makes the refetch safe.
   const approvalEvents = events.filter((e) => e.kind === 'approval').length;
   useEffect(() => {
     let current = true;
@@ -48,6 +44,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
       (view) => {
         if (!current) return;
         addEvents(taskId, view.events);
+        setFetchedTask(view.task);
         setFetched(view.approvals);
         if (firstLoad.current) setHasEarlier(view.events.length >= ACTIVITY_PAGE);
         firstLoad.current = false;
@@ -58,15 +55,19 @@ function TaskActivity({ taskId }: { taskId: number }) {
     return () => {
       current = false;
     };
-  }, [taskId, approvalEvents, addEvents]);
+  }, [taskId, approvalEvents, connected, addEvents]);
 
   const showEarlier = async (): Promise<void> => {
+    if (earlierBusy) return;
+    setEarlierBusy(true);
     try {
       const view = await api.task(taskId, events[0]?.seq);
       addEvents(taskId, view.events);
       setHasEarlier(view.events.length >= ACTIVITY_PAGE);
     } catch (e) {
       setLoadError(errText(e, 'Could not load earlier activity'));
+    } finally {
+      setEarlierBusy(false);
     }
   };
 
@@ -84,13 +85,10 @@ function TaskActivity({ taskId }: { taskId: number }) {
     }
   };
 
-  if (!task) return <p className="text-sm text-slate-400">This task is no longer available.</p>;
+  const task = snapshotTask ?? fetchedTask;
+  if (!task) return <p className="text-sm text-slate-400">Loading the task…</p>;
 
-  // Pending ones come from the live snapshot; decided ones from the task view (a pending row there that the
-  // snapshot no longer lists was just decided, and shows once the view reloads).
-  const live = new Map(pending.filter((a) => a.taskId === taskId).map((a) => [a.id, a]));
-  const cards = [...fetched.filter((a) => a.status !== 'pending' || live.has(a.id)).map((a) => live.get(a.id) ?? a),
-    ...[...live.values()].filter((a) => !fetched.some((f) => f.id === a.id))].sort((a, b) => a.id - b.id);
+  const cards = mergeApprovals(fetched, pending.filter((a) => a.taskId === taskId));
 
   const c = taskControls(task.status);
   const btn = 'rounded bg-slate-700 px-3 py-1 text-sm hover:bg-slate-600 disabled:opacity-50';
@@ -117,7 +115,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
       )}
       {actionError && <p role="alert" className="text-red-400">{actionError}</p>}
       {loadError && <p role="alert" className="text-red-400">{loadError}</p>}
-      {hasEarlier && <button data-testid="activity-earlier" className={btn} onClick={() => void showEarlier()}>Show earlier</button>}
+      {hasEarlier && <button data-testid="activity-earlier" disabled={earlierBusy} className={btn} onClick={() => void showEarlier()}>Show earlier</button>}
       <ul className="space-y-1">
         {events.map((e) => (
           <li key={e.seq} data-testid="activity-line" data-kind={e.kind}

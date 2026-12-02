@@ -7,8 +7,10 @@ import { useOffice } from '../state/store';
 export function TaskTab({ agent, onCreated }: { agent: HiredAgent; onCreated: (taskId: number) => void }) {
   const projects = useOffice((s) => s.snapshot!.projects);
   const selectedProjectId = useOffice((s) => s.selectedProjectId);
+  const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const setScreen = useOffice((s) => s.setScreen);
   const [projectId, setProjectId] = useState<number | null>(selectedProjectId);
+  const [budget, setBudget] = useState(String(defaultBudget));
   const [instructions, setInstructions] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -20,7 +22,7 @@ export function TaskTab({ agent, onCreated }: { agent: HiredAgent; onCreated: (t
     setBusy(true);
     setError(null);
     try {
-      const task = await api.createTask({ agentId: agent.id, projectId: chosen.id, instructions: instructions.trim() });
+      const task = await api.createTask({ agentId: agent.id, projectId: chosen.id, instructions: instructions.trim(), budgetUsd: Number(budget) });
       setInstructions('');
       onCreated(task.id);
     } catch (err) {
@@ -48,6 +50,10 @@ export function TaskTab({ agent, onCreated }: { agent: HiredAgent; onCreated: (t
       </label>
       <label className="block">What should {agent.nickname} do?
         <textarea data-testid="task-instructions" required rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)}
+          className="mt-1 w-full rounded bg-slate-800 px-2 py-1" />
+      </label>
+      <label className="block">Budget for this task (USD)
+        <input data-testid="task-budget" type="number" min="0.1" max="100" step="0.1" required value={budget} onChange={(e) => setBudget(e.target.value)}
           className="mt-1 w-full rounded bg-slate-800 px-2 py-1" />
       </label>
       {error && <p role="alert" className="text-red-400">{error}</p>}

@@ -1,5 +1,5 @@
 import { MODELS, type HiredAgent, type Model } from '@agent-office/shared';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 
@@ -14,6 +14,19 @@ export function ProfileTab({ agent }: { agent: HiredAgent }) {
   const [error, setError] = useState<string | null>(null);
   const [patch, setPatch] = useState<string | null>(null);
   const [personaError, setPersonaError] = useState<string | null>(null);
+  const [personaText, setPersonaText] = useState<string | null>(null);
+
+  // The hired persona (the saved snapshot), read-only. If the roster no longer has it the endpoint fails and only the slug shows.
+  useEffect(() => {
+    let current = true;
+    api.personaDiff(agent.id).then(
+      (d) => current && setPersonaText(d.current),
+      () => current && setPersonaText(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [agent.id, agent.personaHash]);
 
   const save = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
@@ -60,6 +73,15 @@ export function ProfileTab({ agent }: { agent: HiredAgent }) {
   const field = 'mt-1 w-full rounded bg-slate-800 px-2 py-1';
   return (
     <div className="space-y-4 text-sm">
+      <div className="space-y-1">
+        <p>Persona: <span data-testid="profile-persona-slug" className="font-mono text-xs text-slate-300">{agent.rosterSlug}</span></p>
+        {personaText !== null && (
+          <details>
+            <summary className="cursor-pointer text-xs text-slate-400">Hired persona (read-only)</summary>
+            <pre data-testid="profile-persona-text" className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-slate-950 p-2 text-xs">{personaText}</pre>
+          </details>
+        )}
+      </div>
       {agent.personaUpdateAvailable && (
         <div className="space-y-2 rounded border border-sky-700 p-2">
           <p>Update available for this persona.</p>

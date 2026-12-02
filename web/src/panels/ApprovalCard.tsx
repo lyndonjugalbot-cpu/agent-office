@@ -6,6 +6,8 @@ import { api, ApiError } from '../api';
 export function ApprovalCard({ approval }: { approval: Approval }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  // After a successful answer the buttons stay off until the live event replaces this card.
+  const [decided, setDecided] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = approval.status === 'pending';
 
@@ -14,6 +16,7 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
     setError(null);
     try {
       await api.decide(approval.id, { decision, ...(decision === 'deny' && note.trim() ? { note: note.trim() } : {}) });
+      setDecided(true);
     } catch (e) {
       // A 409 means someone else answered first; the live event will clear this card.
       setError(e instanceof ApiError && e.status === 409 ? 'Already decided' : e instanceof Error ? e.message : 'Could not send the answer');
@@ -36,14 +39,14 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
           <input data-testid={`deny-note-${id}`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note for the agent (optional)"
             className="w-full rounded bg-slate-800 px-2 py-1" />
           <div className="flex gap-2">
-            <button data-testid={`approve-${id}`} disabled={busy} className="rounded bg-emerald-600 px-3 py-1 disabled:opacity-50"
+            <button data-testid={`approve-${id}`} disabled={busy || decided} className="rounded bg-emerald-600 px-3 py-1 disabled:opacity-50"
               onClick={() => void decide('approve')}>Approve</button>
-            <button data-testid={`deny-${id}`} disabled={busy} className="rounded bg-red-700 px-3 py-1 disabled:opacity-50"
+            <button data-testid={`deny-${id}`} disabled={busy || decided} className="rounded bg-red-700 px-3 py-1 disabled:opacity-50"
               onClick={() => void decide('deny')}>Deny</button>
           </div>
         </div>
       ) : (
-        <p data-testid={`approval-status-${id}`} className="text-xs text-slate-300">
+        <p data-testid={`approval-outcome-${id}`} className="text-xs text-slate-300">
           {approval.status === 'approved' ? 'Approved' : approval.status === 'denied' ? 'Denied' : 'Cancelled'}
           {approval.note ? `: ${approval.note}` : ''}
         </p>

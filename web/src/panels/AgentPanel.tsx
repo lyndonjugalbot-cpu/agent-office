@@ -21,7 +21,8 @@ function Panel({ agentId }: { agentId: number }) {
   const agent = useOffice((s) => s.snapshot!.team.find((a) => a.id === agentId))!;
   const tasks = useOffice((s) => s.snapshot!.tasks);
   const selectAgent = useOffice((s) => s.selectAgent);
-  const [tab, setTab] = useState<Tab>('task');
+  // A task waiting for the owner opens on its Activity tab, where the approval is.
+  const [tab, setTab] = useState<Tab>(() => (tasks.some((t) => t.agentId === agentId && t.status === 'waiting_for_you') ? 'activity' : 'task'));
   const [picked, setPicked] = useState<number | null>(null);
   // Until a task is picked, show the agent's current one, else its newest.
   const mine = tasks.filter((t) => t.agentId === agentId);
