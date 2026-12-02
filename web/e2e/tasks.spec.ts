@@ -90,6 +90,44 @@ test('reply to a finished task', async ({ page }) => {
   await expect(panel.getByTestId('activity-line').filter({ hasText: /^Done · \$/ })).toHaveCount(2);
 });
 
+test('an old task outside the snapshot shows its live status after a reply ends it again', async ({ page }) => {
+  test.setTimeout(90_000);
+  const headers = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
+  const taskView = async (id: number) => (await (await page.request.get(`/api/tasks/${id}`)).json()).task as { status: string; costUsd: number };
+  await setup(page);
+  const agentId = await hire(page, SLUG);
+  const projectId = await createProject(page, `Old ${Date.now()}`);
+  const create = async (agent: number, instructions: string): Promise<number> => {
+    const res = await page.request.post('/api/tasks', { headers, data: { agentId: agent, projectId, instructions } });
+    expect(res.ok()).toBeTruthy();
+    return (await res.json()).id as number;
+  };
+  const old = await create(agentId, 'Old job [e2e:quick]');
+  await expect.poll(async () => (await taskView(old)).status).toBe('done');
+  // The snapshot keeps only the 50 newest finished tasks: push this one out with quick tasks for three other agents.
+  const fillers = [await hire(page, SLUG), await hire(page, SLUG), await hire(page, SLUG)];
+  const filled: number[] = [];
+  for (let i = 0; i < 51; i++) filled.push(await create(fillers[i % 3]!, `Filler ${i} [e2e:quick]`));
+  const inSnapshot = async (): Promise<boolean> =>
+    ((await (await page.request.get('/api/state')).json()).tasks as Array<{ id: number }>).some((t) => t.id === old);
+  await expect.poll(async () => (await taskView(filled.at(-1)!)).status, { timeout: 60_000 }).toBe('done');
+  await expect.poll(inSnapshot, { timeout: 30_000 }).toBe(false);
+
+  await page.getByTestId(`team-row-${agentId}`).click();
+  const panel = page.getByTestId('agent-panel');
+  await panel.getByTestId('tab-history').click();
+  await panel.getByTestId(`history-task-${old}`).click();
+  await expect(panel.getByTestId('task-status')).toHaveText('Done');
+  // The reply fails at once, so the task ends failed and leaves the snapshot again.
+  await panel.getByTestId('reply-text').fill('Now break E2E-FAIL');
+  await panel.getByTestId('reply-submit').click();
+  await expect.poll(async () => (await taskView(old)).status).toBe('failed');
+  await expect.poll(inSnapshot).toBe(false);
+  // The tab keeps the last live row it saw, not the view it loaded first (which said Done).
+  await expect(panel.getByTestId('task-status')).toHaveText('Failed');
+  await expect(panel.getByTestId('task-resume')).toBeVisible();
+});
+
 test('approvals list decides an approval without opening the agent', async ({ page }) => {
   const { agentId } = await startTask(page, 'Write notes E2E-INSTALL');
   const panel = page.getByTestId('agent-panel');

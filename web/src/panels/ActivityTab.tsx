@@ -17,7 +17,8 @@ export function ActivityTab({ taskId }: { taskId: number | null }) {
 }
 
 function TaskActivity({ taskId }: { taskId: number }) {
-  // The snapshot only keeps recent tasks, so an older task comes from the task view; the snapshot row wins when present (live).
+  // The snapshot only keeps recent tasks, so an older task comes from the task view (or the last live row seen); the
+  // snapshot row wins when present (live).
   const snapshotTask = useOffice((s) => s.snapshot!.tasks.find((t) => t.id === taskId));
   const connected = useOffice((s) => s.connected);
   const pending = useOffice((s) => s.snapshot!.approvals);
@@ -89,6 +90,11 @@ function TaskActivity({ taskId }: { taskId: number }) {
     }
   };
 
+  // A task outside the snapshot window comes back into it while it runs (a reply, a resume) and leaves again when it
+  // ends; keep the last live row seen, so the tab does not fall back to the view it loaded first.
+  useEffect(() => {
+    if (snapshotTask) setFetchedTask(snapshotTask);
+  }, [snapshotTask]);
   const task = snapshotTask ?? fetchedTask;
   // Opening a failed, over-budget or interrupted task clears its red marker in the office.
   const alert = !!task && ALERT_STATUSES.includes(task.status);
