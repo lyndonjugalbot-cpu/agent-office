@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { api } from './api';
+import { AgentPanel } from './panels/AgentPanel';
 import { ReconnectingBanner } from './panels/ReconnectingBanner';
 import { HiringScreen } from './panels/HiringScreen';
 import { SettingsPanel } from './panels/SettingsPanel';
@@ -69,7 +70,10 @@ export function App() {
               <SettingsPanel />
             ) : (
               // Task 17 adds the 3D office here.
-              <main className="flex-1" />
+              <>
+                <main className="flex-1" />
+                <AgentPanel />
+              </>
             )}
           </div>
         </div>

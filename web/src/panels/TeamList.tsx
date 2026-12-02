@@ -6,6 +6,7 @@ export function TeamList() {
   const snapshot = useOffice((s) => s.snapshot)!;
   const selectedAgentId = useOffice((s) => s.selectedAgentId);
   const selectAgent = useOffice((s) => s.selectAgent);
+  const setScreen = useOffice((s) => s.setScreen);
   const team = snapshot.team.filter((a) => a.firedAt === null);
 
   return (
@@ -20,7 +21,10 @@ export function TeamList() {
             key={a.id}
             data-testid={`team-row-${a.id}`}
             data-status={status}
-            onClick={() => selectAgent(a.id)}
+            onClick={() => {
+              selectAgent(a.id);
+              setScreen('office');
+            }}
             className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-slate-800 ${selectedAgentId === a.id ? 'bg-slate-800' : ''}`}
           >
             <span style={{ color: a.color }}>{a.emoji}</span>
