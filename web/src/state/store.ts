@@ -1,8 +1,7 @@
 import type { ServerEvent, StateSnapshot, TaskEvent } from '@agent-office/shared';
 import { create } from 'zustand';
-import type { SeenAlerts } from '../office3d/visual';
 import { initialState, mergeEvents, reduce, type OfficeState, type Screen } from './reduce';
-import { loadSeen, saveSeen } from './seen';
+import { loadSeen, saveSeen, type SeenAlerts } from './seen';
 
 interface OfficeActions {
   setSnapshot(snapshot: StateSnapshot): void;

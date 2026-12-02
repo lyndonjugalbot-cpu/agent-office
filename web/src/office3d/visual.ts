@@ -1,11 +1,6 @@
-import { DONE_TICK_MS, type Task, type TaskStatus } from '@agent-office/shared';
-import { currentAction, statusTask, type AgentStatus } from '../panels/status';
-
-/** Statuses that show a red marker until the owner opens the task. */
-export const ALERT_STATUSES: TaskStatus[] = ['failed', 'budget_reached', 'interrupted'];
-
-/** Task id → the task's finishedAt when the owner last opened it while it showed a red marker. */
-export type SeenAlerts = Record<number, string>;
+import { DONE_TICK_MS, type Task } from '@agent-office/shared';
+import { ALERT_STATUSES, currentAction, statusTask, type AgentStatus } from '../panels/status';
+import type { SeenAlerts } from '../state/seen';
 
 export interface AgentVisual {
   status: AgentStatus;

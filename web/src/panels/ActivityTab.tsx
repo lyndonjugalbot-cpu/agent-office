@@ -4,9 +4,8 @@ import { api } from '../api';
 import { useOffice } from '../state/store';
 import { ApprovalCard } from './ApprovalCard';
 import { eventLine, mergeApprovals } from './activity';
-import { ALERT_STATUSES } from '../office3d/visual';
 import { taskControls } from './controls';
-import { statusLabel } from './status';
+import { ALERT_STATUSES, statusLabel } from './status';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 const NO_EVENTS: TaskEvent[] = [];

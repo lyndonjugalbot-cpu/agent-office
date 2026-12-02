@@ -1,4 +1,5 @@
-import type { SeenAlerts } from '../office3d/visual';
+/** Task id → the task's finishedAt when the owner last opened it while it showed a red marker. */
+export type SeenAlerts = Record<number, string>;
 
 const KEY = 'agent-office.seen-alerts';
 

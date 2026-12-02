@@ -16,6 +16,9 @@ const LABELS: Record<AgentStatus, string> = {
 
 export const statusLabel = (s: AgentStatus): string => LABELS[s];
 
+/** Statuses that show a red marker in the office until the owner opens the task. */
+export const ALERT_STATUSES: TaskStatus[] = ['failed', 'budget_reached', 'interrupted'];
+
 /** The agent's newest task that is not done or stopped (ties on createdAt: higher id is newer), if any. */
 export function statusTask(agentId: number, tasks: Task[]): Task | null {
   let newest: Task | null = null;
