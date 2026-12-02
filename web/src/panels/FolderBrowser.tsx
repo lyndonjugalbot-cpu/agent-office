@@ -1,0 +1,56 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api';
+
+type Listing = Awaited<ReturnType<typeof api.dirs>>;
+
+/** Browses folders (directories only), starting at the home folder; "Choose this folder" picks the one being shown. */
+export function FolderBrowser({ onChoose }: { onChoose: (path: string) => void }) {
+  const [path, setPath] = useState<string | undefined>(undefined);
+  const [listing, setListing] = useState<Listing | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    api.dirs(path).then(
+      (l) => {
+        if (!current) return;
+        setListing(l);
+        setError(null);
+      },
+      (e: unknown) => current && setError(e instanceof Error ? e.message : 'Could not open that folder'),
+    );
+    return () => {
+      current = false;
+    };
+  }, [path]);
+
+  const btn = 'rounded bg-slate-700 px-2 py-1 text-xs hover:bg-slate-600';
+  return (
+    <div data-testid="folder-browser" className="space-y-2 rounded bg-slate-900 p-2">
+      <div className="flex flex-wrap gap-1">
+        {listing?.shortcuts.map((s, i) => (
+          <button key={s} type="button" data-testid={`folder-shortcut-${i}`} className={btn} onClick={() => setPath(s)}>{s}</button>
+        ))}
+      </div>
+      {listing && <p data-testid="folder-path" className="break-all text-xs text-slate-300">{listing.path}</p>}
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+      {listing && (
+        <ul className="max-h-48 overflow-y-auto text-sm">
+          {listing.parent !== null && (
+            <li><button type="button" data-testid="folder-up" className="w-full px-1 py-0.5 text-left hover:bg-slate-800"
+              onClick={() => setPath(listing.parent!)}>.. (up)</button></li>
+          )}
+          {listing.dirs.map((d) => (
+            <li key={d}>
+              <button type="button" data-testid={`folder-entry-${d}`} className="w-full px-1 py-0.5 text-left hover:bg-slate-800"
+                onClick={() => setPath(`${listing.path === '/' ? '' : listing.path}/${d}`)}>{d}</button>
+            </li>
+          ))}
+          {listing.dirs.length === 0 && <li className="px-1 text-xs text-slate-500">No folders here.</li>}
+        </ul>
+      )}
+      <button type="button" data-testid="folder-choose" disabled={!listing} className="rounded bg-sky-600 px-3 py-1 text-sm disabled:opacity-50"
+        onClick={() => listing && onChoose(listing.path)}>Choose this folder</button>
+    </div>
+  );
+}

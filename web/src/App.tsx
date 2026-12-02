@@ -3,6 +3,7 @@ import { api } from './api';
 import { ReconnectingBanner } from './panels/ReconnectingBanner';
 import { HiringScreen } from './panels/HiringScreen';
 import { SettingsPanel } from './panels/SettingsPanel';
+import { ProjectsScreen } from './panels/ProjectsScreen';
 import { SetupScreen } from './panels/SetupScreen';
 import { TeamList } from './panels/TeamList';
 import { TopBar } from './panels/TopBar';
@@ -62,10 +63,12 @@ export function App() {
             <TeamList />
             {screen === 'hiring' ? (
               <HiringScreen />
+            ) : screen === 'projects' ? (
+              <ProjectsScreen />
             ) : screen === 'settings' ? (
               <SettingsPanel />
             ) : (
-              // Tasks 16-17 add the agent panel, projects and the 3D office here.
+              // Task 17 adds the 3D office here.
               <main className="flex-1" />
             )}
           </div>

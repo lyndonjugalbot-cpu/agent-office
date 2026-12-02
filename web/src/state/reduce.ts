@@ -1,6 +1,6 @@
 import type { ServerEvent, StateSnapshot, TaskEvent } from '@agent-office/shared';
 
-export type Screen = 'office' | 'hiring' | 'projects' | 'settings';
+export type Screen = 'office' | 'hiring' | 'projects' | 'settings' | 'approvals';
 
 export interface OfficeState {
   snapshot: StateSnapshot | null;
