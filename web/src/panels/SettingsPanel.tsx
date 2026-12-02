@@ -8,7 +8,6 @@ const errText = (e: unknown, fallback: string): string => (e instanceof Error ? 
 export function SettingsPanel() {
   const snapshot = useOffice((s) => s.snapshot)!;
   const setScreen = useOffice((s) => s.setScreen);
-  const setSnapshot = useOffice((s) => s.setSnapshot);
   const [apiKey, setApiKey] = useState('');
   const [budget, setBudget] = useState(String(snapshot.settings.defaultBudgetUsd));
   const [concurrency, setConcurrency] = useState(snapshot.settings.concurrency);
@@ -29,7 +28,6 @@ export function SettingsPanel() {
         concurrency,
       });
       setApiKey('');
-      setSnapshot(await api.state());
       setSaved(true);
     } catch (err) {
       setError(errText(err, 'Could not save the settings'));
@@ -58,7 +56,7 @@ export function SettingsPanel() {
         </div>
         <form onSubmit={save} className="space-y-3">
           <label className="block">Replace API key
-            <input data-testid="settings-api-key" type="password" autoComplete="off" value={apiKey}
+            <input data-testid="settings-api-key" type="password" autoComplete="new-password" value={apiKey}
               onChange={(e) => setApiKey(e.target.value)} placeholder="Leave empty to keep the current key" className={field} />
           </label>
           <label className="block">Default budget per task (USD)

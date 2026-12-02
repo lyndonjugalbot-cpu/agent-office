@@ -26,7 +26,7 @@ export function TopBar() {
         ))}
       </select>
       <span data-testid="topbar-working">{working} working</span>
-      <span data-testid="topbar-approvals">{snapshot.approvals.length} approvals</span>
+      <span data-testid="topbar-approvals" title="Pending approvals">⚑ {snapshot.approvals.length}</span>
       <span data-testid="topbar-spend">${snapshot.todaySpendUsd.toFixed(2)}</span>
       <span className="flex-1" />
       <button data-testid="open-hiring" className={btn} onClick={() => setScreen('hiring')}>Hire</button>

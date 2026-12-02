@@ -1,5 +1,5 @@
 import { DEFAULT_MODEL, MODELS, type Model, type RosterAgent, type RosterCard } from '@agent-office/shared';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 import { RosterCardView } from './RosterCardView';
@@ -21,6 +21,8 @@ export function HiringScreen() {
   const [extra, setExtra] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const pickSeq = useRef(0);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(query.trim()), SEARCH_DEBOUNCE_MS);
@@ -43,25 +45,29 @@ export function HiringScreen() {
   }, [debounced, reload, snapshot.roster.updatedAt]);
 
   const retry = async (): Promise<void> => {
+    setRetrying(true);
     try {
       await api.updateRoster();
+      setReload((n) => n + 1);
     } catch (e) {
       setRosterError(errText(e, 'Could not update the roster'));
-      return;
+    } finally {
+      setRetrying(false);
     }
-    setReload((n) => n + 1);
   };
 
   const pick = async (card: RosterCard): Promise<void> => {
     setError(null);
+    const mine = ++pickSeq.current;
     try {
       const agent = await api.rosterAgent(card.slug);
+      if (mine !== pickSeq.current) return; // a later click owns the form
       setPicked(agent);
       setNickname(agent.name);
       setModel(DEFAULT_MODEL);
       setExtra('');
     } catch (e) {
-      setError(errText(e, 'Could not load that persona'));
+      if (mine === pickSeq.current) setError(errText(e, 'Could not load that persona'));
     }
   };
 
@@ -102,7 +108,7 @@ export function HiringScreen() {
         {unavailable && (
           <div role="alert" data-testid="roster-error" className="flex items-center gap-3 rounded bg-red-950 p-3 text-sm text-red-200">
             <span>{rosterError ?? snapshot.roster.error ?? 'The roster is unavailable.'}</span>
-            <button data-testid="roster-retry" className="rounded bg-red-800 px-3 py-1" onClick={() => void retry()}>Retry</button>
+            <button data-testid="roster-retry" disabled={retrying} className="rounded bg-red-800 px-3 py-1 disabled:opacity-50" onClick={() => void retry()}>Retry</button>
           </div>
         )}
         {groups.map(({ division, cards: list }) => (
