@@ -13,6 +13,22 @@ async function giveTask(page: Page, agentId: number, instructions: string): Prom
   return ((await res.json()) as Task).id;
 }
 
+interface CameraPose { x: number; z: number; dist: number; yaw: number; zoom: number; flying: boolean }
+
+/** The camera pose from the dev-only hook, once the office is up and any flight has landed. */
+async function settledCamera(page: Page): Promise<CameraPose> {
+  const read = () =>
+    page.evaluate(() => (window as unknown as { __agentOfficeCamera?: () => CameraPose }).__agentOfficeCamera?.() ?? null);
+  await expect.poll(async () => (await read())?.flying).toBe(false);
+  return (await read())!;
+}
+
+/** A point on the bare canvas (bottom-left corner, away from every label). */
+async function canvasCorner(page: Page): Promise<{ x: number; y: number }> {
+  const box = (await page.getByTestId('office-3d').locator('canvas').boundingBox())!;
+  return { x: box.x + 20, y: box.y + box.height - 20 };
+}
+
 /** Approves this task's pending approval so the task finishes and does not hold a concurrency slot. */
 async function approveTask(page: Page, taskId: number): Promise<void> {
   const state = (await (await page.request.get('/api/state', { headers: HEADERS })).json()) as StateSnapshot;
@@ -32,6 +48,11 @@ test('hiring creates a room and the agent shows its status', async ({ page }) =>
   try {
     await expect(page.getByTestId(`agent-tag-${id}`)).toHaveAttribute('data-status', 'waiting_for_you');
     await expect(page.getByTestId(`agent-flag-${id}`)).toBeVisible();
+    // The speech bubble shows the current action, in the focused room only.
+    await expect(page.getByTestId(`agent-bubble-${id}`)).toHaveCount(0);
+    await page.getByTestId('room-sign-engineering').click();
+    await expect(page.getByTestId(`agent-bubble-${id}`)).toBeVisible();
+    await expect(page.getByTestId(`agent-bubble-${id}`)).not.toBeEmpty();
   } finally {
     await approveTask(page, taskId);
   }
@@ -63,24 +84,90 @@ test('a failed task shows the red marker until the owner opens it', async ({ pag
   await expect(page.getByTestId(`agent-alert-${id}`)).toHaveCount(0);
 });
 
+test('a queued task shows the clock', async ({ page }) => {
+  await setup(page);
+  const original = (await (await page.request.get('/api/settings', { headers: HEADERS })).json()).concurrency as number;
+  const tasks: number[] = [];
+  try {
+    expect((await page.request.put('/api/settings', { headers: HEADERS, data: { concurrency: 1 } })).ok()).toBeTruthy();
+    const a = await hire(page, SLUG);
+    const b = await hire(page, SLUG);
+    tasks.push(await giveTask(page, a, 'Hold the slot E2E-WAIT'));
+    await expect(page.getByTestId(`agent-tag-${a}`)).toHaveAttribute('data-status', 'working');
+    tasks.push(await giveTask(page, b, 'Wait in line E2E-WAIT'));
+    await expect(page.getByTestId(`agent-tag-${b}`)).toHaveAttribute('data-status', 'queued');
+    await expect(page.getByTestId(`agent-clock-${b}`)).toBeVisible();
+  } finally {
+    for (const t of tasks.reverse()) await page.request.post(`/api/tasks/${t}/stop`, { headers: HEADERS, data: {} });
+    await page.request.put('/api/settings', { headers: HEADERS, data: { concurrency: original } });
+  }
+});
+
 test('click a room then Overview', async ({ page }) => {
   await setup(page);
   await hire(page, SLUG);
   const office = page.getByTestId('office-3d');
+  await expect(page.getByTestId('room-sign-engineering')).toBeVisible();
+  const overview = await settledCamera(page);
   await page.getByTestId('room-sign-engineering').click();
   await expect(office).toHaveAttribute('data-focused', 'engineering');
+  const room = await settledCamera(page);
+  expect(room.dist).toBeLessThan(overview.dist);
+  expect([room.x, room.z]).not.toEqual([overview.x, overview.z]);
   await expect(page.getByTestId('overview-button')).toBeVisible();
   await page.getByTestId('overview-button').click();
   await expect(office).toHaveAttribute('data-focused', '');
+  const back = await settledCamera(page);
+  expect(back.x).toBeCloseTo(overview.x);
+  expect(back.z).toBeCloseTo(overview.z);
+  expect(back.dist).toBeCloseTo(overview.dist);
+});
+
+test('Overview undoes a turn and a zoom even with no room focused', async ({ page }) => {
+  await setup(page);
+  await settledCamera(page);
+  const at = await canvasCorner(page);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 150, at.y, { steps: 5 });
+  await page.mouse.up();
+  await page.mouse.wheel(0, 300);
+  const turned = await settledCamera(page);
+  expect(turned.yaw).not.toBe(0);
+  expect(turned.zoom).toBeGreaterThan(1);
+  await page.getByTestId('overview-button').click();
+  const back = await settledCamera(page);
+  expect(back.yaw).toBe(0);
+  expect(back.zoom).toBe(1);
+});
+
+test('a drag whose button came up outside the window ends', async ({ page }) => {
+  await setup(page);
+  await settledCamera(page);
+  const at = await canvasCorner(page);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 50, at.y, { steps: 2 });
+  const before = (await settledCamera(page)).yaw;
+  expect(before).not.toBe(0);
+  // The window sees a move with no button held (the release happened outside it): the drag is over.
+  await page.evaluate(({ x, y }) => window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, buttons: 0, clientX: x, clientY: y })), {
+    x: at.x + 60, y: at.y,
+  });
+  await page.mouse.move(at.x + 200, at.y, { steps: 3 });
+  await page.mouse.up();
+  expect((await settledCamera(page)).yaw).toBe(before);
 });
 
 test('clicking an agent tag opens its panel', async ({ page }) => {
   await setup(page);
-  const id = await hire(page, SLUG);
+  const nickname = `Tagged ${Date.now()}`;
+  const res = await page.request.post('/api/team', { headers: HEADERS, data: { slug: SLUG, nickname } });
+  expect(res.ok()).toBeTruthy();
+  const id = (await res.json()).id as number;
   await page.getByTestId('room-sign-engineering').click();
   await page.getByTestId(`agent-tag-${id}`).click();
-  await expect(page.getByTestId('agent-panel')).toBeVisible();
-  await expect(page.getByTestId(`team-row-${id}`)).toHaveClass(/bg-slate-800/);
+  await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
 });
 
 test('the lobby hiring desk and project board open their screens', async ({ page }) => {
