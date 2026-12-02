@@ -47,7 +47,9 @@ Everything is stored in `~/.agent-office` (database, settings, the cloned roster
 ## How approvals work
 
 Agents work freely inside their project folder. Risky actions (anything outside the project folder,
-deletions, installs) are held as an approval: the task shows "waiting for you" until you press
+deletions, installs, publishing such as `git push`, `npm publish` or `gh` changes, `sudo` or commands
+that can't be checked automatically, and any tool without a rule of its own) are held as an
+approval: the task shows "waiting for you" until you press
 Approve or Deny in the browser. A Deny can carry a note that goes back to the agent. Some places,
 such as the app's own data folder and your Claude settings, are always off limits. The full rules
 table is in section 8 of the
