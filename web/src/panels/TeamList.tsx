@@ -1,5 +1,5 @@
 import { useOffice } from '../state/store';
-import { agentStatus, statusLabel } from './status';
+import { agentStatus, currentAction, statusLabel } from './status';
 
 /** The hired team (fired agents are hidden); clicking a row selects the agent. */
 export function TeamList() {
@@ -14,6 +14,7 @@ export function TeamList() {
       {team.length === 0 && <p className="px-1 text-sm text-slate-500">No one hired yet.</p>}
       {team.map((a) => {
         const status = agentStatus(a.id, snapshot.tasks);
+        const action = currentAction(a.id, snapshot.tasks);
         return (
           <button
             key={a.id}
@@ -23,7 +24,10 @@ export function TeamList() {
             className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-slate-800 ${selectedAgentId === a.id ? 'bg-slate-800' : ''}`}
           >
             <span style={{ color: a.color }}>{a.emoji}</span>
-            <span className="flex-1 truncate">{a.nickname}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{a.nickname}</span>
+              {action && <span data-testid={`team-action-${a.id}`} className="block truncate text-xs text-slate-500">{action}</span>}
+            </span>
             <span className="text-xs text-slate-400">{statusLabel(status)}</span>
           </button>
         );

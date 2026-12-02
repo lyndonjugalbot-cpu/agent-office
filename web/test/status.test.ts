@@ -1,6 +1,6 @@
 import type { Task } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { agentStatus, statusLabel } from '../src/panels/status';
+import { agentStatus, currentAction, statusLabel } from '../src/panels/status';
 
 const task = (id: number, agentId: number, status: Task['status'], createdAt = '2026-01-01T00:00:00Z'): Task => ({
   id, projectId: 1, agentId, instructions: 'x', status, budgetUsd: 5, costUsd: 0, sessionId: null,
@@ -8,12 +8,11 @@ const task = (id: number, agentId: number, status: Task['status'], createdAt = '
 });
 
 describe('statusLabel', () => {
-  it('maps every status to its label', () => {
-    expect(statusLabel('idle')).toBe('Idle');
-    expect(statusLabel('waiting_for_you')).toBe('Waiting for you');
-    expect(statusLabel('budget_reached')).toBe('Budget reached');
-    expect(statusLabel('queued')).toBe('Queued');
-  });
+  it.each([
+    ['idle', 'Idle'], ['queued', 'Queued'], ['working', 'Working'], ['waiting_for_you', 'Waiting for you'],
+    ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped'], ['budget_reached', 'Budget reached'],
+    ['interrupted', 'Interrupted'],
+  ] as const)('%s -> %s', (status, label) => expect(statusLabel(status)).toBe(label));
 });
 
 describe('agentStatus', () => {
@@ -27,4 +26,18 @@ describe('agentStatus', () => {
   it('breaks createdAt ties by higher id', () =>
     expect(agentStatus(1, [task(5, 1, 'queued'), task(6, 1, 'working')])).toBe('working'));
   it('ignores other agents', () => expect(agentStatus(1, [task(1, 2, 'working')])).toBe('idle'));
+});
+
+describe('currentAction', () => {
+  const act = (id: number, status: Task['status'], currentAction: string | null) => ({ ...task(id, 1, status), currentAction });
+  it('shows the status task action while working or waiting', () => {
+    expect(currentAction(1, [act(1, 'working', 'Editing a.ts')])).toBe('Editing a.ts');
+    expect(currentAction(1, [act(1, 'waiting_for_you', 'Run: ls')])).toBe('Run: ls');
+  });
+  it('is null when idle, queued or failed', () => {
+    expect(currentAction(1, [])).toBeNull();
+    expect(currentAction(1, [act(1, 'queued', 'old')])).toBeNull();
+    expect(currentAction(1, [act(1, 'failed', 'old')])).toBeNull();
+    expect(currentAction(1, [act(1, 'done', 'old')])).toBeNull();
+  });
 });
