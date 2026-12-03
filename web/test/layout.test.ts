@@ -1,6 +1,7 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { layoutOffice, tileAt, walkable } from '../src/office/layout';
+import { findPath } from '../src/office/path';
 
 const agent = (id: number, firedAt: string | null = null): HiredAgent => ({
   id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', model: 'claude-haiku-5-5',
@@ -132,5 +133,19 @@ describe('layoutOffice', () => {
     for (const s of m.spots) expect(walkable(m, s.at)).toBe(true);
     expect(walkable(m, m.entrance)).toBe(true);
     expect(walkable(m, m.coffee)).toBe(false);
+  });
+
+  it('every chair and wander spot is reachable from the entrance', () => {
+    // Five rooms (three grid rows, the top one half full) with one, four, five, eight and nine desks.
+    const sizes = [1, 4, 5, 8, 9];
+    let next = 1;
+    const deps = sizes.map((n, i) => { const ids = range(next, n); next += n; return dept(`d${i}`, i, ids); });
+    const m = layoutOffice(deps, range(1, next - 1).map((i) => agent(i)));
+    expect(m.rooms).toHaveLength(5);
+    const targets = [...m.rooms.flatMap((r) => r.desks.map((d) => d.chair)), ...m.spots.map((s) => s.at)];
+    for (const t of targets) expect(findPath(m, m.entrance, t), `${t.x},${t.y}`).not.toBeNull();
+    // And the lone room of a one-agent office.
+    const one = layoutOffice([dept('a', 0, [1])], [agent(1)]);
+    for (const t of [one.rooms[0].desks[0].chair, ...one.spots.map((s) => s.at)]) expect(findPath(one, one.entrance, t)).not.toBeNull();
   });
 });
