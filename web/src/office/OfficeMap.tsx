@@ -5,6 +5,7 @@ import {
   clampCam, frameRect, glideAt, overview, panBy, snapCam, zoomAt, type Cam, type Glide, type MapSize, type View,
 } from './camera';
 import { hitTest } from './hit';
+import { FALLBACK_COLOUR, normaliseColour } from './colour';
 import { createLabelRegistry, Labels, positionLabels } from './Labels';
 import { layoutOffice, type OfficeMap as Map2D } from './layout';
 import { lookFor } from './look';
@@ -57,10 +58,18 @@ export function OfficeView() {
   const seen = useOffice((s) => s.seenAlerts);
   const now = useTickClock(tasks);
 
-  const map = useMemo(() => layoutOffice(departments, team), [departments, team]);
+  // Roster colours may be CSS names ("cyan"); the floor tint and the clothes match need #rrggbb.
+  const depts = useMemo(
+    () => departments.map((d) => ({ ...d, color: normaliseColour(d.color, FALLBACK_COLOUR) })),
+    [departments],
+  );
+  const map = useMemo(() => layoutOffice(depts, team), [depts, team]);
   const agents = useMemo(() => new Map(team.map((a) => [a.id, a])), [team]);
-  const looks = useMemo(() => new Map(team.map((a) => [a.id, lookFor(a.id, a.color)])), [team]);
-  const colors = useMemo(() => new Map(team.map((a) => [a.id, a.color])), [team]);
+  const colors = useMemo(() => {
+    const byDivision = new Map(depts.map((d) => [d.division, d.color]));
+    return new Map(team.map((a) => [a.id, normaliseColour(a.color, byDivision.get(a.division) ?? FALLBACK_COLOUR)]));
+  }, [team, depts]);
+  const looks = useMemo(() => new Map(team.map((a) => [a.id, lookFor(a.id, colors.get(a.id)!)])), [team, colors]);
   const visuals = useMemo(() => {
     const ids = map.rooms.flatMap((r) => r.desks.map((d) => d.agentId));
     return new Map<number, AgentVisual>(ids.map((id) => [id, agentVisual(id, tasks, seen, now)]));
