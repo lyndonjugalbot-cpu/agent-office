@@ -14,9 +14,9 @@ import { drawFrame, drawStatic, loadSheets, type Sheets } from './render';
 import { TILE } from './tiles';
 import { agentVisual, nextTickExpiry, type AgentVisual } from './visual';
 import { FAST_TIMING, NORMAL_TIMING, Wander } from './wander';
+import { wheelState, wheelStep } from './wheel';
 
 const DRAG_SLOP = 4;
-const WHEEL_STEP_MS = 120;
 const MAX_DT = 100;
 
 /** The clock the done ticks are judged by: set when the tasks change and again when the next tick should go. */
@@ -191,19 +191,19 @@ export function OfficeView() {
     return () => cancelAnimationFrame(raf);
   }, [visible, wander, labels, showFps]);
 
-  // Wheel zoom: one step per 120 ms.
+  // Wheel and trackpad pinch zoom: deltas add up to whole steps (wheel.ts).
   useEffect(() => {
     const el = root.current;
     if (!el) return;
-    let lastStep = 0;
+    const state = wheelState();
     const onWheel = (e: WheelEvent): void => {
       e.preventDefault();
-      const t = performance.now();
-      if (t - lastStep < WHEEL_STEP_MS || view.current.width === 0) return;
-      lastStep = t;
+      if (view.current.width === 0) return;
+      const dir = wheelStep(state, e, performance.now());
+      if (dir === 0) return;
       landGlide();
       const r = el.getBoundingClientRect();
-      cam.current = zoomAt(cam.current, view.current, { x: e.clientX - r.left, y: e.clientY - r.top }, e.deltaY < 0 ? 1 : -1, sizeOf(live.current.map));
+      cam.current = zoomAt(cam.current, view.current, { x: e.clientX - r.left, y: e.clientY - r.top }, dir, sizeOf(live.current.map));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
