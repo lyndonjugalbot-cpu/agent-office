@@ -8,8 +8,14 @@ export type SheetId = 'indoors' | 'characters';
 // characters: 918x203 = 54 x 12 tiles; each tile is followed by a 1px gap, including the last column,
 // so the width is 54*17 rather than 54*17-1.
 export const SHEETS: Record<SheetId, { url: string; width: number; height: number; tile: 16; spacing: number }> = {
-  indoors: { url: '/assets/kenney/roguelike-indoors/roguelikeIndoor_transparent.png', width: 458, height: 305, tile: 16, spacing: 1 },
-  characters: { url: '/assets/kenney/roguelike-characters/roguelikeChar_transparent.png', width: 918, height: 203, tile: 16, spacing: 1 },
+  indoors: {
+    url: '/assets/kenney/roguelike-indoors/roguelikeIndoor_transparent.png',
+    width: 458, height: 305, tile: 16, spacing: 1,
+  },
+  characters: {
+    url: '/assets/kenney/roguelike-characters/roguelikeChar_transparent.png',
+    width: 918, height: 203, tile: 16, spacing: 1,
+  },
 };
 
 export interface SpriteRef { sheet: SheetId; col: number; row: number }
@@ -22,19 +28,11 @@ export function sheetRect(ref: SpriteRef): { sx: number; sy: number; w: 16; h: 1
 const ind = (col: number, row: number): SpriteRef => ({ sheet: 'indoors', col, row });
 const chr = (col: number, row: number): SpriteRef => ({ sheet: 'characters', col, row });
 
-export type IndoorName = 'floor' | 'floorLobby' | 'wallFace' | 'wallTop' | 'window' | 'door' | 'plant'
+export type IndoorName = 'plant'
   | 'sofaL' | 'sofaR' | 'counterL' | 'counterM' | 'counterR' | 'bookshelf';
 
-// The transparent indoors sheet has no beige wall, wood floor, window or door tiles (those only appear in
-// Kenney's sample picture), so the closest tiles are used: plank carpets for floors, plain wood panels
-// for walls, a glass mirror for the window and a dark cabinet front for the door.
+// The transparent indoors sheet has no plain wall, floor, window or door tiles, so those are CUSTOM grids.
 export const INDOOR: Record<IndoorName, SpriteRef> = {
-  floor: ind(24, 0), // orange plank floor
-  floorLobby: ind(24, 5), // green plank floor
-  wallFace: ind(24, 14), // wood panel with a light top edge
-  wallTop: ind(24, 10), // plain wood panel
-  window: ind(22, 14), // glass pane in a wood frame
-  door: ind(25, 9), // dark door front with a handle
   plant: ind(16, 0),
   sofaL: ind(4, 7), // orange-striped bench, left end
   sofaR: ind(7, 7), // orange-striped bench, right end
@@ -57,7 +55,8 @@ export const CHARACTERS: CharacterLayers = {
   bodies: [chr(0, 0), chr(0, 1), chr(0, 2), chr(0, 3)],
   // short and long cuts in brown, orange, blond and black, plus two buns
   hair: [
-    chr(19, 0), chr(20, 0), chr(23, 0), chr(24, 0), chr(19, 4), chr(20, 4), chr(23, 4), chr(24, 4), chr(20, 2), chr(24, 6),
+    chr(19, 0), chr(20, 0), chr(23, 0), chr(24, 0), chr(19, 4),
+    chr(20, 4), chr(23, 4), chr(24, 4), chr(20, 2), chr(24, 6),
   ],
   // torso pieces; colour is the dominant torso pixel colour
   clothes: [
@@ -77,7 +76,8 @@ export const CHARACTERS: CharacterLayers = {
 export interface PixelGrid { palette: Record<string, string>; rows: string[] } // 16 rows x 16 chars, '.' = transparent
 
 export type CustomName = 'deskL' | 'deskR' | 'monitorOff' | 'monitorOn' | 'monitorGlow' | 'chair' | 'waterCooler'
-  | 'coffeeMachine' | 'board' | 'iconClock' | 'iconFlag' | 'iconAlert' | 'iconTick';
+  | 'coffeeMachine' | 'board' | 'floor' | 'floorLobby'
+  | 'wallFace' | 'wallTop' | 'window' | 'door' | 'iconClock' | 'iconFlag' | 'iconAlert' | 'iconTick';
 
 // Wood colours are sampled from the indoors sheet; icon colours are fixed status colours.
 const WOOD = { d: '#8b5a33', w: '#b98a5e', l: '#d6a77a', s: '#a0714a' };
@@ -355,6 +355,135 @@ export const CUSTOM: Record<CustomName, PixelGrid> = {
       '................',
       '................',
       '................',
+    ],
+  },
+  floor: {
+    palette: { w: '#d2a778', s: '#b98b5e' },
+    rows: [
+      'ssssssssssssssss',
+      'wwwwwswwwwwwwwww',
+      'wwwwwswwwwwwwwww',
+      'wwwwwswwwwwwwwww',
+      'wwwwwswwwwwwwwww',
+      'wwwwwswwwwwwwwww',
+      'wwwwwswwwwwwwwww',
+      'wwwwwswwwwwwwwww',
+      'ssssssssssssssss',
+      'wwwwwwwwwwwwwsww',
+      'wwwwwwwwwwwwwsww',
+      'wwwwwwwwwwwwwsww',
+      'wwwwwwwwwwwwwsww',
+      'wwwwwwwwwwwwwsww',
+      'wwwwwwwwwwwwwsww',
+      'wwwwwwwwwwwwwsww',
+    ],
+  },
+  floorLobby: {
+    palette: { a: '#c2c2c2', b: '#a9a9a9' },
+    rows: [
+      'aaaaaaaabbbbbbbb',
+      'aaaaaaaabbbbbbbb',
+      'aaaaaaaabbbbbbbb',
+      'aaaaaaaabbbbbbbb',
+      'aaaaaaaabbbbbbbb',
+      'aaaaaaaabbbbbbbb',
+      'aaaaaaaabbbbbbbb',
+      'aaaaaaaabbbbbbbb',
+      'bbbbbbbbaaaaaaaa',
+      'bbbbbbbbaaaaaaaa',
+      'bbbbbbbbaaaaaaaa',
+      'bbbbbbbbaaaaaaaa',
+      'bbbbbbbbaaaaaaaa',
+      'bbbbbbbbaaaaaaaa',
+      'bbbbbbbbaaaaaaaa',
+      'bbbbbbbbaaaaaaaa',
+    ],
+  },
+  wallFace: {
+    palette: { t: '#d6a77a', l: '#b98b5e', m: '#8f673f', d: '#a07548', v: '#8f673f', k: '#6b4a2c' },
+    rows: [
+      'tttttttttttttttt',
+      'llllllllllllllll',
+      'mmmmmmmmmmmmmmmm',
+      'vdddddddvddddddd',
+      'vdddddddvddddddd',
+      'vdddddddvddddddd',
+      'vdddddddvddddddd',
+      'vdddddddvddddddd',
+      'vdddddddvddddddd',
+      'vdddddddvddddddd',
+      'vdddddddvddddddd',
+      'vdddddddvddddddd',
+      'vdddddddvddddddd',
+      'vdddddddvddddddd',
+      'kkkkkkkkkkkkkkkk',
+      'kkkkkkkkkkkkkkkk',
+    ],
+  },
+  wallTop: {
+    palette: { e: '#4a321e', n: '#6b4a2c' },
+    rows: [
+      'eeeeeeeeeeeeeeee',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'ennnnnnnnnnnnnne',
+      'eeeeeeeeeeeeeeee',
+    ],
+  },
+  window: {
+    palette: {
+      t: '#d6a77a', l: '#b98b5e', m: '#8f673f', d: '#a07548', v: '#8f673f', k: '#6b4a2c',
+      f: '#e6c9a0', g: '#9ed8f5', h: '#ffffff',
+    },
+    rows: [
+      'tttttttttttttttt',
+      'llllllllllllllll',
+      'mmffffffffffffmm',
+      'vdfggggffggggfdd',
+      'vdfghhgffghggfdd',
+      'vdfghggffghggfdd',
+      'vdfggggffggggfdd',
+      'vdffffffffffffdd',
+      'vdffffffffffffdd',
+      'vdfggggffggggfdd',
+      'vdfghggffggggfdd',
+      'vdfggggffggggfdd',
+      'vdfggggffggggfdd',
+      'vdffffffffffffdd',
+      'kkkkkkkkkkkkkkkk',
+      'kkkkkkkkkkkkkkkk',
+    ],
+  },
+  door: {
+    palette: { f: '#6b4a2c', o: '#3f2b1a', w: '#b98b5e', u: '#a07548', h: '#fde68a', l: '#d6a77a' },
+    rows: [
+      '................',
+      '..ffffffffffff..',
+      '..fwwwwwwwwwwf..',
+      '..fwuuuuuuuuwf..',
+      '..fwuuuuuuuuwf..',
+      '..fwuuuuuuuuwf..',
+      '..fwuuuuuuuuwf..',
+      '..fwuuuuuuuuwf..',
+      '..fwwwwwwwhwwf..',
+      '..fwuuuuuuuuwf..',
+      '..fwuuuuuuuuwf..',
+      '..fwuuuuuuuuwf..',
+      '..fwuuuuuuuuwf..',
+      '..fwwwwwwwwwwf..',
+      '..llllllllllll..',
+      '..llllllllllll..',
     ],
   },
 };
