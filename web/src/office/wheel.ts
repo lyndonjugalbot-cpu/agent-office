@@ -1,10 +1,11 @@
 /**
- * Turns wheel events into zoom steps. A mouse wheel notch (about 100 px) is one step; a trackpad's many small
- * deltas, and the inertia after a flick, add up to a step only every WHEEL_STEP_PX. A pinch (ctrlKey) is finer.
+ * Turns wheel events into zoom steps. The first event of a gesture (after a WHEEL_IDLE_MS pause) is a step at once,
+ * whatever its size: a slow mouse-wheel notch can be as small as 4 px. After that, a trackpad's many small deltas,
+ * and the inertia after a flick, add up to a step only every WHEEL_STEP_PX. A pinch (ctrlKey) is finer.
  */
 export const WHEEL_STEP_PX = 80;
 export const PINCH_STEP_PX = 10;
-/** A pause this long starts a new gesture: what was added up so far is dropped. */
+/** A pause this long starts a new gesture: its first event steps, and what was added up so far is dropped. */
 export const WHEEL_IDLE_MS = 150;
 /** At most one step this often, however fast the deltas come. */
 export const WHEEL_STEP_MS = 120;
@@ -22,9 +23,16 @@ export function wheelStep(s: WheelState, e: WheelInput, now: number): 1 | -1 | 0
   // A horizontal swipe or shift+wheel has no vertical part: not a zoom.
   if (e.deltaY === 0 || !Number.isFinite(e.deltaY)) return 0;
   const dy = e.deltaY * (PX_PER_MODE[e.deltaMode] ?? 1);
-  // A new gesture, or a turn the other way, starts from nothing.
-  if (now - s.lastEvent > WHEEL_IDLE_MS || Math.sign(dy) !== Math.sign(s.acc)) s.acc = 0;
+  const fresh = now - s.lastEvent >= WHEEL_IDLE_MS;
   s.lastEvent = now;
+  if (fresh) {
+    // A new gesture steps at once (the pause is longer than WHEEL_STEP_MS, so the rate limit holds).
+    s.acc = 0;
+    s.lastStep = now;
+    return dy < 0 ? 1 : -1;
+  }
+  // A turn the other way starts adding up from nothing.
+  if (Math.sign(dy) !== Math.sign(s.acc)) s.acc = 0;
   const threshold = e.ctrlKey ? PINCH_STEP_PX : WHEEL_STEP_PX;
   s.acc += dy;
   if (Math.abs(s.acc) < threshold) return 0;
