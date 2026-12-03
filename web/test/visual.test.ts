@@ -1,6 +1,6 @@
 import { DONE_TICK_MS, type Task } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { agentVisual, nextTickExpiry } from '../src/office3d/visual';
+import { agentVisual, nextTickExpiry } from '../src/office/visual';
 
 const T0 = Date.parse('2026-01-01T00:00:00Z');
 const iso = (ms: number): string => new Date(T0 + ms).toISOString();

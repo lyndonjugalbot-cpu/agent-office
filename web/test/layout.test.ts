@@ -1,8 +1,7 @@
-import { DESKS_PER_ROW, ROOMS_PER_ROW, type Department, type HiredAgent } from '@agent-office/shared';
+import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import {
-  BASE_DEPTH, DESK_SPACING, LOBBY_DEPTH, ROOM_GAP, ROOM_WIDTH, ROW_DEPTH, layoutOffice, type Rect,
-} from '../src/office3d/layout';
+import { layoutOffice, tileAt, walkable } from '../src/office/layout';
+import { findPath } from '../src/office/path';
 
 const agent = (id: number, firedAt: string | null = null): HiredAgent => ({
   id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', model: 'claude-haiku-5-5',
@@ -10,102 +9,143 @@ const agent = (id: number, firedAt: string | null = null): HiredAgent => ({
   personaUpdateAvailable: false,
 });
 const range = (from: number, n: number): number[] => Array.from({ length: n }, (_, i) => from + i);
-/** A department whose agents are ids `first .. first + count - 1`. */
-const dep = (division: string, order: number, count: number, first = 1): Department => ({
-  division, label: division.toUpperCase(), color: '#123456', order, agentIds: range(first, count),
+const dept = (division: string, order: number, ids: number[]): Department => ({
+  division, label: division.toUpperCase(), color: '#123456', order, agentIds: ids,
 });
-const agents = range(1, 50).map((id) => agent(id));
-const threeDeps = [dep('a', 0, 1, 1), dep('b', 1, 1, 2), dep('c', 2, 1, 3)];
-const contains = (outer: Rect, inner: Rect): boolean =>
-  inner.x >= outer.x && inner.z >= outer.z && inner.x + inner.width <= outer.x + outer.width && inner.z + inner.depth <= outer.z + outer.depth;
-const LOBBY_WIDTH = ROOMS_PER_ROW * ROOM_WIDTH + (ROOMS_PER_ROW - 1) * ROOM_GAP;
 
 describe('layoutOffice', () => {
-  it('puts the lobby at the front, as wide as a grid row', () =>
-    expect(layoutOffice([], []).lobby).toEqual({ x: 0, z: 0, width: LOBBY_WIDTH, depth: LOBBY_DEPTH }));
-
-  it('an empty office is the lobby only', () => {
-    const l = layoutOffice([], agents);
-    expect(l.rooms).toEqual([]);
-    expect(l.bounds).toEqual(l.lobby);
+  it('one room, one agent: exact geometry', () => {
+    const m = layoutOffice([dept('engineering', 0, [1])], [agent(1)]);
+    expect([m.width, m.height]).toEqual([33, 18]);
+    expect(m.rooms[0].rect).toEqual({ x: 0, y: 0, w: 15, h: 9 });
+    expect(m.rooms[0].inner).toEqual({ x: 1, y: 1, w: 13, h: 7 });
+    expect(m.rooms[0].desks[0]).toEqual({ agentId: 1, deskIndex: 0, desk: { x: 2, y: 3, w: 2, h: 1 }, chair: { x: 2, y: 4 } });
+    expect(m.rooms[0].door).toEqual({ x: 14, y: 7 });
+    expect(m.rooms[0].windows).toEqual([{ x: 1, y: 2 }, { x: 13, y: 2 }]);
+    expect(m.entrance).toEqual({ x: 16, y: 17 });
+    expect(m.hiringDesk).toEqual({ x: 4, y: 11, w: 3, h: 1 });
+    expect(m.projectBoard).toEqual({ x: 26, y: 11, w: 3, h: 1 });
+    expect(m.coffee).toEqual({ x: 2, y: 14 });
+    expect(m.water).toEqual({ x: 30, y: 14 });
+    expect(m.sofas).toEqual([{ x: 8, y: 15, w: 2, h: 1 }, { x: 23, y: 15, w: 2, h: 1 }]);
+    expect(m.plants).toEqual([{ x: 1, y: 9 }, { x: 31, y: 9 }]);
+    expect(m.corridor).toEqual({ x: 15, y: 1, w: 3, h: 7 });
+    expect(m.tiles).toHaveLength(33 * 18);
+    expect(tileAt(m, { x: 16, y: 8 })).toBe('floor'); // corridor opening into the lobby
+    expect(tileAt(m, { x: 14, y: 8 })).toBe('wall');
+    expect(tileAt(m, { x: 16, y: 17 })).toBe('door');
+    expect(tileAt(m, { x: 14, y: 7 })).toBe('door');
+    expect(tileAt(m, { x: 3, y: 3 })).toBe('desk');
+    expect(tileAt(m, { x: 2, y: 4 })).toBe('chair');
+    expect(tileAt(m, { x: 5, y: 1 })).toBe('backWall');
+    expect(tileAt(m, { x: 5, y: 6 })).toBe('floor');
+    expect(tileAt(m, { x: 20, y: 3 })).toBe('void'); // no right room
+    expect(tileAt(m, { x: 18, y: 3 })).toBe('wall');
+    expect(tileAt(m, { x: -1, y: 0 })).toBe('void');
+    expect(tileAt(m, { x: 33, y: 0 })).toBe('void');
+    expect(tileAt(m, m.hiringDesk)).toBe('furniture');
+    expect(tileAt(m, { x: 0, y: 12 })).toBe('wall'); // lobby side walls
+    expect(tileAt(m, { x: 32, y: 12 })).toBe('wall');
+    expect(tileAt(m, { x: 1, y: 12 })).toBe('floor');
   });
 
-  it('two departments sit side by side', () => {
-    const l = layoutOffice([dep('a', 0, 1, 1), dep('b', 1, 1, 2)], agents);
-    expect(l.rooms[0].rect.z).toBe(l.rooms[1].rect.z);
-    expect(l.rooms[0].rect.x).toBe(0);
-    expect(l.rooms[1].rect.x).toBe(ROOM_WIDTH + ROOM_GAP);
+  it('rooms follow division order, left then right, row by row', () => {
+    const m = layoutOffice(
+      [dept('c', 2, [3]), dept('a', 0, [1]), dept('b', 1, [2])],
+      [agent(1), agent(2), agent(3)],
+    );
+    expect(m.rooms.map((r) => r.division)).toEqual(['a', 'b', 'c']);
+    expect(m.rooms[0].rect.x).toBe(0);
+    expect(m.rooms[1].rect.x).toBe(18);
+    expect(m.rooms[1].door).toEqual({ x: 18, y: m.rooms[1].door.y });
+    expect(m.rooms[2].rect.y).toBeLessThan(m.rooms[0].rect.y);
+    expect(m.rooms[2].rect.y).toBe(0);
+    // two grid rows share the wall line between them
+    expect(m.rooms[2].rect.y + m.rooms[2].rect.h - 1).toBe(m.rooms[0].rect.y);
+    expect(m.height).toBe(1 + 8 + 8 + 8 + 1);
+    expect(tileAt(m, { x: 20, y: 3 })).toBe('void'); // top row has no right room
   });
 
-  it('the first grid row starts behind the lobby', () =>
-    expect(layoutOffice([dep('a', 0, 1)], agents).rooms[0].rect.z).toBe(LOBBY_DEPTH + ROOM_GAP));
-
-  it('third department wraps to a new row', () => {
-    const l = layoutOffice(threeDeps, agents);
-    expect(l.rooms[2].rect.z).toBeGreaterThan(l.rooms[0].rect.z);
-    expect(l.rooms[2].rect.x).toBe(0);
+  it('a fifth desk starts a second band', () => {
+    const m = layoutOffice([dept('a', 0, range(1, 5))], range(1, 5).map((i) => agent(i)));
+    const d = m.rooms[0].desks;
+    expect(d[4].desk.y).toBe(d[0].desk.y + 3);
+    expect(d[4].desk.x).toBe(d[0].desk.x);
+    expect(d[3].desk.x).toBe(d[0].desk.x + 9);
+    expect(d[4].deskIndex).toBe(4);
   });
 
-  it('a grid row is as deep as its deepest room', () => {
-    // Room a has 5 agents (two desk rows), room b one; room c starts after a's depth plus the gap.
-    const l = layoutOffice([dep('a', 0, 5, 1), dep('b', 1, 1, 6), dep('c', 2, 1, 7)], agents);
-    expect(l.rooms[2].rect.z).toBe(LOBBY_DEPTH + ROOM_GAP + BASE_DEPTH + 2 * ROW_DEPTH + ROOM_GAP);
+  it('two rooms in a grid row share the deeper depth', () => {
+    const m = layoutOffice(
+      [dept('a', 0, [1]), dept('b', 1, range(2, 5))],
+      range(1, 6).map((i) => agent(i)),
+    );
+    expect(m.rooms[0].rect.h).toBe(12);
+    expect(m.rooms[1].rect.h).toBe(12);
+    expect(m.rooms[0].door.y).toBe(m.rooms[1].door.y);
+    expect(m.height).toBe(1 + (10 + 1) + 8 + 1);
   });
 
-  it('rooms have a fixed width and the department colour and label', () => {
-    const room = layoutOffice([dep('a', 0, 1)], agents).rooms[0];
-    expect(room).toMatchObject({ division: 'a', label: 'A', color: '#123456' });
-    expect(room.rect.width).toBe(ROOM_WIDTH);
+  it('no rooms: just the lobby', () => {
+    const m = layoutOffice([], []);
+    expect(m.height).toBe(10);
+    expect(m.corridor).toBeNull();
+    expect(m.rooms).toEqual([]);
+    expect(tileAt(m, { x: 16, y: 0 })).toBe('wall');
+    expect(tileAt(m, { x: 16, y: 1 })).toBe('floor');
+    expect(m.entrance).toEqual({ x: 16, y: 9 });
   });
 
-  it('four agents fit one desk row', () =>
-    expect(layoutOffice([dep('a', 0, DESKS_PER_ROW)], agents).rooms[0].rect.depth).toBe(BASE_DEPTH + ROW_DEPTH));
-
-  it('five agents need two desk rows', () =>
-    expect(layoutOffice([dep('a', 0, 5)], agents).rooms[0].rect.depth).toBe(BASE_DEPTH + 2 * ROW_DEPTH));
-
-  it('desk positions are unique', () => {
-    const ps = layoutOffice([dep('a', 0, 8)], agents).rooms[0].desks.map((d) => d.position.join());
-    expect(new Set(ps).size).toBe(8);
+  it('fired and unknown agents get no desk', () => {
+    const none = layoutOffice([dept('a', 0, [1, 2])], [agent(1, '2026-02-01T00:00:00Z')]);
+    expect(none.rooms).toEqual([]);
+    const m = layoutOffice(
+      [dept('a', 0, [1, 2, 3, 4]), dept('b', 1, [5])],
+      [agent(1), agent(2, '2026-02-01T00:00:00Z'), agent(4)],
+    );
+    expect(m.rooms.map((r) => r.division)).toEqual(['a']);
+    expect(m.rooms[0].desks.map((d) => [d.agentId, d.deskIndex])).toEqual([[1, 0], [4, 1]]);
   });
 
-  it('desks are centred in their row, DESK_SPACING apart, inside the room', () => {
-    const room = layoutOffice([dep('a', 0, 6)], agents).rooms[0];
-    const centre = room.rect.x + ROOM_WIDTH / 2;
-    const row0 = room.desks.slice(0, 4).map((d) => d.position[0]);
-    const row1 = room.desks.slice(4).map((d) => d.position[0]);
-    const near = (got: number[], want: number[]): void => {
-      expect(got).toHaveLength(want.length);
-      got.forEach((g, i) => expect(g).toBeCloseTo(want[i] * DESK_SPACING));
-    };
-    near(row0.map((x) => x - centre), [-1.5, -0.5, 0.5, 1.5]);
-    near(row1.map((x) => x - centre), [-0.5, 0.5]);
-    expect(room.desks[4].position[1] - room.desks[0].position[1]).toBeCloseTo(ROW_DEPTH);
-    for (const d of room.desks) {
-      expect(d.position[1]).toBeGreaterThan(room.rect.z);
-      expect(d.position[1]).toBeLessThan(room.rect.z + room.rect.depth);
+  it('spots: ids, kinds, divisions and beside agents', () => {
+    const m = layoutOffice([dept('eng', 0, [7, 8])], [agent(7), agent(8)]);
+    expect(m.spots.map((s) => s.id)).toEqual([
+      'coffee', 'water', 'sofa:0', 'sofa:1', 'window:eng:0', 'window:eng:1', 'beside:7', 'beside:8',
+    ]);
+    const by = (id: string) => m.spots.find((s) => s.id === id)!;
+    expect(by('coffee')).toEqual({ id: 'coffee', kind: 'coffee', at: { x: 3, y: 14 }, division: null, besideAgentId: null });
+    expect(by('water').at).toEqual({ x: 29, y: 14 });
+    expect(by('sofa:0').at).toEqual({ x: 8, y: 14 });
+    expect(by('sofa:1').at).toEqual({ x: 23, y: 14 });
+    expect(by('window:eng:0')).toMatchObject({ kind: 'window', at: { x: 1, y: 3 }, division: 'eng', besideAgentId: null });
+    expect(by('window:eng:1').at).toEqual({ x: 13, y: 3 });
+    expect(by('beside:8')).toMatchObject({ kind: 'beside', at: { x: 6, y: 4 }, division: 'eng', besideAgentId: 8 });
+  });
+
+  it('every chair and spot is walkable', () => {
+    const deps = [dept('a', 0, range(1, 6)), dept('b', 1, range(7, 6)), dept('c', 2, range(13, 6))];
+    const m = layoutOffice(deps, range(1, 18).map((i) => agent(i)));
+    expect(m.spots.length).toBe(4 + 3 * (2 + 6));
+    for (const r of m.rooms) {
+      expect(walkable(m, r.door)).toBe(true);
+      for (const d of r.desks) expect(walkable(m, d.chair)).toBe(true);
     }
+    for (const s of m.spots) expect(walkable(m, s.at)).toBe(true);
+    expect(walkable(m, m.entrance)).toBe(true);
+    expect(walkable(m, m.coffee)).toBe(false);
   });
 
-  it('desks follow agentIds order', () => {
-    const l = layoutOffice([{ ...dep('a', 0, 0), agentIds: [7, 3, 5] }], agents);
-    expect(l.rooms[0].desks.map((d) => [d.agentId, d.deskIndex])).toEqual([[7, 0], [3, 1], [5, 2]]);
-  });
-
-  it('agents that are missing or fired get no desk', () => {
-    const l = layoutOffice([{ ...dep('a', 0, 0), agentIds: [1, 99, 2] }], [agent(1), agent(2, '2026-01-02T00:00:00Z')]);
-    expect(l.rooms[0].desks.map((d) => d.agentId)).toEqual([1]);
-    expect(l.rooms[0].rect.depth).toBe(BASE_DEPTH + ROW_DEPTH);
-  });
-
-  it('rooms follow division order', () =>
-    expect(layoutOffice([dep('z', 1, 1), dep('a', 0, 1)], agents).rooms.map((r) => r.division)).toEqual(['a', 'z']));
-
-  it('bounds cover the lobby and every room', () => {
-    const l = layoutOffice([dep('a', 0, 5, 1), dep('b', 1, 1, 6), dep('c', 2, 9, 7)], agents);
-    expect(contains(l.bounds, l.lobby)).toBe(true);
-    for (const r of l.rooms) expect(contains(l.bounds, r.rect)).toBe(true);
-    const last = l.rooms[2].rect;
-    expect(l.bounds).toEqual({ x: 0, z: 0, width: LOBBY_WIDTH, depth: last.z + last.depth });
+  it('every chair and wander spot is reachable from the entrance', () => {
+    // Five rooms (three grid rows, the top one half full) with one, four, five, eight and nine desks.
+    const sizes = [1, 4, 5, 8, 9];
+    let next = 1;
+    const deps = sizes.map((n, i) => { const ids = range(next, n); next += n; return dept(`d${i}`, i, ids); });
+    const m = layoutOffice(deps, range(1, next - 1).map((i) => agent(i)));
+    expect(m.rooms).toHaveLength(5);
+    const targets = [...m.rooms.flatMap((r) => r.desks.map((d) => d.chair)), ...m.spots.map((s) => s.at)];
+    for (const t of targets) expect(findPath(m, m.entrance, t), `${t.x},${t.y}`).not.toBeNull();
+    // And the lone room of a one-agent office.
+    const one = layoutOffice([dept('a', 0, [1])], [agent(1)]);
+    for (const t of [one.rooms[0].desks[0].chair, ...one.spots.map((s) => s.at)]) expect(findPath(one, one.entrance, t)).not.toBeNull();
   });
 });

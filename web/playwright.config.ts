@@ -14,7 +14,8 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   reporter: 'list',
-  use: { baseURL: 'http://localhost:7421' },
+  // Reduced motion: agents sit still and the office holds steady, so clicks land on what the tests aim at.
+  use: { baseURL: 'http://localhost:7421', reducedMotion: 'reduce' },
   projects: [
     // The "first run" test needs a server that has no API key yet, so it goes first.
     { name: 'first-run', testMatch: 'setup.spec.ts', use: { browserName: 'chromium' } },
