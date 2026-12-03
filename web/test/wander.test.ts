@@ -123,7 +123,8 @@ describe('Wander', () => {
     w.setMap(withHire);
     const n = find(w, 9);
     expect([n.mode, Math.round(n.x), Math.round(n.y), n.spotId]).toEqual(['walking', withHire.entrance.x, withHire.entrance.y, null]);
-    run(w, 30_000);
+    // Stop at the arrival: with a random wait, the agent may set off wandering again later in a long run.
+    for (let t = 0; t < 30_000 && find(w, 9).mode !== 'seated'; t += 50) w.step(50);
     const chair = withHire.rooms[0].desks.find((d) => d.agentId === 9)!.chair;
     expect([find(w, 9).mode, find(w, 9).x, find(w, 9).y]).toEqual(['seated', chair.x, chair.y]);
   });
