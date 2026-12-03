@@ -319,6 +319,8 @@ Other files in `~/.agent-office/`:
 
 ## 11. 3D office and screens
 
+> **Superseded in part:** the 3D office (§11.1, §11.3, §11.5 and the look in §11.2) is replaced by the [pixel office design](2026-12-04-pixel-office-design.md). §11.4 panels still apply.
+
 ### 11.1 Floor plan and look
 
 - **Style:** low-poly, built from simple shapes with shared geometries and materials. No 3D model files.
