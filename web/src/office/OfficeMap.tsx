@@ -157,7 +157,8 @@ export function OfficeView() {
       if (!Number.isFinite(dt)) dt = 0;
       dt = Math.min(Math.max(dt, 0), MAX_DT);
       last = ts;
-      wander.setReducedMotion(prefersReducedMotion());
+      const reducedMotion = prefersReducedMotion();
+      wander.setReducedMotion(reducedMotion);
       wander.step(dt);
       if (glide.current) {
         const g = glideAt(glide.current, ts);
@@ -170,6 +171,7 @@ export function OfficeView() {
         drawFrame(ctx, {
           map: l.map, staticLayer: l.staticLayer, cam: cam.current, view: view.current, dpr: dpr.current,
           walkers, looks: l.looks, visuals: l.visuals, colors: l.colors, now: Date.now(), sheets: l.sheets ?? null,
+          reducedMotion,
         });
         positionLabels(labels, snapCam(cam.current, dpr.current), view.current, walkers);
       }

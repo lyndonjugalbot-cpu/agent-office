@@ -178,6 +178,8 @@ export interface FrameArgs {
   /** Milliseconds; drives the typing bob. */
   now: number;
   sheets: Sheets | null;
+  /** The owner prefers reduced motion: no typing or walking bob. */
+  reducedMotion: boolean;
 }
 
 export function drawFrame(ctx: CanvasRenderingContext2D, a: FrameArgs): void {
@@ -203,9 +205,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, a: FrameArgs): void {
   const typing = Math.floor(a.now / 250) % 2 === 1;
   for (const w of a.walkers) {
     const status = a.visuals.get(w.agentId)?.status;
-    let raise = 0;
-    if (w.mode === 'seated' && status === 'working' && typing) raise = 1;
-    else if (w.mode === 'walking' && w.frame === 1) raise = 1;
+    const bob = (w.mode === 'seated' && status === 'working' && typing) || (w.mode === 'walking' && w.frame === 1);
+    const raise = bob && !a.reducedMotion ? 1 : 0;
     const x = Math.round(w.x * TILE);
     const y = Math.round(w.y * TILE) - 4 - raise;
     const look = a.looks.get(w.agentId);
