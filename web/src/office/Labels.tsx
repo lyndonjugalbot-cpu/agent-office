@@ -115,12 +115,13 @@ const AgentLabel = memo(function AgentLabel({ agent, x, y, status, action, alert
   );
 });
 
-const RoomSign = memo(function RoomSign({ room, registry }: { room: RoomMap; registry: LabelRegistry }) {
-  const focusDivision = useOffice((s) => s.focusDivision);
+const RoomSign = memo(function RoomSign({ room, registry, onRoom }: {
+  room: RoomMap; registry: LabelRegistry; onRoom: (division: string) => void;
+}) {
   return (
     <LabelAnchor registry={registry} id={`room:${room.division}`} align="center"
       at={[(room.inner.x + room.inner.w / 2) * TILE, room.inner.y * TILE + TILE / 2]}>
-      <button data-testid={`room-sign-${room.division}`} onClick={() => focusDivision(room.division)}
+      <button data-testid={`room-sign-${room.division}`} onClick={() => onRoom(room.division)}
         style={{ borderColor: room.color }} className={`${button} border-2`}>
         {room.label}
       </button>
@@ -134,12 +135,14 @@ interface Props {
   visuals: ReadonlyMap<number, AgentVisual>;
   focused: string | null;
   registry: LabelRegistry;
+  /** A room sign was clicked: focus that room, or frame it again when it is already focused. */
+  onRoom: (division: string) => void;
 }
 
 const IDLE: AgentVisual = { status: 'idle', action: null, alert: false, tick: false };
 
 /** The DOM labels over the canvas. Clicks on them never reach the canvas. */
-export function Labels({ map, agents, visuals, focused, registry }: Props) {
+export function Labels({ map, agents, visuals, focused, registry, onRoom }: Props) {
   const setScreen = useOffice((s) => s.setScreen);
   const { hiringDesk: hd, projectBoard: pb } = map;
   const inFocus = useMemo(
@@ -154,7 +157,7 @@ export function Labels({ map, agents, visuals, focused, registry }: Props) {
       <LabelAnchor registry={registry} id="lobby:board" at={[(pb.x + pb.w / 2) * TILE, pb.y * TILE]}>
         <button data-testid="lobby-project-board" className={button} onClick={() => setScreen('projects')}>Project board</button>
       </LabelAnchor>
-      {map.rooms.map((r) => <RoomSign key={r.division} room={r} registry={registry} />)}
+      {map.rooms.map((r) => <RoomSign key={r.division} room={r} registry={registry} onRoom={onRoom} />)}
       {map.rooms.flatMap((r) => r.desks).map((d) => {
         const agent = agents.get(d.agentId);
         if (!agent) return null;

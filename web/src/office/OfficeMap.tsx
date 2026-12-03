@@ -1,5 +1,5 @@
 import type { Task } from '@agent-office/shared';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useOffice } from '../state/store';
 import {
   clampCam, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, snapCam, zoomAt,
@@ -159,6 +159,14 @@ export function OfficeView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focused, cameraReset, mapKey, panelOpen]);
 
+  // A room's floor or sign: focus it, or, when it is already focused (and maybe panned away from), frame it again.
+  const frameRoom = useCallback((division: string): void => {
+    const s = useOffice.getState();
+    if (s.focusedDivision !== division) { s.focusDivision(division); return; }
+    if (view.current.width > 0) glideTo(targetCam(live.current.map, view.current, division, live.current.panelOpen));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // The loop runs only while the office is the screen showing.
   useEffect(() => {
     if (!visible) return;
@@ -229,6 +237,7 @@ export function OfficeView() {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
   const onPointerDown = (e: ReactPointerEvent): void => {
+    if (e.button !== 0) return; // the main button only: a right-click neither drags nor selects
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = local(e);
     drag.current = { id: e.pointerId, sx: p.x, sy: p.y, lx: p.x, ly: p.y, moved: false };
@@ -250,7 +259,7 @@ export function OfficeView() {
     const hit = hitTest(live.current.map, wander.walkers(), cam.current, view.current, local(e));
     const s = useOffice.getState();
     if (hit?.kind === 'agent') s.selectAgent(hit.agentId);
-    else if (hit?.kind === 'room') s.focusDivision(hit.division);
+    else if (hit?.kind === 'room') frameRoom(hit.division);
     else if (hit?.kind === 'hiring') s.setScreen('hiring');
     else if (hit?.kind === 'board') s.setScreen('projects');
   };
@@ -274,7 +283,7 @@ export function OfficeView() {
         onPointerUp={onPointerUp}
         onPointerCancel={() => { drag.current = null; }}
       />
-      <Labels map={map} agents={agents} visuals={visuals} focused={focused} registry={labels} />
+      <Labels map={map} agents={agents} visuals={visuals} focused={focused} registry={labels} onRoom={frameRoom} />
       {sheets === null && (
         <p data-testid="office-art-missing" className="absolute bottom-2 left-2 z-[100000] border border-slate-400 bg-slate-950/90 px-2 py-1 text-[11px] text-white">
           Office art didn't load. Showing a plain map.
