@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AGENT_PANEL_PX, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, snapCam, toMap, toScreen, zoomAt, ZOOMS, type Cam,
+  AGENT_PANEL_PX, clampCam, coveredWidth, framedBeside, frameRect, glideAt, shiftForPanel, overview, panBy, snapCam, toMap, toScreen, zoomAt, ZOOMS, type Cam,
 } from '../src/office/camera';
 
 const size = { w: 33 * 16, h: 18 * 16 };
@@ -112,5 +112,35 @@ describe('framing beside the agent panel', () => {
     const c = framedBeside(view, AGENT_PANEL_PX, (v) => overview(size, v, lobby));
     expect(c.zoom).toBe(1); // 528 px wide: 2x (1056) no longer fits in 652 px
     expect(toScreen(c, view, { x: size.w / 2, y: size.h / 2 }).x).toBeCloseTo((view.width - AGENT_PANEL_PX) / 2, 9);
+  });
+  it('with the panel open the clamp allows the framing shift, so the next pan or zoom does not jump', () => {
+    // The fallback overview at 0.5x on a small map: shifted 448 art px past the right edge.
+    const c = framedBeside(view, AGENT_PANEL_PX, (v) => overview(size, v, lobby));
+    const narrow = { width: 500, height: 600 };
+    const z = framedBeside(narrow, AGENT_PANEL_PX, (v) => frameRect({ x: 480, y: 0, w: 48, h: 48 }, v, size));
+    for (const cam0 of [c, z]) {
+      expect(clampCam(cam0, size, AGENT_PANEL_PX)).toEqual(cam0);
+      expect(panBy(cam0, 0, 0, view, size, AGENT_PANEL_PX)).toEqual(cam0);
+    }
+    expect(z.cx).toBeGreaterThan(size.w); // it really is past the plain clamp
+    expect(clampCam(z, size).cx).toBe(size.w);
+    // The bound is half the covered width, in map pixels at the camera's zoom.
+    expect(clampCam({ cx: 1e6, cy: 0, zoom: 2 }, size, AGENT_PANEL_PX).cx).toBe(size.w + 112);
+    // A zoom keeps the pointer point still without a jump back inside the plain clamp.
+    const zoomed = zoomAt({ cx: size.w + 100, cy: 144, zoom: 1 }, view, { x: 550, y: 300 }, 1, size, AGENT_PANEL_PX);
+    expect(zoomed.cx).toBeCloseTo(size.w + 100, 9);
+  });
+  it('a manual view moves sideways for the panel, keeping its zoom', () => {
+    const c: Cam = { cx: 200, cy: 100, zoom: 2 };
+    const opened = shiftForPanel(c, AGENT_PANEL_PX, true, size);
+    expect(opened).toEqual({ cx: 312, cy: 100, zoom: 2 });
+    expect(shiftForPanel(opened, AGENT_PANEL_PX, false, size)).toEqual(c);
+    // What was at the view centre is now at the centre of the uncovered part.
+    expect(toScreen(opened, view, { x: 200, y: 100 }).x).toBeCloseTo((view.width - AGENT_PANEL_PX) / 2, 9);
+    // Too narrow to frame beside the panel: nothing moves.
+    expect(shiftForPanel(c, 0, true, size)).toBe(c);
+    // Clamped: near the right edge the shift stops at the panel-aware bound, and closing clamps to the map.
+    expect(shiftForPanel({ cx: size.w, cy: 0, zoom: 2 }, AGENT_PANEL_PX, true, size).cx).toBe(size.w + 112);
+    expect(shiftForPanel({ cx: size.w + 200, cy: 0, zoom: 2 }, AGENT_PANEL_PX, false, size).cx).toBe(size.w);
   });
 });

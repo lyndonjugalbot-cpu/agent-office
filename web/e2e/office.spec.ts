@@ -315,6 +315,33 @@ test.describe('camera, with motion', () => {
     await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
   });
 
+  test('a wheel zoom survives the agent panel opening and closing', async ({ page }) => {
+    await setup(page);
+    const id = await hireNamed(page, `Zoomed ${Date.now()}`);
+    const first = await settledCamera(page);
+    const box = (await page.getByTestId('office-map').locator('canvas').boundingBox())!;
+    // The view centre: the wheel keeps that map point still, so only the zoom changes.
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -100);
+    await expect.poll(async () => (await settledCamera(page)).zoom).toBe(ZOOMS[ZOOMS.indexOf(first.zoom) + 1]);
+    const zoomed = await settledCamera(page);
+    await page.getByTestId(`team-row-${id}`).click();
+    const panel = page.getByTestId('agent-panel');
+    await expect(panel).toBeVisible();
+    // Same zoom; the view slid right by half the panel, so the same point is now centred in the uncovered part.
+    await expect.poll(async () => (await camera(page))?.gliding).toBe(false);
+    const opened = (await camera(page))!;
+    expect(opened.zoom).toBe(zoomed.zoom);
+    expect(opened.cy).toBe(zoomed.cy);
+    expect(opened.cx).toBeCloseTo(zoomed.cx + 224 / zoomed.zoom, 6);
+    await panel.getByRole('button', { name: 'Close panel' }).click();
+    await expect(panel).toHaveCount(0);
+    await expect.poll(async () => (await camera(page))?.gliding).toBe(false);
+    const closed = (await camera(page))!;
+    expect(closed.zoom).toBe(zoomed.zoom);
+    expect(closed.cx).toBeCloseTo(zoomed.cx, 6);
+  });
+
   test('the view frames beside the agent panel, and back when it closes', async ({ page }) => {
     await setup(page);
     const nickname = `Beside ${Date.now()}`;

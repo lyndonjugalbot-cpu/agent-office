@@ -11,8 +11,13 @@ export interface MapSize { w: number; h: number }
 interface Pt { x: number; y: number }
 interface Rect { x: number; y: number; w: number; h: number }
 
-export function clampCam(cam: Cam, size: MapSize): Cam {
-  return { cx: Math.min(size.w, Math.max(0, cam.cx)), cy: Math.min(size.h, Math.max(0, cam.cy)), zoom: cam.zoom };
+/**
+ * Keeps the centre on the map. `covered` is the screen width the agent panel covers on the right (0 when closed):
+ * the view is framed half of it further right then (framedBeside), so the centre may go that much past the right edge.
+ */
+export function clampCam(cam: Cam, size: MapSize, covered = 0): Cam {
+  const right = size.w + covered / 2 / cam.zoom;
+  return { cx: Math.min(right, Math.max(0, cam.cx)), cy: Math.min(size.h, Math.max(0, cam.cy)), zoom: cam.zoom };
 }
 
 const largestFit = (w: number, h: number, view: View): number | null => {
@@ -49,7 +54,7 @@ const nearestLevel = (zoom: number): number => {
 };
 
 /** One zoom level in (`dir` 1) or out (-1), keeping the map point under `at` still. Steps from the nearest level. */
-export function zoomAt(cam: Cam, view: View, at: Pt, dir: 1 | -1, size: MapSize): Cam {
+export function zoomAt(cam: Cam, view: View, at: Pt, dir: 1 | -1, size: MapSize, covered = 0): Cam {
   const i = nearestLevel(cam.zoom);
   const next = Math.min(ZOOMS.length - 1, Math.max(0, i + dir));
   const zoom = ZOOMS[next];
@@ -59,12 +64,12 @@ export function zoomAt(cam: Cam, view: View, at: Pt, dir: 1 | -1, size: MapSize)
     cx: p.x - (at.x - view.width / 2) / zoom,
     cy: p.y - (at.y - view.height / 2) / zoom,
     zoom,
-  }, size);
+  }, size, covered);
 }
 
 /** `dx`, `dy` are a screen drag delta: dragging the content right moves the centre left. */
-export function panBy(cam: Cam, dx: number, dy: number, _view: View, size: MapSize): Cam {
-  return clampCam({ cx: cam.cx - dx / cam.zoom, cy: cam.cy - dy / cam.zoom, zoom: cam.zoom }, size);
+export function panBy(cam: Cam, dx: number, dy: number, _view: View, size: MapSize, covered = 0): Cam {
+  return clampCam({ cx: cam.cx - dx / cam.zoom, cy: cam.cy - dy / cam.zoom, zoom: cam.zoom }, size, covered);
 }
 
 export interface Glide { from: Cam; to: Cam; start: number }
@@ -94,6 +99,17 @@ const MIN_UNCOVERED_PX = 320;
 /** The pixels on the right of the view the agent panel covers, as far as framing is concerned. */
 export const coveredWidth = (viewWidth: number, panelOpen: boolean): number =>
   panelOpen && viewWidth - AGENT_PANEL_PX >= MIN_UNCOVERED_PX ? AGENT_PANEL_PX : 0;
+
+/**
+ * The camera moved sideways for the agent panel opening (`open`) or closing, keeping the zoom: the centre goes right
+ * (or back left) by half the covered width, so what was in the middle of the view is in the middle of the uncovered
+ * part. Nothing moves when the panel covers nothing (`covered` 0: the view is too narrow to frame beside it).
+ */
+export function shiftForPanel(cam: Cam, covered: number, open: boolean, size: MapSize): Cam {
+  if (covered <= 0) return cam;
+  const dx = covered / 2 / cam.zoom;
+  return clampCam({ ...cam, cx: cam.cx + (open ? dx : -dx) }, size, open ? covered : 0);
+}
 
 /**
  * `frame` (overview or frameRect) fitted to the part of the view left of a `covered`-pixel strip on the right, with

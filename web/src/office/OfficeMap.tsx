@@ -2,7 +2,7 @@ import type { Task } from '@agent-office/shared';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useOffice } from '../state/store';
 import {
-  clampCam, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, snapCam, zoomAt,
+  clampCam, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, snapCam, zoomAt,
   type Cam, type Glide, type MapSize, type View,
 } from './camera';
 import { hitTest } from './hit';
@@ -110,6 +110,8 @@ export function OfficeView() {
   const fps = useRef<HTMLSpanElement>(null);
   const cam = useRef<Cam>({ cx: 0, cy: 0, zoom: 1 });
   const glide = useRef<Glide | null>(null);
+  /** The camera still shows the framing it was last sent to (no pan or wheel zoom since): the agent panel re-frames it. */
+  const framed = useRef(true);
   const view = useRef<View>({ width: 0, height: 0 });
   const dpr = useRef(1);
   // What the loop and the input handlers read, so they never go stale.
@@ -120,6 +122,8 @@ export function OfficeView() {
   const landGlide = (): void => {
     if (glide.current) { cam.current = glide.current.to; glide.current = null; }
   };
+  /** The screen width the agent panel covers now, for the clamp. */
+  const covered = (): number => coveredWidth(view.current.width, live.current.panelOpen);
   const glideTo = (to: Cam): void => {
     if (prefersReducedMotion() || view.current.width === 0) { cam.current = to; glide.current = null; return; }
     glide.current = { from: cam.current, to, start: performance.now() };
@@ -137,9 +141,10 @@ export function OfficeView() {
       dpr.current = window.devicePixelRatio || 1;
       c.width = Math.round(w * dpr.current);
       c.height = Math.round(h * dpr.current);
+      if (first) framed.current = true;
       cam.current = first
         ? targetCam(live.current.map, view.current, live.current.focused, live.current.panelOpen)
-        : clampCam(cam.current, sizeOf(live.current.map));
+        : clampCam(cam.current, sizeOf(live.current.map), covered());
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -151,19 +156,36 @@ export function OfficeView() {
     if (focusLost) useOffice.getState().focusDivision(null);
   }, [focusLost]);
 
-  // Focus, reset, a new floor size or the agent panel opening or closing glides the camera.
+  // Focus, reset or a new floor size glides the camera to its framing.
   const mapKey = `${map.width}x${map.height}`;
   useEffect(() => {
     if (view.current.width === 0) return;
-    glideTo(targetCam(live.current.map, view.current, focused, panelOpen));
+    framed.current = true;
+    glideTo(targetCam(live.current.map, view.current, focused, live.current.panelOpen));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focused, cameraReset, mapKey, panelOpen]);
+  }, [focused, cameraReset, mapKey]);
+
+  // The agent panel opening or closing: a framed view is framed again beside (or without) it; a view the owner panned
+  // or zoomed keeps its zoom and slides sideways, so what they were looking at stays in the uncovered part.
+  const lastPanel = useRef(panelOpen);
+  useEffect(() => {
+    if (lastPanel.current === panelOpen) return;
+    lastPanel.current = panelOpen;
+    if (view.current.width === 0) return;
+    if (framed.current) { glideTo(targetCam(live.current.map, view.current, live.current.focused, panelOpen)); return; }
+    const from = glide.current ? glide.current.to : cam.current;
+    const to = shiftForPanel(from, coveredWidth(view.current.width, true), panelOpen, sizeOf(live.current.map));
+    if (to !== from) glideTo(to);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panelOpen]);
 
   // A room's floor or sign: focus it, or, when it is already focused (and maybe panned away from), frame it again.
   const frameRoom = useCallback((division: string): void => {
     const s = useOffice.getState();
     if (s.focusedDivision !== division) { s.focusDivision(division); return; }
-    if (view.current.width > 0) glideTo(targetCam(live.current.map, view.current, division, live.current.panelOpen));
+    if (view.current.width === 0) return;
+    framed.current = true;
+    glideTo(targetCam(live.current.map, view.current, division, live.current.panelOpen));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -218,8 +240,10 @@ export function OfficeView() {
       const dir = wheelStep(state, e, performance.now());
       if (dir === 0) return;
       landGlide();
+      framed.current = false;
       const r = el.getBoundingClientRect();
-      cam.current = zoomAt(cam.current, view.current, { x: e.clientX - r.left, y: e.clientY - r.top }, dir, sizeOf(live.current.map));
+      const at = { x: e.clientX - r.left, y: e.clientY - r.top };
+      cam.current = zoomAt(cam.current, view.current, at, dir, sizeOf(live.current.map), covered());
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -247,9 +271,9 @@ export function OfficeView() {
     if (!d || d.id !== e.pointerId || e.buttons === 0) return;
     const p = local(e);
     if (!d.moved && Math.hypot(p.x - d.sx, p.y - d.sy) < DRAG_SLOP) return;
-    if (!d.moved) landGlide();
+    if (!d.moved) { landGlide(); framed.current = false; }
     d.moved = true;
-    cam.current = panBy(cam.current, p.x - d.lx, p.y - d.ly, view.current, sizeOf(live.current.map));
+    cam.current = panBy(cam.current, p.x - d.lx, p.y - d.ly, view.current, sizeOf(live.current.map), covered());
     d.lx = p.x; d.ly = p.y;
   };
   const onPointerUp = (e: ReactPointerEvent): void => {
