@@ -1,87 +1,75 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AGENT_PANEL_PX, cameraPosition, clampYaw, clampZoom, coveredWidth, easeInOutCubic, framedPose, frameDistance, lerpPose, MAX_YAW,
-  ZOOM_MAX, ZOOM_MIN,
-} from '../src/office3d/camera-math';
+  frameRect, glideAt, overview, panBy, snapCam, toMap, toScreen, zoomAt, ZOOMS, type Cam,
+} from '../src/office/camera';
 
-const rect = (width: number, depth: number) => ({ x: 0, z: 0, width, depth });
+const size = { w: 33 * 16, h: 18 * 16 };
+const view = { width: 1100, height: 600 };
+const lobby = { x: 264, y: 250 };
+const cam: Cam = { cx: 264, cy: 144, zoom: 2 };
+const at = { x: 700, y: 200 };
 
-describe('frameDistance', () => {
-  it('grows with the area to frame', () => expect(frameDistance(rect(20, 30), 45, 1.5)).toBeGreaterThan(frameDistance(rect(10, 6), 45, 1.5)));
-  it('backs off on a narrow viewport', () => expect(frameDistance(rect(20, 10), 45, 0.5)).toBeGreaterThan(frameDistance(rect(20, 10), 45, 2)));
-  it('keeps every corner of the rect inside the view', () => {
-    // Camera at yaw 0 and 45° pitch, looking at the rect centre (the origin here) from `d` away.
-    for (const [w, depth, aspect] of [[20, 10, 1], [20.5, 30, 1.6], [10, 5.5, 0.6]]) {
-      const d = frameDistance(rect(w, depth), 45, aspect);
-      const tanV = Math.tan((22.5 * Math.PI) / 180);
-      const s = Math.SQRT1_2;
-      for (const x of [-w / 2, w / 2]) for (const z of [-depth / 2, depth / 2]) for (const y of [0, 2]) {
-        const forward = d - (y * s + z * s);
-        const up = y * s - z * s;
-        expect(Math.abs(up) / forward).toBeLessThanOrEqual(tanV);
-        expect(Math.abs(x) / forward).toBeLessThanOrEqual(tanV * aspect);
-      }
-    }
+describe('camera', () => {
+  it('overview picks the largest zoom that fits and centres the map', () => {
+    expect(overview(size, view, lobby)).toEqual({ cx: 264, cy: 144, zoom: 2 });
+    expect(overview(size, { width: 3000, height: 2000 }, lobby).zoom).toBe(4);
   });
-  it('is not far looser than needed', () => {
-    // A square seen at 45°: the fit is tight to within the margin, not a bounding-sphere overestimate.
-    expect(frameDistance(rect(20, 10), 45, 1.5)).toBeLessThan(35);
+  it('overview falls back to 0.5x on the lobby', () => {
+    expect(overview({ w: 528, h: 4000 }, { width: 800, height: 600 }, { x: 264, y: 3900 })).toEqual({ cx: 264, cy: 3900, zoom: 0.5 });
   });
-});
-
-describe('camera limits', () => {
-  it('yaw is limited to ±45°', () => {
-    expect(MAX_YAW).toBeCloseTo(Math.PI / 4);
-    expect(clampYaw(2)).toBeCloseTo(Math.PI / 4);
-    expect(clampYaw(-2)).toBeCloseTo(-Math.PI / 4);
-    expect(clampYaw(0.1)).toBe(0.1);
+  it('overview clamps the fallback centre', () => {
+    expect(overview({ w: 528, h: 4000 }, { width: 800, height: 600 }, { x: 264, y: 9000 }).cy).toBe(4000);
   });
-  it('zoom is limited to 0.6–2×', () => {
-    expect([ZOOM_MIN, ZOOM_MAX]).toEqual([0.6, 2]);
-    expect(clampZoom(0.1)).toBe(0.6);
-    expect(clampZoom(5)).toBe(2);
-    expect(clampZoom(1.2)).toBe(1.2);
+  it('frameRect uses the largest zoom fitting the rect plus a tile of margin, centred', () => {
+    // 240x144 rect + 32 margin = 272x176; at 3x it is 816x528 (fits 1100x600), at 4x 1088x704 (too tall).
+    expect(frameRect({ x: 0, y: 0, w: 240, h: 144 }, view, size)).toEqual({ cx: 120, cy: 72, zoom: 3 });
   });
-  it('eases from 0 to 1', () => {
-    expect(easeInOutCubic(0)).toBe(0);
-    expect(easeInOutCubic(1)).toBe(1);
-    expect(easeInOutCubic(0.5)).toBeCloseTo(0.5);
-    expect(easeInOutCubic(2)).toBe(1);
+  it('frameRect clamps its centre', () => {
+    const c = frameRect({ x: 500, y: 270, w: 28, h: 18 }, view, size);
+    expect(c.cx).toBeLessThanOrEqual(size.w);
+    expect(c.cy).toBeLessThanOrEqual(size.h);
   });
-});
-
-describe('camera pose', () => {
-  it('a framed pose is straight on at zoom 1', () =>
-    expect(framedPose(3, 4, 20)).toEqual({ x: 3, z: 4, dist: 20, yaw: 0, zoom: 1 }));
-
-  it('blends every part of the pose, yaw and zoom included', () => {
-    const from = { x: 0, z: 0, dist: 10, yaw: MAX_YAW, zoom: 2 };
-    const to = framedPose(10, 20, 30);
-    const out = { x: 0, z: 0, dist: 0, yaw: 0, zoom: 0 };
-    expect(lerpPose(from, to, 0.5, out)).toEqual({ x: 5, z: 10, dist: 20, yaw: MAX_YAW / 2, zoom: 1.5 });
-    expect(lerpPose(from, to, 1, out)).toEqual(to);
-    expect(lerpPose(from, to, 0, out)).toEqual(from);
+  it('zoomAt keeps the pointer point still', () => {
+    const c = zoomAt(cam, view, at, 1, size);
+    expect(c.zoom).toBe(3);
+    const a = toMap(c, view, at), b = toMap(cam, view, at);
+    expect(a.x).toBeCloseTo(b.x, 9);
+    expect(a.y).toBeCloseTo(b.y, 9);
+    expect(zoomAt(cam, view, at, -1, size).zoom).toBe(1);
   });
-
-  it('at yaw 0 the camera sits in front of the target at a 45° pitch', () => {
-    const [x, y, z] = cameraPosition(framedPose(5, 10, 20), [0, 0, 0]);
-    expect(x).toBeCloseTo(5);
-    expect(y).toBeCloseTo(20 * Math.SQRT1_2);
-    expect(z).toBeCloseTo(-10 + 20 * Math.SQRT1_2);
+  it('zoomAt stops at the ends', () => {
+    expect(zoomAt({ ...cam, zoom: 4 }, view, at, 1, size).zoom).toBe(4);
+    expect(zoomAt({ ...cam, zoom: 0.5 }, view, at, -1, size).zoom).toBe(0.5);
+    expect(ZOOMS).toEqual([0.5, 1, 2, 3, 4]);
   });
-
-  it('zoom scales the distance and yaw turns around the target', () => {
-    const [x, y, z] = cameraPosition({ x: 0, z: 0, dist: 10, yaw: Math.PI / 4, zoom: 2 }, [0, 0, 0]);
-    expect(Math.hypot(x, y, z)).toBeCloseTo(20);
-    expect(x).toBeCloseTo(z);
-    expect(x).toBeGreaterThan(0);
+  it('clamps the centre to the map', () => {
+    expect(panBy(cam, 1e6, 1e6, view, size)).toMatchObject({ cx: 0, cy: 0 });
+    expect(panBy(cam, -1e6, -1e6, view, size)).toMatchObject({ cx: size.w, cy: size.h });
   });
-});
-
-describe('coveredWidth', () => {
-  it('is the panel width while the panel is open on a wide canvas', () => expect(coveredWidth(1056, true)).toBe(AGENT_PANEL_PX));
-  it('is 0 when the panel is closed or would leave too little to frame', () => {
-    expect(coveredWidth(1056, false)).toBe(0);
-    expect(coveredWidth(600, true)).toBe(0);
+  it('panBy moves the centre against the drag', () => {
+    expect(panBy(cam, 20, -10, view, size)).toEqual({ cx: 254, cy: 149, zoom: 2 });
+  });
+  it('toScreen and toMap round-trip', () => {
+    const m = toMap(cam, view, toScreen(cam, view, { x: 37, y: 91 }));
+    expect(m.x).toBeCloseTo(37, 9);
+    expect(m.y).toBeCloseTo(91, 9);
+    expect(toScreen(cam, view, { x: 264, y: 144 })).toEqual({ x: 550, y: 300 });
+  });
+  it('a glide eases and lands on the target', () => {
+    const a: Cam = { cx: 0, cy: 0, zoom: 1 }, b: Cam = { cx: 100, cy: 50, zoom: 2 };
+    const g = { from: a, to: b, start: 0 };
+    expect(glideAt(g, 0)).toEqual({ cam: a, done: false });
+    const mid = glideAt(g, 300);
+    expect(mid.done).toBe(false);
+    expect(mid.cam.cx).toBeCloseTo(50, 9);
+    expect(glideAt(g, 150).cam.cx).toBeLessThan(25);
+    expect(glideAt(g, 600)).toEqual({ cam: b, done: true });
+    expect(glideAt(g, 9999)).toEqual({ cam: b, done: true });
+  });
+  it('snapCam lands on device pixels', () => {
+    const c = snapCam({ cx: 10.37, cy: 5.11, zoom: 2 }, 2);
+    expect((c.cx * 4) % 1).toBe(0);
+    expect((c.cy * 4) % 1).toBe(0);
+    expect(c.zoom).toBe(2);
   });
 });
