@@ -295,9 +295,13 @@ test.describe('camera, with motion', () => {
   });
 
   test('clicking an agent on the map opens its panel', async ({ page }) => {
-    // The walk in from the entrance to a far desk of a crowded room takes a while.
+    // The walk in from the entrance to a far desk takes a while.
     test.setTimeout(60_000);
     await setup(page);
+    // Fire the agents earlier tests left behind (a 409 for one that still has work is fine), so no wandering agent can
+    // pass in front of this one. Like the wander test, this assumes later tests hire their own agents.
+    const state = (await (await page.request.get('/api/state', { headers: HEADERS })).json()) as StateSnapshot;
+    for (const a of state.team) await page.request.delete(`/api/team/${a.id}`, { headers: HEADERS });
     const nickname = `Walker ${Date.now()}`;
     const id = await hireNamed(page, nickname);
     await page.getByTestId('room-sign-engineering').click();
