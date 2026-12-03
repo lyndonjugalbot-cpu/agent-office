@@ -201,12 +201,15 @@ test.describe('wandering', () => {
     // At most a third of the idle agents are away at once. Fire the ones earlier tests left behind (a 409 for one that
     // still has work is fine) so this agent does not compete for a place with a crowd.
     const state = (await (await page.request.get('/api/state', { headers: HEADERS })).json()) as StateSnapshot;
+    // Assumes no later test relies on agents hired by earlier tests (every test hires its own).
     for (const a of state.team) await page.request.delete(`/api/team/${a.id}`, { headers: HEADERS });
     const id = await hire(page, SLUG);
     await page.goto('/?wander=fast');
     await expect(page.getByTestId(`agent-tag-${id}`)).toBeVisible();
     const modeOf = async () => (await walkers(page)).find((w) => w.agentId === id)?.mode;
-    await expect.poll(modeOf, { timeout: 10_000 }).not.toBe('seated');
+    // Registered and seated first, so a missing walker cannot pass for one that left.
+    await expect.poll(modeOf).toBe('seated');
+    await expect.poll(async () => { const m = await modeOf(); return m === 'walking' || m === 'staying'; }, { timeout: 10_000 }).toBe(true);
     // The round trip to the farthest spot (30+ tiles each way at 3 tiles/s) takes well over 15 s, so allow a minute.
     await expect.poll(modeOf, { timeout: 60_000 }).toBe('seated');
   });
