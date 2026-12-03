@@ -87,13 +87,13 @@ function StatusIcon({ testId, title, name, className = '' }: { testId: string; t
   );
 }
 
-const AgentLabel = memo(function AgentLabel({ agent, at, status, action, alert, tick, registry }: {
-  agent: HiredAgent; at: [number, number]; status: AgentStatus; action: string | null; alert: boolean; tick: boolean; registry: LabelRegistry;
+const AgentLabel = memo(function AgentLabel({ agent, x, y, status, action, alert, tick, registry }: {
+  agent: HiredAgent; x: number; y: number; status: AgentStatus; action: string | null; alert: boolean; tick: boolean; registry: LabelRegistry;
 }) {
   const selectAgent = useOffice((s) => s.selectAgent);
   const id = agent.id;
   return (
-    <LabelAnchor registry={registry} id={`agent:${id}`} at={at} agentId={id}>
+    <LabelAnchor registry={registry} id={`agent:${id}`} at={[x, y]} agentId={id}>
       <div className="flex flex-col items-center gap-0.5">
         {action && <p data-testid={`agent-bubble-${id}`} className={`max-w-40 truncate px-1.5 py-0.5 ${pixel}`}>{action}</p>}
         {status === 'waiting_for_you' && (
@@ -162,7 +162,7 @@ export function Labels({ map, agents, visuals, focused, registry }: Props) {
         // Bubbles show in the focused room; in the overview only for agents waiting on the owner.
         const talking = focused ? inFocus.has(d.agentId) : v.status === 'waiting_for_you';
         return (
-          <AgentLabel key={d.agentId} agent={agent} at={[d.chair.x * TILE + TILE / 2, d.chair.y * TILE - TAG_RISE]}
+          <AgentLabel key={d.agentId} agent={agent} x={d.chair.x * TILE + TILE / 2} y={d.chair.y * TILE - TAG_RISE}
             status={v.status} action={talking ? v.action : null} alert={v.alert} tick={v.tick} registry={registry} />
         );
       })}

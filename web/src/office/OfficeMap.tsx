@@ -2,7 +2,7 @@ import type { Task } from '@agent-office/shared';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useOffice } from '../state/store';
 import {
-  clampCam, frameRect, glideAt, overview, panBy, zoomAt, type Cam, type Glide, type MapSize, type View,
+  clampCam, frameRect, glideAt, overview, panBy, snapCam, zoomAt, type Cam, type Glide, type MapSize, type View,
 } from './camera';
 import { hitTest } from './hit';
 import { createLabelRegistry, Labels, positionLabels } from './Labels';
@@ -158,7 +158,7 @@ export function OfficeView() {
           map: l.map, staticLayer: l.staticLayer, cam: cam.current, view: view.current, dpr: dpr.current,
           walkers, looks: l.looks, visuals: l.visuals, colors: l.colors, now: Date.now(), sheets: l.sheets ?? null,
         });
-        positionLabels(labels, cam.current, view.current, walkers);
+        positionLabels(labels, snapCam(cam.current, dpr.current), view.current, walkers);
       }
       if (showFps) {
         frames.push(ts);
@@ -247,11 +247,11 @@ export function OfficeView() {
       />
       <Labels map={map} agents={agents} visuals={visuals} focused={focused} registry={labels} />
       {sheets === null && (
-        <p data-testid="office-art-missing" className="absolute bottom-2 left-2 border border-slate-400 bg-slate-950/90 px-2 py-1 text-[11px] text-white">
+        <p data-testid="office-art-missing" className="absolute bottom-2 left-2 z-[100000] border border-slate-400 bg-slate-950/90 px-2 py-1 text-[11px] text-white">
           Office art didn't load. Showing a plain map.
         </p>
       )}
-      {showFps && <span ref={fps} data-testid="office-fps" className="absolute right-2 top-2 bg-slate-950/90 px-1.5 text-[11px] text-white" />}
+      {showFps && <span ref={fps} data-testid="office-fps" className="absolute right-2 top-2 z-[100000] bg-slate-950/90 px-1.5 text-[11px] text-white" />}
     </div>
   );
 }
