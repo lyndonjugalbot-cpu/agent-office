@@ -51,8 +51,8 @@ export interface CharacterLayers {
 
 // Paper-doll layers, all drawn at the same 16x16 cell in the order body, clothes, hair, accessory.
 export const CHARACTERS: CharacterLayers = {
-  // skin tones: light, tan, brown, green
-  bodies: [chr(0, 0), chr(0, 1), chr(0, 2), chr(0, 3)],
+  // human skin tones: light, tan, brown (the pack's green body, row 3, is left out)
+  bodies: [chr(0, 0), chr(0, 1), chr(0, 2)],
   // short and long cuts in brown, orange, blond and black, plus two buns
   hair: [
     chr(19, 0), chr(20, 0), chr(23, 0), chr(24, 0), chr(19, 4),
@@ -69,8 +69,8 @@ export const CHARACTERS: CharacterLayers = {
     { ref: chr(10, 4), color: '#e1e1e1' }, // white
     { ref: chr(9, 4), color: '#b4a78c' }, // sand
   ],
-  // headbands and pointed hats
-  accessories: [chr(28, 2), chr(28, 3), chr(28, 8), chr(29, 8), chr(30, 8), chr(31, 8)],
+  // headbands in orange, teal, lilac and green (no helmets, horns or pointed hats: this is an office)
+  accessories: [chr(28, 2), chr(28, 3), chr(28, 4), chr(28, 5)],
 };
 
 export interface PixelGrid { palette: Record<string, string>; rows: string[] } // 16 rows x 16 chars, '.' = transparent

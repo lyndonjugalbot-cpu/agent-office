@@ -12,8 +12,14 @@ describe('sprite index', () => {
   it('every character layer lies inside its sheet', () => [
     ...CHARACTERS.bodies, ...CHARACTERS.hair, ...CHARACTERS.clothes.map((c) => c.ref), ...CHARACTERS.accessories,
   ].forEach((r) => expect(inSheet(r)).toBe(true)));
-  it('has at least 4 bodies, 6 hair, 8 clothes', () => {
-    expect(CHARACTERS.bodies.length).toBeGreaterThanOrEqual(4);
+  it('office looks only: human skin tones, and headbands rather than pointed hats', () => {
+    // Column 0 rows 0-2 are the light, tan and brown bodies; row 3 is green.
+    CHARACTERS.bodies.forEach((b) => expect(b.col === 0 && b.row <= 2).toBe(true));
+    // Column 28 rows 2-5 are the headbands; row 8 holds the pointed hats.
+    CHARACTERS.accessories.forEach((a) => expect(a.col === 28 && a.row >= 2 && a.row <= 5).toBe(true));
+  });
+  it('has at least 3 bodies, 6 hair, 8 clothes', () => {
+    expect(CHARACTERS.bodies.length).toBeGreaterThanOrEqual(3);
     expect(CHARACTERS.hair.length).toBeGreaterThanOrEqual(6);
     expect(CHARACTERS.clothes.length).toBeGreaterThanOrEqual(8);
   });
