@@ -1,5 +1,5 @@
 import type { HiredAgent } from '@agent-office/shared';
-import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { AgentStatus } from '../panels/status';
 import { useOffice } from '../state/store';
 import { toScreen, type Cam, type View } from './camera';
@@ -27,8 +27,15 @@ interface Anchor {
   shown: boolean;
 }
 
-export interface LabelRegistry { anchors: Map<string, Anchor> }
-export const createLabelRegistry = (): LabelRegistry => ({ anchors: new Map() });
+export interface LabelRegistry {
+  anchors: Map<string, Anchor>;
+  /** The labels layer; its `data-compact` says whether name tags show names. */
+  root: Pick<HTMLElement, 'dataset'> | null;
+}
+export const createLabelRegistry = (): LabelRegistry => ({ anchors: new Map(), root: null });
+
+/** Below this zoom, name tags show the emoji only (full rooms in Overview would overlap); the name is in title and aria-label. */
+export const COMPACT_BELOW = 2;
 
 /** Pixels above the agent's tile row at which its tag sits. */
 const TAG_RISE = 5;
@@ -72,6 +79,8 @@ export function positionLabels(registry: LabelRegistry, cam: Cam, view: View, wa
     // Anchors lower on the map draw over higher ones.
     a.el.style.zIndex = String(Math.round(y));
   }
+  const compact = cam.zoom < COMPACT_BELOW ? 'true' : 'false';
+  if (registry.root && registry.root.dataset.compact !== compact) registry.root.dataset.compact = compact;
 }
 
 const pixel = 'border border-slate-400 bg-slate-950/90 rounded-none text-[11px] text-white';
@@ -105,10 +114,14 @@ const AgentLabel = memo(function AgentLabel({ agent, x, y, status, action, alert
         <button
           data-testid={`agent-tag-${id}`}
           data-status={status}
+          title={agent.nickname}
+          aria-label={agent.nickname}
           onClick={() => selectAgent(id)}
           className={`pointer-events-auto max-w-28 truncate whitespace-nowrap px-1.5 hover:bg-slate-700 ${pixel}`}
         >
-          {agent.emoji} {agent.nickname}
+          {agent.emoji}
+          {/* Zoomed out (data-compact on the labels layer), the tag is the emoji alone. */}
+          <span className="group-data-[compact=true]/labels:hidden"> {agent.nickname}</span>
         </button>
       </div>
     </LabelAnchor>
@@ -144,13 +157,14 @@ const IDLE: AgentVisual = { status: 'idle', action: null, alert: false, tick: fa
 /** The DOM labels over the canvas. Clicks on them never reach the canvas. */
 export function Labels({ map, agents, visuals, focused, registry, onRoom }: Props) {
   const setScreen = useOffice((s) => s.setScreen);
+  const rootRef = useCallback((el: HTMLDivElement | null) => { registry.root = el; }, [registry]);
   const { hiringDesk: hd, projectBoard: pb } = map;
   const inFocus = useMemo(
     () => new Set(map.rooms.find((r) => r.division === focused)?.desks.map((d) => d.agentId) ?? []),
     [map, focused],
   );
   return (
-    <div className="pointer-events-none absolute inset-0">
+    <div ref={rootRef} className="group/labels pointer-events-none absolute inset-0">
       <LabelAnchor registry={registry} id="lobby:hiring" at={[(hd.x + hd.w / 2) * TILE, hd.y * TILE]}>
         <button data-testid="lobby-hiring-desk" className={button} onClick={() => setScreen('hiring')}>Hiring desk</button>
       </LabelAnchor>
