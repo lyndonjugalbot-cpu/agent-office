@@ -108,6 +108,10 @@ export function OfficeView() {
   const live = useRef({ map, staticLayer, looks, colors, visuals, sheets, focused });
   live.current = { map, staticLayer, looks, colors, visuals, sheets, focused };
 
+  /** Ends a glide where it was going, so drag and wheel start from a whole zoom level. */
+  const landGlide = (): void => {
+    if (glide.current) { cam.current = glide.current.to; glide.current = null; }
+  };
   const glideTo = (to: Cam): void => {
     if (prefersReducedMotion() || view.current.width === 0) { cam.current = to; glide.current = null; return; }
     glide.current = { from: cam.current, to, start: performance.now() };
@@ -189,7 +193,7 @@ export function OfficeView() {
       const t = performance.now();
       if (t - lastStep < WHEEL_STEP_MS || view.current.width === 0) return;
       lastStep = t;
-      if (glide.current) { cam.current = glide.current.to; glide.current = null; } // zoomAt needs an on-grid zoom
+      landGlide();
       const r = el.getBoundingClientRect();
       cam.current = zoomAt(cam.current, view.current, { x: e.clientX - r.left, y: e.clientY - r.top }, e.deltaY < 0 ? 1 : -1, sizeOf(live.current.map));
     };
@@ -218,8 +222,8 @@ export function OfficeView() {
     if (!d || d.id !== e.pointerId || e.buttons === 0) return;
     const p = local(e);
     if (!d.moved && Math.hypot(p.x - d.sx, p.y - d.sy) < DRAG_SLOP) return;
+    if (!d.moved) landGlide();
     d.moved = true;
-    glide.current = null;
     cam.current = panBy(cam.current, p.x - d.lx, p.y - d.ly, view.current, sizeOf(live.current.map));
     d.lx = p.x; d.ly = p.y;
   };

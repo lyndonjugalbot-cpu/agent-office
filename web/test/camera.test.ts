@@ -37,6 +37,19 @@ describe('camera', () => {
     expect(a.y).toBeCloseTo(b.y, 9);
     expect(zoomAt(cam, view, at, -1, size).zoom).toBe(1);
   });
+  it('zoomAt steps from the nearest level when the zoom is off-grid (a glide cut short)', () => {
+    const off: Cam = { ...cam, zoom: 2.148 };
+    const inward = zoomAt(off, view, at, 1, size);
+    expect(inward.zoom).toBe(3);
+    expect(zoomAt(off, view, at, -1, size).zoom).toBe(1);
+    expect(zoomAt({ ...cam, zoom: 2.7 }, view, at, -1, size).zoom).toBe(2);
+    const a = toMap(inward, view, at), b = toMap(off, view, at);
+    expect(a.x).toBeCloseTo(b.x, 9);
+    expect(a.y).toBeCloseTo(b.y, 9);
+    // At the ends an off-grid zoom still lands on a level.
+    expect(zoomAt({ ...cam, zoom: 4.2 }, view, at, 1, size).zoom).toBe(4);
+    expect(zoomAt({ ...cam, zoom: 0.45 }, view, at, -1, size).zoom).toBe(0.5);
+  });
   it('zoomAt stops at the ends', () => {
     expect(zoomAt({ ...cam, zoom: 4 }, view, at, 1, size).zoom).toBe(4);
     expect(zoomAt({ ...cam, zoom: 0.5 }, view, at, -1, size).zoom).toBe(0.5);

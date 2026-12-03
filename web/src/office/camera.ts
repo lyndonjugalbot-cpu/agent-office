@@ -41,8 +41,16 @@ export function toMap(cam: Cam, view: View, s: Pt): Pt {
   return { x: (s.x - view.width / 2) / cam.zoom + cam.cx, y: (s.y - view.height / 2) / cam.zoom + cam.cy };
 }
 
+/** The index of the zoom level nearest `zoom` (a glide cut short leaves the zoom between levels). */
+const nearestLevel = (zoom: number): number => {
+  let best = 0;
+  for (let i = 1; i < ZOOMS.length; i++) if (Math.abs(ZOOMS[i] - zoom) < Math.abs(ZOOMS[best] - zoom)) best = i;
+  return best;
+};
+
+/** One zoom level in (`dir` 1) or out (-1), keeping the map point under `at` still. Steps from the nearest level. */
 export function zoomAt(cam: Cam, view: View, at: Pt, dir: 1 | -1, size: MapSize): Cam {
-  const i = (ZOOMS as readonly number[]).indexOf(cam.zoom);
+  const i = nearestLevel(cam.zoom);
   const next = Math.min(ZOOMS.length - 1, Math.max(0, i + dir));
   const zoom = ZOOMS[next];
   if (zoom === cam.zoom) return cam;
