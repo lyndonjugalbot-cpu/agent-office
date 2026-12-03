@@ -137,6 +137,12 @@ export function OfficeView() {
     return () => ro.disconnect();
   }, []);
 
+  // A focused room that is gone (its last agent was fired) falls back to Overview, which glides the camera there.
+  const focusLost = focused !== null && !map.rooms.some((r) => r.division === focused);
+  useEffect(() => {
+    if (focusLost) useOffice.getState().focusDivision(null);
+  }, [focusLost]);
+
   // Focus, reset or a new floor size glides the camera.
   const mapKey = `${map.width}x${map.height}`;
   useEffect(() => {
