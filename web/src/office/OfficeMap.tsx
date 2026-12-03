@@ -2,7 +2,8 @@ import type { Task } from '@agent-office/shared';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useOffice } from '../state/store';
 import {
-  clampCam, frameRect, glideAt, overview, panBy, snapCam, zoomAt, type Cam, type Glide, type MapSize, type View,
+  clampCam, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, snapCam, zoomAt,
+  type Cam, type Glide, type MapSize, type View,
 } from './camera';
 import { hitTest } from './hit';
 import { FALLBACK_COLOUR, normaliseColour } from './colour';
@@ -36,15 +37,18 @@ function useTickClock(tasks: Task[]): number {
 
 const sizeOf = (map: Map2D): MapSize => ({ w: map.width * TILE, h: map.height * TILE });
 
-/** The camera that shows `focused`'s room, or the whole office. */
-function targetCam(map: Map2D, view: View, focused: string | null): Cam {
+/** The camera that shows `focused`'s room, or the whole office, in the part of the view the agent panel leaves. */
+function targetCam(map: Map2D, view: View, focused: string | null, panelOpen: boolean): Cam {
   const room = focused ? map.rooms.find((r) => r.division === focused) : undefined;
-  if (room) {
-    const { x, y, w, h } = room.rect;
-    return frameRect({ x: x * TILE, y: y * TILE, w: w * TILE, h: h * TILE }, view, sizeOf(map));
-  }
-  const l = map.lobby;
-  return overview(sizeOf(map), view, { x: (l.x + l.w / 2) * TILE, y: (l.y + l.h / 2) * TILE });
+  const size = sizeOf(map);
+  return framedBeside(view, coveredWidth(view.width, panelOpen), (v) => {
+    if (room) {
+      const { x, y, w, h } = room.rect;
+      return frameRect({ x: x * TILE, y: y * TILE, w: w * TILE, h: h * TILE }, v, size);
+    }
+    const l = map.lobby;
+    return overview(size, v, { x: (l.x + l.w / 2) * TILE, y: (l.y + l.h / 2) * TILE });
+  });
 }
 
 /** The pixel office behind the panels: a canvas for the map and agents, DOM labels over it. */
@@ -56,6 +60,10 @@ export function OfficeView() {
   const departments = useOffice((s) => s.snapshot!.departments);
   const tasks = useOffice((s) => s.snapshot!.tasks);
   const seen = useOffice((s) => s.seenAlerts);
+  // The agent panel is open over the right of the map (App shows it whenever an agent still on the team is selected).
+  const panelOpen = useOffice(
+    (s) => s.selectedAgentId !== null && !!s.snapshot?.team.some((a) => a.id === s.selectedAgentId && a.firedAt === null),
+  );
   const now = useTickClock(tasks);
 
   // Roster colours may be CSS names ("cyan"); the floor tint and the clothes match need #rrggbb.
@@ -105,8 +113,8 @@ export function OfficeView() {
   const view = useRef<View>({ width: 0, height: 0 });
   const dpr = useRef(1);
   // What the loop and the input handlers read, so they never go stale.
-  const live = useRef({ map, staticLayer, looks, colors, visuals, sheets, focused });
-  live.current = { map, staticLayer, looks, colors, visuals, sheets, focused };
+  const live = useRef({ map, staticLayer, looks, colors, visuals, sheets, focused, panelOpen });
+  live.current = { map, staticLayer, looks, colors, visuals, sheets, focused, panelOpen };
 
   /** Ends a glide where it was going, so drag and wheel start from a whole zoom level. */
   const landGlide = (): void => {
@@ -130,7 +138,7 @@ export function OfficeView() {
       c.width = Math.round(w * dpr.current);
       c.height = Math.round(h * dpr.current);
       cam.current = first
-        ? targetCam(live.current.map, view.current, live.current.focused)
+        ? targetCam(live.current.map, view.current, live.current.focused, live.current.panelOpen)
         : clampCam(cam.current, sizeOf(live.current.map));
     });
     ro.observe(el);
@@ -143,13 +151,13 @@ export function OfficeView() {
     if (focusLost) useOffice.getState().focusDivision(null);
   }, [focusLost]);
 
-  // Focus, reset or a new floor size glides the camera.
+  // Focus, reset, a new floor size or the agent panel opening or closing glides the camera.
   const mapKey = `${map.width}x${map.height}`;
   useEffect(() => {
     if (view.current.width === 0) return;
-    glideTo(targetCam(live.current.map, view.current, focused));
+    glideTo(targetCam(live.current.map, view.current, focused, panelOpen));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focused, cameraReset, mapKey]);
+  }, [focused, cameraReset, mapKey, panelOpen]);
 
   // The loop runs only while the office is the screen showing.
   useEffect(() => {

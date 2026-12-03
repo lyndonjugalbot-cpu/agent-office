@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  frameRect, glideAt, overview, panBy, snapCam, toMap, toScreen, zoomAt, ZOOMS, type Cam,
+  AGENT_PANEL_PX, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, snapCam, toMap, toScreen, zoomAt, ZOOMS, type Cam,
 } from '../src/office/camera';
 
 const size = { w: 33 * 16, h: 18 * 16 };
@@ -84,5 +84,33 @@ describe('camera', () => {
     expect((c.cx * 4) % 1).toBe(0);
     expect((c.cy * 4) % 1).toBe(0);
     expect(c.zoom).toBe(2);
+  });
+});
+
+describe('framing beside the agent panel', () => {
+  it('the panel covers its width only when enough view is left', () => {
+    expect(coveredWidth(1100, false)).toBe(0);
+    expect(coveredWidth(1100, true)).toBe(AGENT_PANEL_PX);
+    expect(coveredWidth(448 + 320, true)).toBe(448);
+    expect(coveredWidth(448 + 319, true)).toBe(0);
+  });
+  it('with nothing covered it is the plain framing', () => {
+    const rect = { x: 0, y: 0, w: 240, h: 144 };
+    expect(framedBeside(view, 0, (v) => frameRect(rect, v, size))).toEqual(frameRect(rect, view, size));
+  });
+  it('fits the room in the uncovered width and centres it there', () => {
+    const big = { w: 2000, h: 2000 };
+    const rect = { x: 400, y: 300, w: 240, h: 144 };
+    const c = framedBeside(view, AGENT_PANEL_PX, (v) => frameRect(rect, v, big));
+    // 652 px uncovered: 272 px of room plus margin fits at 2x (544), not 3x (816).
+    expect(c.zoom).toBe(2);
+    const centre = toScreen(c, view, { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 });
+    expect(centre.x).toBeCloseTo((view.width - AGENT_PANEL_PX) / 2, 9);
+    expect(centre.y).toBeCloseTo(view.height / 2, 9);
+  });
+  it('the overview fits the whole office in the uncovered width', () => {
+    const c = framedBeside(view, AGENT_PANEL_PX, (v) => overview(size, v, lobby));
+    expect(c.zoom).toBe(1); // 528 px wide: 2x (1056) no longer fits in 652 px
+    expect(toScreen(c, view, { x: size.w / 2, y: size.h / 2 }).x).toBeCloseTo((view.width - AGENT_PANEL_PX) / 2, 9);
   });
 });

@@ -85,3 +85,22 @@ export function snapCam(cam: Cam, dpr: number): Cam {
   const k = cam.zoom * dpr;
   return { cx: Math.round(cam.cx * k) / k, cy: Math.round(cam.cy * k) / k, zoom: cam.zoom };
 }
+
+/** The agent panel's width (Tailwind max-w-md); it overlays the right of the map while it is open. */
+export const AGENT_PANEL_PX = 448;
+/** With less than this left uncovered, the panel is treated as covering everything and the whole view is framed. */
+const MIN_UNCOVERED_PX = 320;
+
+/** The pixels on the right of the view the agent panel covers, as far as framing is concerned. */
+export const coveredWidth = (viewWidth: number, panelOpen: boolean): number =>
+  panelOpen && viewWidth - AGENT_PANEL_PX >= MIN_UNCOVERED_PX ? AGENT_PANEL_PX : 0;
+
+/**
+ * `frame` (overview or frameRect) fitted to the part of the view left of a `covered`-pixel strip on the right, with
+ * the centre moved right by half the strip so the framed content sits in the middle of the uncovered part.
+ */
+export function framedBeside(view: View, covered: number, frame: (v: View) => Cam): Cam {
+  if (covered <= 0) return frame(view);
+  const c = frame({ width: view.width - covered, height: view.height });
+  return { ...c, cx: c.cx + covered / 2 / c.zoom };
+}
