@@ -8,7 +8,7 @@ import {
   type CameraPose,
 } from './camera-math';
 import type { OfficeLayout } from './layout';
-import { prefersReducedMotion } from './motion';
+import { prefersReducedMotion } from '../office/motion';
 
 const YAW_PER_PIXEL = 0.005;
 const ZOOM_PER_WHEEL_UNIT = 0.001;

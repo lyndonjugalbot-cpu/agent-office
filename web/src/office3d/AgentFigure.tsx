@@ -7,7 +7,7 @@ import { useOffice } from '../state/store';
 import { geometries, tint, toWorld } from './assets';
 import { SEAT_OFFSET } from './Desks';
 import { LabelAnchor, type LabelRegistry } from './Labels';
-import { prefersReducedMotion } from './motion';
+import { prefersReducedMotion } from '../office/motion';
 import { CLICK_SLOP } from './Room';
 import { StatusMarker } from './StatusMarker';
 

@@ -8,7 +8,7 @@ import { ProjectsScreen } from './panels/ProjectsScreen';
 import { SetupScreen } from './panels/SetupScreen';
 import { TeamList } from './panels/TeamList';
 import { TopBar } from './panels/TopBar';
-import { OfficeView } from './office3d/OfficeCanvas';
+import { OfficeView } from './office/OfficeMap';
 import { useOffice } from './state/store';
 import { officeSync as sync } from './state/sync';
 import { connectLive } from './ws';
@@ -52,7 +52,7 @@ export function App() {
           <TopBar />
           <div className="flex min-h-0 flex-1">
             <TeamList />
-            {/* The 3D office stays mounted behind the panels; another screen covers it (and pauses its drawing). */}
+            {/* The pixel office stays mounted behind the panels; another screen covers it (and pauses its drawing). */}
             <main className="relative min-w-0 flex-1">
               <OfficeView />
               {screen === 'office' ? (

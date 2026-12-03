@@ -12,7 +12,7 @@ import { createLabelRegistry, LabelProjector, type LabelRegistry } from './Label
 import { layoutOffice, type OfficeLayout } from './layout';
 import { Lobby, LobbyLabels } from './Lobby';
 import { Room, RoomSign } from './Room';
-import { agentVisual, nextTickExpiry, type AgentVisual } from './visual';
+import { agentVisual, nextTickExpiry, type AgentVisual } from '../office/visual';
 
 /** True when the browser can create a WebGL context. The probe context is released straight away. */
 function webglAvailable(): boolean {

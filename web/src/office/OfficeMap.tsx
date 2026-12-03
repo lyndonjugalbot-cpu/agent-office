@@ -1,0 +1,257 @@
+import type { Task } from '@agent-office/shared';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useOffice } from '../state/store';
+import {
+  clampCam, frameRect, glideAt, overview, panBy, zoomAt, type Cam, type Glide, type MapSize, type View,
+} from './camera';
+import { hitTest } from './hit';
+import { createLabelRegistry, Labels, positionLabels } from './Labels';
+import { layoutOffice, type OfficeMap as Map2D } from './layout';
+import { lookFor } from './look';
+import { prefersReducedMotion } from './motion';
+import { drawFrame, drawStatic, loadSheets, type Sheets } from './render';
+import { TILE } from './tiles';
+import { agentVisual, nextTickExpiry, type AgentVisual } from './visual';
+import { FAST_TIMING, NORMAL_TIMING, Wander } from './wander';
+
+const DRAG_SLOP = 4;
+const WHEEL_STEP_MS = 120;
+const MAX_DT = 100;
+
+/** The clock the done ticks are judged by: set when the tasks change and again when the next tick should go. */
+function useTickClock(tasks: Task[]): number {
+  const [now, setNow] = useState(Date.now);
+  const [wake, setWake] = useState(0);
+  useLayoutEffect(() => {
+    const current = Date.now();
+    setNow(current);
+    const next = nextTickExpiry(tasks, current);
+    if (next === null) return;
+    const timer = setTimeout(() => setWake((n) => n + 1), next - current + 20);
+    return () => clearTimeout(timer);
+  }, [tasks, wake]);
+  return now;
+}
+
+const sizeOf = (map: Map2D): MapSize => ({ w: map.width * TILE, h: map.height * TILE });
+
+/** The camera that shows `focused`'s room, or the whole office. */
+function targetCam(map: Map2D, view: View, focused: string | null): Cam {
+  const room = focused ? map.rooms.find((r) => r.division === focused) : undefined;
+  if (room) {
+    const { x, y, w, h } = room.rect;
+    return frameRect({ x: x * TILE, y: y * TILE, w: w * TILE, h: h * TILE }, view, sizeOf(map));
+  }
+  const l = map.lobby;
+  return overview(sizeOf(map), view, { x: (l.x + l.w / 2) * TILE, y: (l.y + l.h / 2) * TILE });
+}
+
+/** The pixel office behind the panels: a canvas for the map and agents, DOM labels over it. */
+export function OfficeView() {
+  const focused = useOffice((s) => s.focusedDivision);
+  const cameraReset = useOffice((s) => s.cameraReset);
+  const visible = useOffice((s) => s.screen === 'office');
+  const team = useOffice((s) => s.snapshot!.team);
+  const departments = useOffice((s) => s.snapshot!.departments);
+  const tasks = useOffice((s) => s.snapshot!.tasks);
+  const seen = useOffice((s) => s.seenAlerts);
+  const now = useTickClock(tasks);
+
+  const map = useMemo(() => layoutOffice(departments, team), [departments, team]);
+  const agents = useMemo(() => new Map(team.map((a) => [a.id, a])), [team]);
+  const looks = useMemo(() => new Map(team.map((a) => [a.id, lookFor(a.id, a.color)])), [team]);
+  const colors = useMemo(() => new Map(team.map((a) => [a.id, a.color])), [team]);
+  const visuals = useMemo(() => {
+    const ids = map.rooms.flatMap((r) => r.desks.map((d) => d.agentId));
+    return new Map<number, AgentVisual>(ids.map((id) => [id, agentVisual(id, tasks, seen, now)]));
+  }, [map, tasks, seen, now]);
+  // Keyed on the ids, so the wander engine is only told when someone starts or stops being busy.
+  const busyKey = [...visuals]
+    .filter(([, v]) => v.alert || v.status === 'queued' || v.status === 'working' || v.status === 'waiting_for_you')
+    .map(([id]) => id).sort((a, b) => a - b).join(',');
+
+  const [params] = useState(() => new URLSearchParams(window.location.search));
+  const showFps = params.get('stats') === '1';
+  const [wander] = useState(() => new Wander(map, {
+    timing: import.meta.env.DEV && params.get('wander') === 'fast' ? FAST_TIMING : NORMAL_TIMING,
+    reducedMotion: prefersReducedMotion(),
+  }));
+  const [labels] = useState(createLabelRegistry);
+  const [sheets, setSheets] = useState<Sheets | null | undefined>(undefined); // undefined while loading
+  useEffect(() => {
+    let live = true;
+    void loadSheets().then((s) => { if (live) setSheets(s); });
+    return () => { live = false; };
+  }, []);
+  const staticLayer = useMemo(() => (sheets === undefined ? null : drawStatic(map, sheets)), [map, sheets]);
+
+  useEffect(() => wander.setMap(map), [wander, map]);
+  useEffect(() => wander.setBusy(new Set(busyKey ? busyKey.split(',').map(Number) : [])), [wander, busyKey]);
+
+  const root = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const fps = useRef<HTMLSpanElement>(null);
+  const cam = useRef<Cam>({ cx: 0, cy: 0, zoom: 1 });
+  const glide = useRef<Glide | null>(null);
+  const view = useRef<View>({ width: 0, height: 0 });
+  const dpr = useRef(1);
+  // What the loop and the input handlers read, so they never go stale.
+  const live = useRef({ map, staticLayer, looks, colors, visuals, sheets, focused });
+  live.current = { map, staticLayer, looks, colors, visuals, sheets, focused };
+
+  const glideTo = (to: Cam): void => {
+    if (prefersReducedMotion() || view.current.width === 0) { cam.current = to; glide.current = null; return; }
+    glide.current = { from: cam.current, to, start: performance.now() };
+  };
+
+  // Size the canvas to its box; keep the centre and zoom. The first size sets Overview with no glide.
+  useEffect(() => {
+    const el = root.current, c = canvas.current;
+    if (!el || !c) return;
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth, h = el.clientHeight;
+      if (w === 0 || h === 0) return;
+      const first = view.current.width === 0;
+      view.current = { width: w, height: h };
+      dpr.current = window.devicePixelRatio || 1;
+      c.width = Math.round(w * dpr.current);
+      c.height = Math.round(h * dpr.current);
+      cam.current = first
+        ? targetCam(live.current.map, view.current, live.current.focused)
+        : clampCam(cam.current, sizeOf(live.current.map));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Focus, reset or a new floor size glides the camera.
+  const mapKey = `${map.width}x${map.height}`;
+  useEffect(() => {
+    if (view.current.width === 0) return;
+    glideTo(targetCam(live.current.map, view.current, focused));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focused, cameraReset, mapKey]);
+
+  // The loop runs only while the office is the screen showing.
+  useEffect(() => {
+    if (!visible) return;
+    const ctx = canvas.current?.getContext('2d');
+    if (!ctx) return;
+    let raf = 0, last = NaN, frames: number[] = [], shownAt = 0;
+    const tick = (ts: number): void => {
+      raf = requestAnimationFrame(tick);
+      let dt = Number.isFinite(last) ? ts - last : 0;
+      if (!Number.isFinite(dt)) dt = 0;
+      dt = Math.min(Math.max(dt, 0), MAX_DT);
+      last = ts;
+      wander.setReducedMotion(prefersReducedMotion());
+      wander.step(dt);
+      if (glide.current) {
+        const g = glideAt(glide.current, ts);
+        cam.current = g.cam;
+        if (g.done) glide.current = null;
+      }
+      const l = live.current;
+      const walkers = wander.walkers();
+      if (l.staticLayer && view.current.width > 0) {
+        drawFrame(ctx, {
+          map: l.map, staticLayer: l.staticLayer, cam: cam.current, view: view.current, dpr: dpr.current,
+          walkers, looks: l.looks, visuals: l.visuals, colors: l.colors, now: Date.now(), sheets: l.sheets ?? null,
+        });
+        positionLabels(labels, cam.current, view.current, walkers);
+      }
+      if (showFps) {
+        frames.push(ts);
+        frames = frames.filter((t) => ts - t <= 1000);
+        if (fps.current && ts - shownAt >= 250) { shownAt = ts; fps.current.textContent = `${frames.length} fps`; }
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [visible, wander, labels, showFps]);
+
+  // Wheel zoom: one step per 120 ms.
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    let lastStep = 0;
+    const onWheel = (e: WheelEvent): void => {
+      e.preventDefault();
+      const t = performance.now();
+      if (t - lastStep < WHEEL_STEP_MS || view.current.width === 0) return;
+      lastStep = t;
+      if (glide.current) { cam.current = glide.current.to; glide.current = null; } // zoomAt needs an on-grid zoom
+      const r = el.getBoundingClientRect();
+      cam.current = zoomAt(cam.current, view.current, { x: e.clientX - r.left, y: e.clientY - r.top }, e.deltaY < 0 ? 1 : -1, sizeOf(live.current.map));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Drag to pan, click to select. A window pointermove with no button down ends a drag whose pointerup was missed.
+  const drag = useRef<{ id: number; sx: number; sy: number; lx: number; ly: number; moved: boolean } | null>(null);
+  useEffect(() => {
+    const onMove = (e: PointerEvent): void => { if (e.buttons === 0) drag.current = null; };
+    window.addEventListener('pointermove', onMove);
+    return () => window.removeEventListener('pointermove', onMove);
+  }, []);
+  const local = (e: ReactPointerEvent): { x: number; y: number } => {
+    const r = canvas.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const onPointerDown = (e: ReactPointerEvent): void => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = local(e);
+    drag.current = { id: e.pointerId, sx: p.x, sy: p.y, lx: p.x, ly: p.y, moved: false };
+  };
+  const onPointerMove = (e: ReactPointerEvent): void => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId || e.buttons === 0) return;
+    const p = local(e);
+    if (!d.moved && Math.hypot(p.x - d.sx, p.y - d.sy) < DRAG_SLOP) return;
+    d.moved = true;
+    glide.current = null;
+    cam.current = panBy(cam.current, p.x - d.lx, p.y - d.ly, view.current, sizeOf(live.current.map));
+    d.lx = p.x; d.ly = p.y;
+  };
+  const onPointerUp = (e: ReactPointerEvent): void => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || d.moved || d.id !== e.pointerId) return;
+    const hit = hitTest(live.current.map, wander.walkers(), cam.current, view.current, local(e));
+    const s = useOffice.getState();
+    if (hit?.kind === 'agent') s.selectAgent(hit.agentId);
+    else if (hit?.kind === 'room') s.focusDivision(hit.division);
+    else if (hit?.kind === 'hiring') s.setScreen('hiring');
+    else if (hit?.kind === 'board') s.setScreen('projects');
+  };
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const w = window as unknown as Record<string, unknown>;
+    w.__agentOfficeCamera = () => ({ cx: cam.current.cx, cy: cam.current.cy, zoom: cam.current.zoom, gliding: glide.current !== null });
+    w.__agentOfficeWalkers = () => wander.walkers();
+    return () => { delete w.__agentOfficeCamera; delete w.__agentOfficeWalkers; };
+  }, [wander]);
+
+  return (
+    // `isolate` keeps the labels' z-indexes inside this layer, under the panels drawn over it.
+    <div ref={root} data-testid="office-map" data-focused={focused ?? ''} className="absolute inset-0 isolate overflow-hidden">
+      <canvas
+        ref={canvas}
+        className="absolute inset-0 h-full w-full touch-none"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => { drag.current = null; }}
+      />
+      <Labels map={map} agents={agents} visuals={visuals} focused={focused} registry={labels} />
+      {sheets === null && (
+        <p data-testid="office-art-missing" className="absolute bottom-2 left-2 border border-slate-400 bg-slate-950/90 px-2 py-1 text-[11px] text-white">
+          Office art didn't load. Showing a plain map.
+        </p>
+      )}
+      {showFps && <span ref={fps} data-testid="office-fps" className="absolute right-2 top-2 bg-slate-950/90 px-1.5 text-[11px] text-white" />}
+    </div>
+  );
+}
