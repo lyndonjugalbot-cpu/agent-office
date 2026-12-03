@@ -92,6 +92,7 @@ export class Wander {
   }
 
   step(dtMs: number): void {
+    if (!Number.isFinite(dtMs)) return;
     const dt = Math.min(Math.max(dtMs, 0), MAX_DT);
     this.clock += dt;
     for (const a of this.agents.values()) {

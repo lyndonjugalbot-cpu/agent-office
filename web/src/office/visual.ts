@@ -23,7 +23,7 @@ function newestTask(agentId: number, tasks: Task[]): Task | null {
 const tickEnd = (t: Task): number | null =>
   t.status === 'done' && t.finishedAt ? Date.parse(t.finishedAt) + DONE_TICK_MS : null;
 
-/** What the 3D office shows for one agent at time `now` (ms since epoch). */
+/** What the pixel office shows for one agent at time `now` (ms since epoch). */
 export function agentVisual(agentId: number, tasks: Task[], seen: SeenAlerts, now: number): AgentVisual {
   const st = statusTask(agentId, tasks);
   const status: AgentStatus = st?.status ?? 'idle';

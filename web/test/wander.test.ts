@@ -198,6 +198,20 @@ describe('Wander', () => {
     expect(Math.hypot(a1.x - a0.x, a1.y - a0.y)).toBeLessThanOrEqual(0.3 + 1e-9);
   });
 
+  it('a non-finite dt is ignored', () => {
+    const w = new Wander(m, { rng: () => 0 });
+    run(w, 20_050);
+    const a0 = w.walkers().find((a) => a.mode === 'walking')!;
+    for (const dt of [NaN, Infinity, -Infinity]) w.step(dt);
+    const a1 = find(w, a0.agentId);
+    expect([a1.x, a1.y]).toEqual([a0.x, a0.y]);
+    expect(Number.isFinite(a1.x) && Number.isFinite(a1.y)).toBe(true);
+    // The clock is not poisoned: the walk carries on.
+    run(w, 500);
+    expect(Number.isFinite(find(w, a0.agentId).x)).toBe(true);
+    expect([find(w, a0.agentId).x, find(w, a0.agentId).y]).not.toEqual([a0.x, a0.y]);
+  });
+
   it('walking toggles frame every 150 ms and faces the step direction', () => {
     const o: WanderOptions = { rng: () => 0 };
     const w = new Wander(m, o);
