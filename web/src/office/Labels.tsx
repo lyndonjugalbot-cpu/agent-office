@@ -5,8 +5,7 @@ import { useOffice } from '../state/store';
 import { toScreen, type Cam, type View } from './camera';
 import { FIGURE_H, WALL_HIGH, type WorldPt } from './iso';
 import type { OfficeMap, RoomMap } from './layout';
-import { gridCanvas } from './render';
-import { CUSTOM, type CustomName } from './sprites';
+import { gridCanvas, ICONS, type IconName } from './icons';
 import { ROOM_BACK } from './tiles';
 import type { AgentVisual } from './visual';
 import type { Walker } from './wander';
@@ -89,9 +88,9 @@ export function positionLabels(registry: LabelRegistry, cam: Cam, view: View, wa
 const pixel = 'border border-slate-400 bg-slate-950/90 rounded-none text-[11px] text-white';
 const button = `pointer-events-auto whitespace-nowrap px-2 py-0.5 font-semibold hover:bg-slate-800 ${pixel}`;
 
-const icon = (name: CustomName): string => gridCanvas(CUSTOM[name]).toDataURL();
+const icon = (name: IconName): string => gridCanvas(ICONS[name]).toDataURL();
 
-function StatusIcon({ testId, title, name, className = '' }: { testId: string; title: string; name: CustomName; className?: string }) {
+function StatusIcon({ testId, title, name, className = '' }: { testId: string; title: string; name: IconName; className?: string }) {
   const src = useMemo(() => icon(name), [name]);
   return (
     <img data-testid={testId} title={title} alt={title} src={src} width={32} height={32}

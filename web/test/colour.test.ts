@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { canvasParser, normaliseColour } from '../src/office/colour';
-import { lookFor } from '../src/office/look2d';
-import { mixHex } from '../src/office/render';
-import { CHARACTERS } from '../src/office/sprites';
 
 // What a browser canvas reads these back as.
 const NAMED: Record<string, string> = { cyan: '#00ffff', red: '#ff0000', purple: '#800080', blue: '#0000ff' };
@@ -26,13 +23,5 @@ describe('normaliseColour', () => {
   it('falls back without a canvas (no DOM here)', () => {
     expect(canvasParser('cyan')).toBeNull();
     expect(normaliseColour('cyan', '#123456')).toBe('#123456');
-  });
-  it('a named roster colour no longer dresses everyone in charcoal', () => {
-    const charcoal = CHARACTERS.clothes.find((c) => c.color === '#4f4f4f')!.ref;
-    const teal = CHARACTERS.clothes.find((c) => c.color === '#37aaa5')!.ref;
-    expect(lookFor(1, normaliseColour('cyan', '#888888', fakeParser)).clothes).toBe(teal);
-    expect(lookFor(1, normaliseColour('red', '#888888', fakeParser)).clothes).not.toBe(charcoal);
-    // The floor tint mixes a normalised colour, not NaN.
-    expect(mixHex(normaliseColour('blue', '#888888', fakeParser), '#1e2230', 0.7)).toMatch(/^#[0-9a-f]{6}$/);
   });
 });
