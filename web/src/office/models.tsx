@@ -6,6 +6,7 @@ import { useGLTF } from '@react-three/drei';
 import { useEffect, useMemo, type JSX } from 'react';
 import {
   AnimationClip, AnimationMixer, Box3, Group, Matrix4, Mesh, MeshBasicMaterial, RingGeometry, Vector3,
+  type Skeleton, type SkinnedMesh,
   type AnimationAction, type BufferGeometry, type Material, type Object3D,
 } from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
@@ -21,8 +22,6 @@ export const DESK_SPAN = 1.8;
 export const WINDOW_SCALE = 1;
 /** How far a seated figure is lifted so the sit clip (which sits on the ground) lands on the chair seat. */
 export const SEAT_HEIGHT = 0.35;
-/** x of the screen panel's centre from the computerScreen model's origin (SCREEN_FACE has no x). */
-const SCREEN_FACE_X = 0.197;
 
 export interface Model { scene: Object3D; animations: AnimationClip[] }
 export interface OfficeModels { furniture: Record<FurnitureName, Model>; characters: ReadonlyMap<string, Model> }
@@ -91,7 +90,7 @@ export function screenPanel(models: OfficeModels): { offset: Vector3; w: number;
   const c = box.getCenter(new Vector3());
   const s = FURNITURE_SIZE;
   const offset = new Vector3(
-    (SCREEN_FACE_X - c.x) * s,
+    (SCREEN_FACE.x - c.x) * s,
     deskTop(models) + (SCREEN_FACE.y - box.min.y) * s,
     (SCREEN_FACE.z - c.z) * s + 0.004, // just in front of the model's own panel
   );
@@ -118,7 +117,9 @@ export function cloneCharacter(models: OfficeModels, path: string, colour: strin
   body.scale.setScalar(height > 0 ? FIGURE_H / height : 1);
   const owned: Array<Material | BufferGeometry> = [];
   const tinted = new Map<Material, Material>();
+  const skeletons: Skeleton[] = [];
   body.traverse((o) => {
+    if ((o as SkinnedMesh).isSkinnedMesh) skeletons.push((o as SkinnedMesh).skeleton);
     const m = o as Mesh;
     if (!m.isMesh) return;
     m.castShadow = true;
@@ -166,6 +167,7 @@ export function cloneCharacter(models: OfficeModels, path: string, colour: strin
       mixer.uncacheRoot(body);
       root.removeFromParent();
       owned.forEach((d) => d.dispose());
+      skeletons.forEach((s) => s.dispose());
     },
   };
 }
