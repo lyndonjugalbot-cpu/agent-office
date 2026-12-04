@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canvasParser, normaliseColour } from '../src/office/colour';
-import { lookFor } from '../src/office/look';
+import { lookFor } from '../src/office/look2d';
 import { mixHex } from '../src/office/render';
 import { CHARACTERS } from '../src/office/sprites';
 

@@ -1,7 +1,7 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { toScreen, type Cam } from '../src/office/camera2d';
-import { hitTest } from '../src/office/hit';
+import { hitTest } from '../src/office/hit2d';
 import { layoutOffice } from '../src/office/layout';
 import { TILE } from '../src/office/tiles';
 import type { Walker } from '../src/office/wander';

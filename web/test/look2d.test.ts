@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hashId, lookFor } from '../src/office/look';
+import { hashId, lookFor } from '../src/office/look2d';
 import { CHARACTERS, type CharacterLayers } from '../src/office/sprites';
 
 const fnv1a = (s: string): number => {

@@ -5,11 +5,11 @@ import {
   clampCam, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, snapCam, zoomAt,
   type Cam, type Glide, type MapSize, type View,
 } from './camera2d';
-import { hitTest } from './hit';
+import { hitTest } from './hit2d';
 import { FALLBACK_COLOUR, normaliseColour } from './colour';
 import { createLabelRegistry, Labels, positionLabels } from './Labels';
 import { layoutOffice, type OfficeMap as Map2D } from './layout';
-import { lookFor } from './look';
+import { lookFor } from './look2d';
 import { prefersReducedMotion } from './motion';
 import { drawFrame, drawStatic, loadSheets, type Sheets } from './render';
 import { TILE } from './tiles';

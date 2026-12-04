@@ -1,7 +1,7 @@
 import type { AgentStatus } from '../panels/status';
 import { snapCam, type Cam, type View } from './camera2d';
 import type { OfficeMap } from './layout';
-import type { Look } from './look';
+import type { Look } from './look2d';
 import { CUSTOM, INDOOR, SHEETS, sheetRect, type CustomName, type PixelGrid, type SheetId, type SpriteRef } from './sprites';
 import { TILE } from './tiles';
 import type { Walker } from './wander';
