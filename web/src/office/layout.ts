@@ -13,6 +13,8 @@ export interface RoomMap {
   door: Pt;
   desks: DeskMap[];
   windows: Pt[];
+  /** The potted plant in the back-left floor corner. */
+  plant: Pt;
 }
 export type SpotKind = 'coffee' | 'water' | 'sofa' | 'window' | 'beside';
 export interface Spot { id: string; kind: SpotKind; at: Pt; division: string | null; besideAgentId: number | null }
@@ -108,8 +110,12 @@ export function layoutOffice(departments: Department[], agents: HiredAgent[]): O
       set(door.x, door.y, 'door');
 
       const windows: Pt[] = [{ x: inner.x, y: inner.y + 1 }, { x: inner.x + ROOM_INNER_WIDTH - 1, y: inner.y + 1 }];
+      // The plant takes the first floor tile below the left window, so that window's spot moves one tile down.
+      const plant: Pt = { x: inner.x, y: inner.y + ROOM_BACK };
+      set(plant.x, plant.y, 'furniture');
       windows.forEach((w, i) => spots.push({
-        id: `window:${d.division}:${i}`, kind: 'window', at: { x: w.x, y: w.y + 1 }, division: d.division, besideAgentId: null,
+        id: `window:${d.division}:${i}`, kind: 'window', division: d.division, besideAgentId: null,
+        at: i === 0 ? { x: plant.x, y: plant.y + 1 } : { x: w.x, y: w.y + 1 },
       }));
 
       const desks: DeskMap[] = ids.map((agentId, deskIndex) => {
@@ -123,7 +129,7 @@ export function layoutOffice(departments: Department[], agents: HiredAgent[]): O
         spots.push({ id: `beside:${agentId}`, kind: 'beside', at: { x: chair.x + 1, y: chair.y }, division: d.division, besideAgentId: agentId });
         return { agentId, deskIndex, desk, chair };
       });
-      rooms.push({ division: d.division, label: d.label, color: d.color, rect, inner, door, desks, windows });
+      rooms.push({ division: d.division, label: d.label, color: d.color, rect, inner, door, desks, windows, plant });
     });
   });
 

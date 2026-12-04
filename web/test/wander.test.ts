@@ -213,34 +213,39 @@ describe('Wander', () => {
     expect([find(w, a0.agentId).x, find(w, a0.agentId).y]).not.toEqual([a0.x, a0.y]);
   });
 
-  it('walking toggles frame every 150 ms and faces the step direction', () => {
-    const o: WanderOptions = { rng: () => 0 };
-    const w = new Wander(m, o);
-    run(w, 20_000); // the agent starts walking on the step that reaches its timer
-    w.step(50);
-    const id = w.walkers().find((a) => a.mode === 'walking')!.agentId;
-    const frames: number[] = [find(w, id).frame];
-    for (let i = 0; i < 6; i++) { w.step(50); frames.push(find(w, id).frame); }
-    // samples at 50, 100, ... 350 ms of walking: toggles at 150 and 300
-    expect(frames).toEqual([0, 0, 1, 1, 1, 0, 0]);
-    // chair 0 -> coffee at the far left: x decreases at some point, so facing is left; vertical steps keep it
-    const faces = new Set<string>();
-    for (let i = 0; i < 400; i++) { w.step(50); const a = find(w, id); if (a.mode === 'walking') faces.add(a.facing); }
-    expect(faces.has('left') || faces.has('right')).toBe(true);
-  });
-
-  it('facing follows horizontal steps and is kept on vertical ones', () => {
+  it('facing follows the path in all four directions', () => {
     const w = new Wander(m, { rng: () => 0 });
     run(w, 20_050);
     const id = w.walkers().find((a) => a.mode === 'walking')!.agentId;
-    let px = find(w, id).x;
-    let facing = find(w, id).facing;
-    for (let i = 0; i < 2000 && find(w, id).mode === 'walking'; i++) {
-      w.step(50);
+    const seen = new Set<string>();
+    let p = find(w, id);
+    for (let i = 0; i < 4000 && (find(w, id).mode === 'walking' || seen.size === 0); i++) {
+      w.step(10);
       const a = find(w, id);
-      if (a.x < px - 1e-9) facing = 'left'; else if (a.x > px + 1e-9) facing = 'right';
-      expect(a.facing).toBe(facing);
-      px = a.x;
+      const dx = a.x - p.x, dy = a.y - p.y;
+      if (a.mode === 'walking' && (dx !== 0 || dy !== 0)) {
+        const want = Math.abs(dx) > 1e-9 ? (dx > 0 ? 'right' : 'left') : dy < 0 ? 'up' : 'down';
+        // A step can cross a corner; only judge steps along one axis.
+        if (Math.abs(dx) < 1e-9 || Math.abs(dy) < 1e-9) expect(a.facing).toBe(want);
+        seen.add(a.facing);
+      }
+      p = a;
     }
+    expect(seen.size).toBeGreaterThanOrEqual(2);
+  });
+
+  it('every one of the four facings occurs on some walk', () => {
+    const w = new Wander(mapOf([1, 2, 3, 4, 5, 6]), { rng: seq(0, 0.5, 0.99) });
+    const seen = new Set<string>();
+    for (let i = 0; i < 40_000; i++) {
+      w.step(50);
+      for (const a of w.walkers()) if (a.mode === 'walking') seen.add(a.facing);
+    }
+    expect([...seen].sort()).toEqual(['down', 'left', 'right', 'up']);
+  });
+
+  it('a seated walker faces up', () => {
+    const w = new Wander(m);
+    for (const a of w.walkers()) expect(a.facing).toBe('up');
   });
 });

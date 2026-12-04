@@ -15,7 +15,7 @@ const dept: Department = { division: 'engineering', label: 'ENG', color: '#12345
 const m = layoutOffice([dept], [agent(1), agent(2)]);
 const view = { width: 1100, height: 600 };
 const cam: Cam = { cx: (m.width * TILE) / 2, cy: (m.height * TILE) / 2, zoom: 2 };
-const walker = (agentId: number, x: number, y: number): Walker => ({ agentId, x, y, facing: 'right', frame: 0, mode: 'walking', spotId: null });
+const walker = (agentId: number, x: number, y: number): Walker => ({ agentId, x, y, facing: 'right', mode: 'walking', spotId: null });
 const px = (tx: number, ty: number) => toScreen(cam, view, { x: tx * TILE, y: ty * TILE });
 
 describe('hitTest', () => {

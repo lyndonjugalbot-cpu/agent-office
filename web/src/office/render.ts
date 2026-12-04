@@ -205,7 +205,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, a: FrameArgs): void {
   const typing = Math.floor(a.now / 250) % 2 === 1;
   for (const w of a.walkers) {
     const status = a.visuals.get(w.agentId)?.status;
-    const bob = (w.mode === 'seated' && status === 'working' && typing) || (w.mode === 'walking' && w.frame === 1);
+    const bob = (w.mode === 'seated' && status === 'working' && typing);
     const raise = bob && !a.reducedMotion ? 1 : 0;
     const x = Math.round(w.x * TILE);
     const y = Math.round(w.y * TILE) - 4 - raise;

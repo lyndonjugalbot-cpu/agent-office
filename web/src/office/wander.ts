@@ -1,3 +1,4 @@
+import type { Facing } from './iso';
 import type { OfficeMap } from './layout';
 import { findPath } from './path';
 import type { Pt } from './tiles';
@@ -9,12 +10,11 @@ export const FAST_TIMING: WanderTiming = { waitMinMs: 1000, waitMaxMs: 2000, sta
 
 export type WalkMode = 'seated' | 'walking' | 'staying';
 export interface Walker {
-  agentId: number; x: number; y: number; facing: 'left' | 'right'; frame: 0 | 1; mode: WalkMode; spotId: string | null;
+  agentId: number; x: number; y: number; facing: Facing; mode: WalkMode; spotId: string | null;
 }
 export interface WanderOptions { rng?: () => number; timing?: WanderTiming; reducedMotion?: boolean }
 
 const SPEED = 3 / 1000; // tiles per ms
-const FRAME_MS = 150;
 const MAX_DT = 100;
 
 type Phase = 'seated' | 'out' | 'stay' | 'back' | 'in';
@@ -26,7 +26,6 @@ interface Agent extends Walker {
   path: Pt[]; // remaining waypoints
   last: Pt; // last tile reached
   timer: number; // clock time of the next wait / stay expiry
-  frameAcc: number;
 }
 
 const chairKey = (m: OfficeMap): string =>
@@ -106,7 +105,7 @@ export class Wander {
 
   walkers(): readonly Walker[] {
     return [...this.agents.values()]
-      .map((a): Walker => ({ agentId: a.agentId, x: a.x, y: a.y, facing: a.facing, frame: a.frame, mode: a.mode, spotId: a.spotId }))
+      .map((a): Walker => ({ agentId: a.agentId, x: a.x, y: a.y, facing: a.facing, mode: a.mode, spotId: a.spotId }))
       .sort((p, q) => p.y - q.y || p.agentId - q.agentId);
   }
 
@@ -118,8 +117,8 @@ export class Wander {
 
   private seatedAgent(agentId: number, chair: Pt, division: string | null): Agent {
     return {
-      agentId, x: chair.x, y: chair.y, facing: 'right', frame: 0, mode: 'seated', spotId: null,
-      phase: 'seated', chair, division, path: [], last: chair, frameAcc: 0,
+      agentId, x: chair.x, y: chair.y, facing: 'up', mode: 'seated', spotId: null,
+      phase: 'seated', chair, division, path: [], last: chair,
       timer: this.clock + this.rand(this.timing.waitMinMs, this.timing.waitMaxMs),
     };
   }
@@ -130,7 +129,7 @@ export class Wander {
 
   private sit(a: Agent): void {
     a.x = a.chair.x; a.y = a.chair.y; a.mode = 'seated'; a.phase = 'seated'; a.spotId = null; a.path = []; a.last = a.chair;
-    a.frame = 0; a.frameAcc = 0;
+    a.facing = 'up';
     a.timer = this.clock + this.rand(this.timing.waitMinMs, this.timing.waitMaxMs);
   }
 
@@ -139,7 +138,7 @@ export class Wander {
     const p = findPath(this.map, from, to);
     if (!p) return false;
     a.x = from.x; a.y = from.y; a.last = from;
-    a.path = p.slice(1); a.phase = phase; a.mode = 'walking'; a.frame = 0; a.frameAcc = 0;
+    a.path = p.slice(1); a.phase = phase; a.mode = 'walking';
     return true;
   }
 
@@ -149,7 +148,7 @@ export class Wander {
     const p = findPath(this.map, via, a.chair);
     if (!p) { this.sit(a); return; }
     a.path = p;
-    a.phase = 'back'; a.mode = 'walking'; a.frame = 0; a.frameAcc = 0;
+    a.phase = 'back'; a.mode = 'walking';
   }
 
   private tryWander(a: Agent): void {
@@ -176,18 +175,14 @@ export class Wander {
       const dy = t.y - a.y;
       const dist = Math.hypot(dx, dy);
       if (dx !== 0) a.facing = dx > 0 ? 'right' : 'left';
+      else if (dy !== 0) a.facing = dy < 0 ? 'up' : 'down';
       if (dist <= left) {
         a.x = t.x; a.y = t.y; a.last = t; left -= dist; a.path.shift();
       } else {
         a.x += (dx / dist) * left; a.y += (dy / dist) * left; left = 0;
       }
     }
-    if (a.path.length > 0) {
-      a.frameAcc += dt;
-      while (a.frameAcc >= FRAME_MS) { a.frameAcc -= FRAME_MS; a.frame = a.frame === 0 ? 1 : 0; }
-      return;
-    }
-    a.frame = 0; a.frameAcc = 0;
+    if (a.path.length > 0) return;
     if (a.phase === 'out') {
       a.phase = 'stay'; a.mode = 'staying';
       a.timer = this.clock + this.rand(this.timing.stayMinMs, this.timing.stayMaxMs);

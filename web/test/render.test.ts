@@ -40,8 +40,8 @@ describe('drawFrame', () => {
     personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: '2026-01-01T00:00:00Z', firedAt: null,
     personaUpdateAvailable: false,
   }]);
-  const seated: Walker = { agentId: 1, x: 2, y: 4, facing: 'right', frame: 0, mode: 'seated', spotId: null };
-  const walking: Walker = { ...seated, mode: 'walking', frame: 1 };
+  const seated: Walker = { agentId: 1, x: 2, y: 4, facing: 'right', mode: 'seated', spotId: null };
+  const walking: Walker = { ...seated, mode: 'walking' };
   const agentY = (walker: Walker, reducedMotion: boolean): number => {
     const { ctx, rects } = fakeCtx();
     drawFrame(ctx, {
@@ -55,10 +55,10 @@ describe('drawFrame', () => {
   it('a working agent types: its head bobs up 1 pixel on the beat', () => {
     expect(agentY(seated, false)).toBe(agentY(seated, true) - 1);
   });
-  it('no typing bob and no walking bob under reduced motion', () => {
+  it('no typing bob under reduced motion, and no walking bob at all', () => {
     const still = 4 * 16 - 4 + 1;
     expect(agentY(seated, true)).toBe(still);
     expect(agentY(walking, true)).toBe(still);
-    expect(agentY(walking, false)).toBe(still - 1);
+    expect(agentY(walking, false)).toBe(still);
   });
 });

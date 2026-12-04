@@ -26,7 +26,7 @@ describe('positionLabels', () => {
     const el = fakeEl();
     r.anchors.set('agent:1', { el, x: 0, y: 0, agentId: 1, px: NaN, py: NaN, shown: false });
     positionLabels(r, { cx: 0, cy: 0, zoom: 1 }, view, [
-      { agentId: 1, x: 2, y: 3, facing: 'right', frame: 0, mode: 'seated', spotId: null },
+      { agentId: 1, x: 2, y: 3, facing: 'right', mode: 'seated', spotId: null },
     ]);
     expect(el.style.visibility).toBe('visible');
     expect(el.style.transform).toBe(`translate(${400 + 40}px, ${300 + 48 - 5}px)`);

@@ -2,6 +2,7 @@ import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { layoutOffice, tileAt, walkable } from '../src/office/layout';
 import { findPath } from '../src/office/path';
+import { ROOM_BACK } from '../src/office/tiles';
 
 const agent = (id: number, firedAt: string | null = null): HiredAgent => ({
   id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', model: 'claude-haiku-5-5',
@@ -117,7 +118,7 @@ describe('layoutOffice', () => {
     expect(by('water').at).toEqual({ x: 29, y: 14 });
     expect(by('sofa:0').at).toEqual({ x: 8, y: 14 });
     expect(by('sofa:1').at).toEqual({ x: 23, y: 14 });
-    expect(by('window:eng:0')).toMatchObject({ kind: 'window', at: { x: 1, y: 3 }, division: 'eng', besideAgentId: null });
+    expect(by('window:eng:0')).toMatchObject({ kind: 'window', at: { x: 1, y: 4 }, division: 'eng', besideAgentId: null });
     expect(by('window:eng:1').at).toEqual({ x: 13, y: 3 });
     expect(by('beside:8')).toMatchObject({ kind: 'beside', at: { x: 6, y: 4 }, division: 'eng', besideAgentId: 8 });
   });
@@ -147,5 +148,27 @@ describe('layoutOffice', () => {
     // And the lone room of a one-agent office.
     const one = layoutOffice([dept('a', 0, [1])], [agent(1)]);
     for (const t of [one.rooms[0].desks[0].chair, ...one.spots.map((s) => s.at)]) expect(findPath(one, one.entrance, t)).not.toBeNull();
+  });
+
+  it('every room has a plant at its back-left floor corner, on a furniture tile', () => {
+    const deps = [dept('a', 0, range(1, 6)), dept('b', 1, range(7, 3))];
+    const m = layoutOffice(deps, range(1, 9).map((i) => agent(i)));
+    for (const r of m.rooms) {
+      expect(r.plant).toEqual({ x: r.inner.x, y: r.inner.y + ROOM_BACK });
+      expect(tileAt(m, r.plant)).toBe('furniture');
+      expect(walkable(m, r.plant)).toBe(false);
+    }
+  });
+
+  it('no spot sits on a plant, and every spot is reachable from its room door', () => {
+    const deps = [dept('a', 0, range(1, 6)), dept('b', 1, range(7, 6)), dept('c', 2, range(13, 3))];
+    const m = layoutOffice(deps, range(1, 15).map((i) => agent(i)));
+    const plants = [...m.plants, ...m.rooms.map((r) => r.plant)];
+    for (const s of m.spots) expect(plants).not.toContainEqual(s.at);
+    for (const r of m.rooms) {
+      for (const s of m.spots.filter((x) => x.division === r.division)) {
+        expect(findPath(m, r.door, s.at), s.id).not.toBeNull();
+      }
+    }
   });
 });
