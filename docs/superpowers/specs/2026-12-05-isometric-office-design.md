@@ -81,7 +81,7 @@ The tile grid from the pixel office §4 is unchanged: lobby, corridor, rooms, de
   - a room's floor is tinted toward its division's colour;
   - the corridor and lobby floors are a neutral light grey.
 - **Desks:** each desk is the office desk model with a computer screen and keyboard facing the chair, and an office chair on the chair tile.
-- **Room plant:** each room gets a potted plant in its back-left inner corner. `layoutOffice` adds the tile to `plants` and marks it as furniture, so it blocks walking.
+- **Room plant:** each room gets a potted plant in its back-left inner corner. `layoutOffice` adds the tile to `plants` and marks it as furniture, so it blocks walking. The left window spot moves one tile toward the front to make room.
 - **Lobby:** the hiring desk, project board, coffee machine, water cooler, sofas and plants keep their current tiles.
 
 ## 5. Agents
@@ -137,7 +137,7 @@ The rules and `agentVisual` logic from pixel office §6 are unchanged.
 
 ## 7. Camera
 
-- **Angle:** true isometric. The camera looks down at 35.264° from horizontal, from the front-right corner, at 45° between the map's x and y axes. One floor tile is a 2:1 diamond on screen.
+- **Angle:** true isometric. The camera looks down at 35.264° from horizontal, from the front-right corner, at 45° between the map's x and y axes. One floor tile is a diamond on screen, √3 times as wide as it is tall.
 - **Camera state:** the floor point at the centre of the view (in tiles), plus a zoom in screen pixels per world unit.
 - **Zoom levels:** 16, 24, 36, 54 and 80 screen pixels per world unit.
   - Scrolling, and pinching on a trackpad, step through the levels with the current wheel rules, keeping the floor point under the pointer still.
@@ -192,7 +192,7 @@ The unit stays `web/src/office`.
 
 **Unit tests (Vitest):**
 - **`iso`:**
-  - a tile's corners land on a 2:1 diamond;
+  - a tile's corners land on a diamond √3 times as wide as it is tall;
   - screen → floor → screen round trips;
   - a rectangle's outline contains its corners.
 - **`camera`:**
