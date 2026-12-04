@@ -377,9 +377,9 @@ test.describe('camera, with motion', () => {
     await expect(panel).toBeVisible();
     const beside = await settledCamera(page);
     expect(beside).not.toEqual(framed);
-    // The room (its sign is centred over it) sits in the middle of the part of the map the panel leaves. The camera keeps
-    // its centre inside the office outline, so a room near the edge can sit a little off the exact middle: allow a quarter
-    // of the uncovered width either way.
+    // The room (its sign is centred over it) sits in the middle of the part of the map the panel leaves. The sign is not
+    // at the room outline's screen centre: it sits about 1.06 x zoom px right of it for a one-band room and 2.12 x zoom
+    // for two, so allow a quarter of the uncovered width either way.
     const canvas = (await page.getByTestId('office-map').locator('canvas').boundingBox())!;
     const panelBox = (await panel.boundingBox())!;
     const s = await centreOf(sign);
@@ -439,6 +439,9 @@ test("office shows a message when it can't be drawn", async ({ page }) => {
   await expect(page.getByTestId('team-list').getByTestId(`team-row-${id}`)).toBeVisible();
   await page.getByTestId(`team-row-${id}`).click();
   await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
+  // Hiring still works while the office is unavailable.
+  await page.getByTestId('open-hiring').click();
+  await expect(page.getByTestId('roster-search')).toBeVisible();
 });
 
 test('no WebGL shows the message', async ({ page }) => {
@@ -451,5 +454,7 @@ test('no WebGL shows the message', async ({ page }) => {
   });
   await setup(page);
   await expect(page.getByTestId('office-unavailable')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('office-unavailable')).toHaveText(UNAVAILABLE);
+  await expect(page.getByTestId('office-map').locator('canvas')).toHaveCount(0);
   await expect(page.getByTestId('team-list')).toBeVisible();
 });

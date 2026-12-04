@@ -52,7 +52,7 @@ export function App() {
           <TopBar />
           <div className="flex min-h-0 flex-1">
             <TeamList />
-            {/* The pixel office stays mounted behind the panels; another screen covers it (and pauses its drawing). */}
+            {/* The office stays mounted behind the panels; another screen covers it (and pauses its drawing). */}
             <main className="relative min-w-0 flex-1">
               <OfficeView />
               {screen === 'office' ? (
