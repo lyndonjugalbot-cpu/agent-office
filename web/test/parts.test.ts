@@ -62,6 +62,9 @@ describe('buildingParts', () => {
     expect(wallAt(p, 0, 15)).toBe(WALL_HIGH);
     expect(wallAt(p, 32, 15)).toBe(WALL_LOW);
     expect(wallAt(p, 10, 20)).toBe(WALL_LOW);
+    // Front-right corner posts: their only floor-like neighbour is to the north-west, and they are still low.
+    expect(wallAt(p, 32, 11)).toBe(WALL_LOW);
+    expect(wallAt(p, 32, 20)).toBe(WALL_LOW);
     // With no room above it, the lobby's back wall is high.
     const empty = buildingParts(layoutOffice([], []), { sitting: true });
     expect(wallAt(empty, 10, 0)).toBe(WALL_HIGH);
