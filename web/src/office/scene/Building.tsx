@@ -1,7 +1,7 @@
 /** The building: floors, walls, furniture and lights, from buildingParts. Suspends while the models load. */
 import { Merged } from '@react-three/drei';
-import { useEffect, useLayoutEffect, useMemo, useRef, type JSX } from 'react';
-import { BoxGeometry, Color, Object3D, PlaneGeometry, type BufferGeometry, type InstancedMesh } from 'three';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, type JSX } from 'react';
+import { BoxGeometry, Color, Object3D, PlaneGeometry, type BufferGeometry, type DirectionalLight, type InstancedMesh } from 'three';
 import {
   deskTop, DESK_SPAN, FURNITURE_SIZE, ProjectBoard, usePrepared, useOfficeModels, WaterCooler, WINDOW_SCALE,
   type Prepared,
@@ -75,11 +75,14 @@ function Lights({ width, depth }: { width: number; depth: number }): JSX.Element
   const dist = r + 10;
   const pos: [number, number, number] = [cx + SUN_DIR[0] / len * dist, SUN_DIR[1] / len * dist, cz + SUN_DIR[2] / len * dist];
   useLayoutEffect(() => { target.position.set(cx, 0, cz); target.updateMatrixWorld(); }, [target, cx, cz]);
+  // three only builds the shadow camera's projection once; R3F doesn't refresh it when the frustum props change.
+  const light = useRef<DirectionalLight>(null);
+  useLayoutEffect(() => { light.current?.shadow.camera.updateProjectionMatrix(); }, [r, dist]);
   return (
     <>
       <ambientLight intensity={1.2} />
       <primitive object={target} />
-      <directionalLight position={pos} target={target} intensity={2} castShadow
+      <directionalLight ref={light} position={pos} target={target} intensity={2} castShadow
         shadow-mapSize={[SHADOW_MAP, SHADOW_MAP]} shadow-bias={-0.0005} shadow-normalBias={0.02}
         shadow-camera-left={-r} shadow-camera-right={r} shadow-camera-top={r} shadow-camera-bottom={-r}
         shadow-camera-near={0.5} shadow-camera-far={dist + r + 5} />
@@ -87,7 +90,7 @@ function Lights({ width, depth }: { width: number; depth: number }): JSX.Element
   );
 }
 
-export function Building({ parts }: { parts: BuildingParts }): JSX.Element {
+export const Building = memo(function Building({ parts }: { parts: BuildingParts }): JSX.Element {
   const models = useOfficeModels();
   const f = models.furniture;
   const kit = {
@@ -131,7 +134,6 @@ export function Building({ parts }: { parts: BuildingParts }): JSX.Element {
       <Repeated model={kit.keyboard} at={parts.keyboards} lift={top} />
       <Repeated model={kit.chair} at={parts.chairs} />
       <Repeated model={kit.sofa} at={parts.sofas} />
-      {/* plantB (plantSmall1) is a 0.18-high desk plant, too small for a floor corner: every plant is pottedPlant. */}
       <Repeated model={kit.plant} at={parts.plants} />
       <Single model={kit.hiringDesk} at={parts.hiringDesk} />
       <group position={[parts.coffee.x, 0, parts.coffee.y]} rotation={[0, parts.coffee.yaw, 0]}>
@@ -145,4 +147,4 @@ export function Building({ parts }: { parts: BuildingParts }): JSX.Element {
       <ProjectBoard {...parts.board} />
     </group>
   );
-}
+});
