@@ -307,7 +307,7 @@ export function OfficeView() {
     >
       {unavailable ? (
         <p data-testid="office-unavailable" className="absolute left-1/2 top-1/2 max-w-sm -translate-x-1/2 -translate-y-1/2 border border-slate-400 bg-slate-950/90 px-3 py-2 text-center text-sm text-white">
-          The office view can't be shown in this browser (it needs WebGL). The Team list still works.
+          The office couldn't be drawn. Your team is still in the Team list.
         </p>
       ) : (
         <>
@@ -329,7 +329,7 @@ export function OfficeView() {
           <Labels map={map} agents={agents} visuals={visuals} focused={focused} registry={labels} onRoom={frameRoom} />
           {!ready && (
             <p data-testid="office-loading" className="pointer-events-none absolute z-[100000] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border border-slate-400 bg-slate-950/90 px-3 py-1 text-sm text-white">
-              Loading the office…
+              Setting up the office…
             </p>
           )}
         </>
