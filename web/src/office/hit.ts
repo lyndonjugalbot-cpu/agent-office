@@ -1,6 +1,7 @@
-import { toMap, type Cam, type View } from './camera';
+import { toFloor, toScreen, type Cam, type View } from './camera';
+import { FIGURE_H, type ScreenPt } from './iso';
 import type { OfficeMap } from './layout';
-import { TILE, type TileRect } from './tiles';
+import type { TileRect } from './tiles';
 import type { Walker } from './wander';
 
 export type MapHit =
@@ -8,21 +9,27 @@ export type MapHit =
   | { kind: 'hiring' } | { kind: 'board' } | null;
 
 const inTiles = (r: TileRect, p: { x: number; y: number }): boolean =>
-  p.x >= r.x * TILE && p.x < (r.x + r.w) * TILE && p.y >= r.y * TILE && p.y < (r.y + r.h) * TILE;
+  p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
 
-/** `walkers` is sorted back to front, so a higher index is drawn in front and wins. */
+const MARGIN = 4;
+
+/**
+ * An agent's figure is a screen rectangle: +-0.3 tiles-worth of pixels across the foot, from the head down to the foot,
+ * grown by 4 px. The one with the larger x + y is in front and wins (a later walker wins a tie).
+ */
 export function hitTest(
-  map: OfficeMap, walkers: readonly Walker[], cam: Cam, view: View, s: { x: number; y: number },
+  map: OfficeMap, walkers: readonly Walker[], cam: Cam, view: View, s: ScreenPt,
 ): MapHit {
-  const p = toMap(cam, view, s);
-  const grow = 4 / cam.zoom;
-  for (let i = walkers.length - 1; i >= 0; i--) {
-    const w = walkers[i];
-    const x = w.x * TILE, y = w.y * TILE - 4;
-    if (p.x >= x - grow && p.x <= x + TILE + grow && p.y >= y - grow && p.y <= y + TILE + grow) {
-      return { kind: 'agent', agentId: w.agentId };
-    }
+  let best: Walker | null = null;
+  for (const w of walkers) {
+    const foot = toScreen(cam, view, { x: w.x + 0.5, h: 0, y: w.y + 0.5 });
+    const head = toScreen(cam, view, { x: w.x + 0.5, h: FIGURE_H, y: w.y + 0.5 });
+    const half = 0.3 * cam.zoom + MARGIN;
+    if (s.x < foot.x - half || s.x > foot.x + half || s.y < head.y - MARGIN || s.y > foot.y + MARGIN) continue;
+    if (!best || w.x + w.y >= best.x + best.y) best = w;
   }
+  if (best) return { kind: 'agent', agentId: best.agentId };
+  const p = toFloor(cam, view, s);
   if (inTiles(map.hiringDesk, p)) return { kind: 'hiring' };
   if (inTiles(map.projectBoard, p)) return { kind: 'board' };
   const room = map.rooms.find((r) => inTiles(r.rect, p));

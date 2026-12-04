@@ -1,0 +1,221 @@
+/**
+ * Loading and preparing the Kenney models, cloning characters, and the two pieces drawn from simple shapes.
+ * Kenney origins sit at a model's left-front-bottom corner, so everything is placed by its bounding box instead.
+ */
+import { useGLTF } from '@react-three/drei';
+import { useEffect, useMemo, type JSX } from 'react';
+import {
+  AnimationClip, AnimationMixer, Box3, Group, Matrix4, Mesh, MeshBasicMaterial, RingGeometry, Vector3,
+  type Skeleton, type SkinnedMesh,
+  type AnimationAction, type BufferGeometry, type Material, type Object3D,
+} from 'three';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { CHARACTERS, CLIPS, CLOTHES_MATERIAL, FURNITURE, SCREEN_FACE, type FurnitureName } from './art';
+import { FIGURE_H } from './iso';
+import type { Placed } from './scene/parts';
+
+/** One uniform scale for every furniture model: a desk top stands about 0.5 high, about 55 % of FIGURE_H. */
+export const FURNITURE_SIZE = 1.3;
+/** Desks are stretched along their long axis to span this much of their 2-tile rect. */
+export const DESK_SPAN = 1.8;
+/** The window-wall panel keeps the kit's own size: 1 wide, 1.29 high. */
+export const WINDOW_SCALE = 1;
+/** How far a seated figure is lifted so the sit clip (which sits on the ground) lands on the chair seat. */
+export const SEAT_HEIGHT = 0.35;
+
+export interface Model { scene: Object3D; animations: AnimationClip[] }
+export interface OfficeModels { furniture: Record<FurnitureName, Model>; characters: ReadonlyMap<string, Model> }
+
+const FURNITURE_NAMES = Object.keys(FURNITURE) as FurnitureName[];
+const PATHS = [...FURNITURE_NAMES.map((n) => FURNITURE[n]), ...CHARACTERS];
+
+/** Every furniture and character model; suspends while they load. */
+export function useOfficeModels(): OfficeModels {
+  const loaded: Model[] = useGLTF(PATHS);
+  const furniture = Object.fromEntries(FURNITURE_NAMES.map((n, i) => [n, loaded[i]])) as Record<FurnitureName, Model>;
+  const characters = new Map(CHARACTERS.map((p, i) => [p, loaded[FURNITURE_NAMES.length + i]]));
+  return { furniture, characters };
+}
+
+const boxes = new WeakMap<Object3D, Box3>();
+/** The model's own bounding box, unscaled; cached per loaded scene. */
+export function boxOf(model: Model): Box3 {
+  let b = boxes.get(model.scene);
+  if (!b) {
+    model.scene.updateMatrixWorld(true);
+    b = new Box3().setFromObject(model.scene);
+    boxes.set(model.scene, b);
+  }
+  return b;
+}
+
+/** A model's meshes with the placement baked into copies of their geometry: centred on x/z, standing on y = 0. */
+export interface Prepared { meshes: Mesh[]; size: Vector3 }
+
+export function prepareModel(model: Model, scale: number, spanX?: number): Prepared {
+  const box = boxOf(model);
+  const raw = box.getSize(new Vector3());
+  const sx = spanX !== undefined && raw.x > 0 ? spanX / raw.x : scale;
+  const centre = box.getCenter(new Vector3());
+  const place = new Matrix4().makeScale(sx, scale, scale)
+    .multiply(new Matrix4().makeTranslation(-centre.x, -box.min.y, -centre.z));
+  const rootInverse = model.scene.matrixWorld.clone().invert();
+  const meshes: Mesh[] = [];
+  model.scene.traverse((o) => {
+    const m = o as Mesh;
+    if (!m.isMesh) return;
+    const geometry = m.geometry.clone();
+    geometry.applyMatrix4(place.clone().multiply(rootInverse).multiply(m.matrixWorld));
+    const copy = new Mesh(geometry, m.material);
+    copy.castShadow = true;
+    copy.receiveShadow = true;
+    meshes.push(copy);
+  });
+  return { meshes, size: new Vector3(raw.x * sx, raw.y * scale, raw.z * scale) };
+}
+
+/** prepareModel, memoised, with its geometry copies disposed when the model or the scale changes or on unmount. */
+export function usePrepared(model: Model, scale: number, spanX?: number): Prepared {
+  const prepared = useMemo(() => prepareModel(model, scale, spanX), [model, scale, spanX]);
+  useEffect(() => () => prepared.meshes.forEach((m) => m.geometry.dispose()), [prepared]);
+  return prepared;
+}
+
+/** The desk top's height once scaled. */
+export const deskTop = (models: OfficeModels): number => boxOf(models.furniture.desk).getSize(new Vector3()).y * FURNITURE_SIZE;
+
+/** The status panel of a screen model placed by prepareModel on a desk: its centre (model space, yaw 0) and size. */
+export function screenPanel(models: OfficeModels): { offset: Vector3; w: number; h: number } {
+  const box = boxOf(models.furniture.screen);
+  const c = box.getCenter(new Vector3());
+  const s = FURNITURE_SIZE;
+  const offset = new Vector3(
+    (SCREEN_FACE.x - c.x) * s,
+    deskTop(models) + (SCREEN_FACE.y - box.min.y) * s,
+    (SCREEN_FACE.z - c.z) * s + 0.004, // just in front of the model's own panel
+  );
+  return { offset, w: SCREEN_FACE.w * s, h: SCREEN_FACE.h * s };
+}
+
+export interface CharacterRig {
+  /** Position and yaw go on this group; the scaled figure and the ring are its children. */
+  root: Object3D;
+  mixer: AnimationMixer;
+  actions: { walk: AnimationAction; idle: AnimationAction; sit: AnimationAction | null };
+  ring: Mesh | null;
+  /** Stops the mixer and frees what this rig created (tinted materials, the ring). The shared GLTF is kept. */
+  dispose: () => void;
+}
+
+const RING_INNER = 0.28, RING_OUTER = 0.4, RING_LIFT = 0.01;
+
+/** A character of FIGURE_H height. Clothes are tinted when CLOTHES_MATERIAL is set, else the figure stands on a ring. */
+export function cloneCharacter(models: OfficeModels, path: string, colour: string): CharacterRig {
+  const model = models.characters.get(path) ?? models.characters.get(CHARACTERS[0])!;
+  const body = cloneSkinned(model.scene);
+  const height = boxOf(model).getSize(new Vector3()).y;
+  body.scale.setScalar(height > 0 ? FIGURE_H / height : 1);
+  const owned: Array<Material | BufferGeometry> = [];
+  const tinted = new Map<Material, Material>();
+  const skeletons: Skeleton[] = [];
+  body.traverse((o) => {
+    if ((o as SkinnedMesh).isSkinnedMesh) skeletons.push((o as SkinnedMesh).skeleton);
+    const m = o as Mesh;
+    if (!m.isMesh) return;
+    m.castShadow = true;
+    m.frustumCulled = false; // animated: the bind-pose bounds don't follow the clip
+    if (!CLOTHES_MATERIAL) return;
+    const tint = (mat: Material): Material => {
+      if (mat.name !== CLOTHES_MATERIAL || !('color' in mat)) return mat;
+      let t = tinted.get(mat);
+      if (!t) {
+        t = mat.clone();
+        (t as Material & { color: { set: (c: string) => void } }).color.set(colour);
+        tinted.set(mat, t);
+        owned.push(t);
+      }
+      return t;
+    };
+    m.material = Array.isArray(m.material) ? m.material.map(tint) : tint(m.material);
+  });
+
+  const root = new Group();
+  root.add(body);
+  let ring: Mesh | null = null;
+  if (tinted.size === 0) {
+    const geometry = new RingGeometry(RING_INNER, RING_OUTER, 32).rotateX(-Math.PI / 2);
+    const material = new MeshBasicMaterial({ color: colour });
+    ring = new Mesh(geometry, material);
+    ring.position.y = RING_LIFT;
+    ring.receiveShadow = false;
+    owned.push(geometry, material);
+    root.add(ring);
+  }
+
+  const mixer = new AnimationMixer(body);
+  const action = (name: string | null): AnimationAction | null => {
+    const clip = name ? AnimationClip.findByName(model.animations, name) : null;
+    return clip ? mixer.clipAction(clip) : null;
+  };
+  const idle = action(CLIPS.idle) ?? mixer.clipAction(new AnimationClip('still', 0, []));
+  const actions = { walk: action(CLIPS.walk) ?? idle, idle, sit: action(CLIPS.sit) };
+
+  return {
+    root, mixer, actions, ring,
+    dispose: () => {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(body);
+      root.removeFromParent();
+      owned.forEach((d) => d.dispose());
+      skeletons.forEach((s) => s.dispose());
+    },
+  };
+}
+
+/** The ring's height above the floor when the rig's root is lifted by `lift` (seated, typing bob). */
+export function keepRingOnFloor(rig: CharacterRig, lift: number): void {
+  if (rig.ring) rig.ring.position.y = RING_LIFT - lift;
+}
+
+/** A pale blue bottle on a white box. */
+export function WaterCooler({ x, y, yaw }: Placed): JSX.Element {
+  return (
+    <group position={[x, 0, y]} rotation={[0, yaw, 0]}>
+      <mesh position={[0, 0.3, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.36, 0.6, 0.36]} />
+        <meshStandardMaterial color="#ffffff" />
+      </mesh>
+      <mesh position={[0, 0.78, 0]} castShadow>
+        <cylinderGeometry args={[0.13, 0.13, 0.36, 20]} />
+        <meshStandardMaterial color="#bfe3f5" transparent opacity={0.85} />
+      </mesh>
+    </group>
+  );
+}
+
+const NOTES = ['#fde68a', '#a7f3d0', '#bfdbfe'];
+
+/** A whiteboard on two legs with three coloured notes, facing +z at yaw 0. */
+export function ProjectBoard({ x, y, yaw }: Placed): JSX.Element {
+  const w = 2.2, h = 1.1, bottom = 0.55, depth = 0.05;
+  return (
+    <group position={[x, 0, y]} rotation={[0, yaw, 0]}>
+      {[-1, 1].map((side) => (
+        <mesh key={side} position={[side * (w / 2 - 0.1), (bottom + h / 2) / 2, 0]} castShadow>
+          <boxGeometry args={[0.05, bottom + h / 2, 0.05]} />
+          <meshStandardMaterial color="#9ca3af" />
+        </mesh>
+      ))}
+      <mesh position={[0, bottom + h / 2, 0]} castShadow receiveShadow>
+        <boxGeometry args={[w, h, depth]} />
+        <meshStandardMaterial color="#f8fafc" />
+      </mesh>
+      {NOTES.map((c, i) => (
+        <mesh key={c} position={[(i - 1) * 0.55, bottom + h / 2 + (i === 1 ? 0.15 : -0.05), depth / 2 + 0.003]}>
+          <planeGeometry args={[0.32, 0.32]} />
+          <meshStandardMaterial color={c} />
+        </mesh>
+      ))}
+    </group>
+  );
+}

@@ -1,6 +1,5 @@
-import { CHARACTERS, type CharacterLayers, type SpriteRef } from './sprites';
-
-export interface Look { body: SpriteRef; hair: SpriteRef; clothes: SpriteRef; accessory: SpriteRef | null }
+import { CHARACTERS } from './art';
+import type { AgentVisual } from './visual';
 
 /** FNV-1a 32-bit of `agent:${agentId}`. */
 export function hashId(agentId: number): number {
@@ -13,25 +12,25 @@ export function hashId(agentId: number): number {
   return h >>> 0;
 }
 
-const rgb = (hex: string): [number, number, number] => {
-  const n = parseInt(hex.replace('#', ''), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+/** A stable character model per agent. */
+export function lookFor(agentId: number, characters: readonly string[] = CHARACTERS): string {
+  return characters[hashId(agentId) % characters.length];
+}
+
+export type ScreenState = 'off' | 'on' | 'waiting' | 'alert';
+
+/** What the agent's desk screen shows. */
+export function screenState(v: AgentVisual): ScreenState {
+  if (v.alert) return 'alert';
+  if (v.status === 'waiting_for_you') return 'waiting';
+  return v.status === 'working' ? 'on' : 'off';
+}
+
+export const SCREEN_COLOURS: Record<ScreenState, string> = {
+  off: '#2b2f36', on: '#dbeafe', waiting: '#f59e0b', alert: '#ef4444',
 };
 
-/** A stable character look per agent; the clothes are the layer colour nearest the agent's own colour. */
-export function lookFor(agentId: number, color: string, layers: CharacterLayers = CHARACTERS): Look {
-  const h = hashId(agentId);
-  const body = layers.bodies[h % layers.bodies.length];
-  const hair = layers.hair[(h >>> 8) % layers.hair.length];
-  const a = (h >>> 16) % (layers.accessories.length + 1);
-  const accessory = a === 0 ? null : layers.accessories[a - 1];
-  const [r, g, b] = rgb(color);
-  let best = layers.clothes[0];
-  let bestD = Infinity;
-  for (const c of layers.clothes) {
-    const [cr, cg, cb] = rgb(c.color);
-    const d = (cr - r) ** 2 + (cg - g) ** 2 + (cb - b) ** 2;
-    if (d < bestD) { bestD = d; best = c; }
-  }
-  return { body, hair, clothes: best.ref, accessory };
+/** How far a working agent's body lifts, in tiles, on the 250 ms typing beat. */
+export function typingBob(now: number, reduced: boolean): number {
+  return reduced ? 0 : (Math.floor(now / 250) % 2) * 0.03;
 }

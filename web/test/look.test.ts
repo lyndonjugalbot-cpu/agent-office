@@ -1,39 +1,48 @@
 import { describe, expect, it } from 'vitest';
-import { hashId, lookFor } from '../src/office/look';
-import { CHARACTERS, type CharacterLayers } from '../src/office/sprites';
+import { CHARACTERS } from '../src/office/art';
+import { hashId, lookFor, screenState, SCREEN_COLOURS, typingBob } from '../src/office/look';
+import type { AgentVisual } from '../src/office/visual';
 
 const fnv1a = (s: string): number => {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
   return h >>> 0;
 };
-const ref = (col: number) => ({ sheet: 'characters' as const, col, row: 0 });
+const vis = (over: Partial<AgentVisual>): AgentVisual => ({ status: 'idle', action: null, alert: false, tick: false, ...over });
 
 describe('lookFor', () => {
-  it('same id, same look', () => expect(lookFor(7, '#ff0000')).toEqual(lookFor(7, '#ff0000')));
   it('hashId is FNV-1a', () => {
     for (const id of [0, 1, 42, 1000]) expect(hashId(id)).toBe(fnv1a(`agent:${id}`));
   });
-  it('picks layers by the hash slices', () => {
-    const h = hashId(3);
-    const l = lookFor(3, '#888888');
-    expect(l.body).toBe(CHARACTERS.bodies[h % CHARACTERS.bodies.length]);
-    expect(l.hair).toBe(CHARACTERS.hair[(h >>> 8) % CHARACTERS.hair.length]);
-    const a = (h >>> 16) % (CHARACTERS.accessories.length + 1);
-    expect(l.accessory).toBe(a === 0 ? null : CHARACTERS.accessories[a - 1]);
+  it('the same id always gives the same character', () => {
+    for (let id = 1; id < 50; id++) expect(lookFor(id)).toBe(lookFor(id));
+    expect(lookFor(3)).toBe(CHARACTERS[hashId(3) % CHARACTERS.length]);
   });
-  it('some agents have no accessory and some have one', () => {
-    const acc = Array.from({ length: 60 }, (_, i) => lookFor(i, '#888888').accessory);
-    expect(acc.some((a) => a === null)).toBe(true);
-    expect(acc.some((a) => a !== null)).toBe(true);
+  it('only listed (human) characters are chosen', () => {
+    for (let id = 1; id <= 500; id++) expect(CHARACTERS).toContain(lookFor(id));
   });
-  it('clothes nearest the agent colour', () => {
-    const layers: CharacterLayers = { ...CHARACTERS, clothes: [{ ref: ref(1), color: '#ff0000' }, { ref: ref(2), color: '#00ff00' }] };
-    expect(lookFor(1, '#ee1111', layers).clothes).toBe(layers.clothes[0].ref);
-    expect(lookFor(1, '#11ee11', layers).clothes).toBe(layers.clothes[1].ref);
+  it('spreads ids over at least half the characters', () => {
+    const used = new Set(Array.from({ length: 200 }, (_, i) => lookFor(i + 1)));
+    expect(used.size).toBeGreaterThanOrEqual(CHARACTERS.length / 2);
   });
-  it('a colour tie goes to the lowest index', () => {
-    const layers: CharacterLayers = { ...CHARACTERS, clothes: [{ ref: ref(1), color: '#000000' }, { ref: ref(2), color: '#000002' }] };
-    expect(lookFor(1, '#000001', layers).clothes).toBe(layers.clothes[0].ref);
+  it('takes a custom list', () => expect(lookFor(5, ['a', 'b'])).toBe(['a', 'b'][hashId(5) % 2]));
+});
+
+describe('screenState', () => {
+  it('alert beats waiting beats working; idle, queued and done are off', () => {
+    expect(screenState(vis({ status: 'working', alert: true }))).toBe('alert');
+    expect(screenState(vis({ status: 'waiting_for_you' }))).toBe('waiting');
+    expect(screenState(vis({ status: 'working' }))).toBe('on');
+    for (const status of ['idle', 'queued', 'done'] as const) expect(screenState(vis({ status }))).toBe('off');
+  });
+  it('has the four colours', () => {
+    expect(SCREEN_COLOURS).toEqual({ off: '#2b2f36', on: '#dbeafe', waiting: '#f59e0b', alert: '#ef4444' });
+  });
+});
+
+describe('typingBob', () => {
+  it('alternates 0 and 0.03 every 250 ms, and is 0 under reduced motion', () => {
+    expect([0, 249, 250, 499, 500, 750].map((t) => typingBob(t, false))).toEqual([0, 0, 0.03, 0.03, 0, 0.03]);
+    expect(typingBob(250, true)).toBe(0);
   });
 });

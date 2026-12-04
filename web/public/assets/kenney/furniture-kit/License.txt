@@ -1,9 +1,9 @@
 	
 
-	Roguelike Characters pack (2.0)
+	Furniture Kit (2.0)
 
 	Created/distributed by Kenney (www.kenney.nl)
-	Creation date: 20-05-2015
+	Creation date: 20-10-2018 16:21
 
 			------------------------------
 
@@ -16,6 +16,7 @@
 			------------------------------
 
 	Donate:   http://support.kenney.nl
+	Request:  http://request.kenney.nl
 	Patreon:  http://patreon.com/kenney/
 
 	Follow on Twitter for updates:

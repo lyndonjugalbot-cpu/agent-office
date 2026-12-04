@@ -13,7 +13,9 @@ const dept = (division: string, order: number, ids: number[]): Department => ({
   division, label: division.toUpperCase(), color: '#123456', order, agentIds: ids,
 });
 
-const m: OfficeMap = layoutOffice([dept('engineering', 0, [1])], [agent(1)]);
+const base: OfficeMap = layoutOffice([dept('engineering', 0, [1])], [agent(1)]);
+// The room plant at (1, 3) would otherwise block this fixture's leftOfDesk, so that tile is reset to floor.
+const m: OfficeMap = { ...base, tiles: base.tiles.map((k, i) => (i === 3 * base.width + 1 ? 'floor' : k)) };
 const entrance = m.entrance; // { x: 16, y: 17 }
 const chair = m.rooms[0].desks[0].chair; // { x: 2, y: 4 }
 const leftOfDesk: Pt = { x: 1, y: 3 };

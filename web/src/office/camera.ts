@@ -1,49 +1,67 @@
-/** Map points are art pixels; screen points are CSS pixels relative to the canvas top-left. */
-import { TILE } from './tiles';
+/**
+ * The isometric camera. A Cam centres on a floor point in tiles; zoom is screen px per world unit. "Zoom-1 screen"
+ * units are those of iso.project. Screen points are CSS pixels relative to the canvas top-left.
+ */
+import { floorAt, outline, project, WALL_HIGH, type Bounds, type ScreenPt, type WorldPt } from './iso';
+import type { Pt, TileRect } from './tiles';
 
-export const ZOOMS = [0.5, 1, 2, 3, 4] as const;
+export const ZOOMS = [16, 24, 36, 54, 80] as const;
 export const GLIDE_MS = 600;
 export interface View { width: number; height: number }
-/** The map point at the view centre. */
+/** The floor point at the view centre, in tiles. */
 export interface Cam { cx: number; cy: number; zoom: number }
-/** Art pixels: map.width * TILE, map.height * TILE. */
+/** Tiles. */
 export interface MapSize { w: number; h: number }
-interface Pt { x: number; y: number }
-interface Rect { x: number; y: number; w: number; h: number }
+
+const centreOf = (cam: Cam): ScreenPt => project({ x: cam.cx, y: cam.cy, h: 0 });
+const camAt = (s: ScreenPt, zoom: number): Cam => {
+  const f = floorAt(s);
+  return { cx: f.x, cy: f.y, zoom };
+};
+const officeOutline = (size: MapSize): Bounds => outline({ x: 0, y: 0, w: size.w, h: size.h }, WALL_HIGH);
 
 /**
- * Keeps the centre on the map. `covered` is the screen width the agent panel covers on the right (0 when closed):
- * the view is framed half of it further right then (framedBeside), so the centre may go that much past the right edge.
+ * Keeps the centre inside the office outline. `covered` is the screen width the agent panel covers on the right (0 when
+ * closed): the view is framed half of it further right then (framedBeside), so the centre may go that much past the right edge.
  */
 export function clampCam(cam: Cam, size: MapSize, covered = 0): Cam {
-  const right = size.w + covered / 2 / cam.zoom;
-  return { cx: Math.min(right, Math.max(0, cam.cx)), cy: Math.min(size.h, Math.max(0, cam.cy)), zoom: cam.zoom };
+  const b = officeOutline(size), s = centreOf(cam);
+  const x = Math.min(b.maxX + covered / 2 / cam.zoom, Math.max(b.minX, s.x));
+  const y = Math.min(b.maxY, Math.max(b.minY, s.y));
+  return x === s.x && y === s.y ? cam : camAt({ x, y }, cam.zoom);
 }
 
-const largestFit = (w: number, h: number, view: View): number | null => {
+const largestFit = (b: Bounds, view: View): number | null => {
   for (let i = ZOOMS.length - 1; i >= 0; i--) {
-    if (w * ZOOMS[i] <= view.width && h * ZOOMS[i] <= view.height) return ZOOMS[i];
+    if ((b.maxX - b.minX) * ZOOMS[i] <= view.width && (b.maxY - b.minY) * ZOOMS[i] <= view.height) return ZOOMS[i];
   }
   return null;
 };
 
+const centreCam = (b: Bounds, zoom: number): Cam => camAt({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, zoom);
+
+/** `lobbyCentre` is a floor point in tiles. */
 export function overview(size: MapSize, view: View, lobbyCentre: Pt): Cam {
-  const zoom = largestFit(size.w, size.h, view);
-  if (zoom === null) return clampCam({ cx: lobbyCentre.x, cy: lobbyCentre.y, zoom: 0.5 }, size);
-  return clampCam({ cx: size.w / 2, cy: size.h / 2, zoom }, size);
+  const b = officeOutline(size);
+  const zoom = largestFit(b, view);
+  if (zoom === null) return clampCam({ cx: lobbyCentre.x, cy: lobbyCentre.y, zoom: ZOOMS[0] }, size);
+  return clampCam(centreCam(b, zoom), size);
 }
 
-export function frameRect(rect: Rect, view: View, size: MapSize): Cam {
-  const zoom = largestFit(rect.w + 2 * TILE, rect.h + 2 * TILE, view) ?? ZOOMS[0];
-  return clampCam({ cx: rect.x + rect.w / 2, cy: rect.y + rect.h / 2, zoom }, size);
+export function frameRect(rect: TileRect, view: View, size: MapSize): Cam {
+  const b = outline({ x: rect.x - 1, y: rect.y - 1, w: rect.w + 2, h: rect.h + 2 }, WALL_HIGH);
+  return clampCam(centreCam(b, largestFit(b, view) ?? ZOOMS[0]), size);
 }
 
-export function toScreen(cam: Cam, view: View, p: Pt): Pt {
-  return { x: (p.x - cam.cx) * cam.zoom + view.width / 2, y: (p.y - cam.cy) * cam.zoom + view.height / 2 };
+export function toScreen(cam: Cam, view: View, p: WorldPt): ScreenPt {
+  const s = project(p), c = centreOf(cam);
+  return { x: (s.x - c.x) * cam.zoom + view.width / 2, y: (s.y - c.y) * cam.zoom + view.height / 2 };
 }
 
-export function toMap(cam: Cam, view: View, s: Pt): Pt {
-  return { x: (s.x - view.width / 2) / cam.zoom + cam.cx, y: (s.y - view.height / 2) / cam.zoom + cam.cy };
+/** The floor point (h = 0) under a screen point. */
+export function toFloor(cam: Cam, view: View, s: ScreenPt): Pt {
+  const c = centreOf(cam);
+  return floorAt({ x: c.x + (s.x - view.width / 2) / cam.zoom, y: c.y + (s.y - view.height / 2) / cam.zoom });
 }
 
 /** The index of the zoom level nearest `zoom` (a glide cut short leaves the zoom between levels). */
@@ -53,23 +71,20 @@ const nearestLevel = (zoom: number): number => {
   return best;
 };
 
-/** One zoom level in (`dir` 1) or out (-1), keeping the map point under `at` still. Steps from the nearest level. */
-export function zoomAt(cam: Cam, view: View, at: Pt, dir: 1 | -1, size: MapSize, covered = 0): Cam {
+/** One zoom level in (`dir` 1) or out (-1), keeping the floor point under `at` still. Steps from the nearest level. */
+export function zoomAt(cam: Cam, view: View, at: ScreenPt, dir: 1 | -1, size: MapSize, covered = 0): Cam {
   const i = nearestLevel(cam.zoom);
   const next = Math.min(ZOOMS.length - 1, Math.max(0, i + dir));
   const zoom = ZOOMS[next];
   if (zoom === cam.zoom) return cam;
-  const p = toMap(cam, view, at);
-  return clampCam({
-    cx: p.x - (at.x - view.width / 2) / zoom,
-    cy: p.y - (at.y - view.height / 2) / zoom,
-    zoom,
-  }, size, covered);
+  const p = project({ ...toFloor(cam, view, at), h: 0 });
+  return clampCam(camAt({ x: p.x - (at.x - view.width / 2) / zoom, y: p.y - (at.y - view.height / 2) / zoom }, zoom), size, covered);
 }
 
 /** `dx`, `dy` are a screen drag delta: dragging the content right moves the centre left. */
 export function panBy(cam: Cam, dx: number, dy: number, _view: View, size: MapSize, covered = 0): Cam {
-  return clampCam({ cx: cam.cx - dx / cam.zoom, cy: cam.cy - dy / cam.zoom, zoom: cam.zoom }, size, covered);
+  const c = centreOf(cam);
+  return clampCam(camAt({ x: c.x - dx / cam.zoom, y: c.y - dy / cam.zoom }, cam.zoom), size, covered);
 }
 
 export interface Glide { from: Cam; to: Cam; start: number }
@@ -85,12 +100,6 @@ export function glideAt(g: Glide, now: number): { cam: Cam; done: boolean } {
   return { cam: { cx: l(g.from.cx, g.to.cx), cy: l(g.from.cy, g.to.cy), zoom: l(g.from.zoom, g.to.zoom) }, done: false };
 }
 
-/** Round the centre so cx * zoom * dpr is a whole number (crisp pixels). */
-export function snapCam(cam: Cam, dpr: number): Cam {
-  const k = cam.zoom * dpr;
-  return { cx: Math.round(cam.cx * k) / k, cy: Math.round(cam.cy * k) / k, zoom: cam.zoom };
-}
-
 /** The agent panel's width (Tailwind max-w-md); it overlays the right of the map while it is open. */
 export const AGENT_PANEL_PX = 448;
 /** With less than this left uncovered, the panel is treated as covering everything and the whole view is framed. */
@@ -100,6 +109,11 @@ const MIN_UNCOVERED_PX = 320;
 export const coveredWidth = (viewWidth: number, panelOpen: boolean): number =>
   panelOpen && viewWidth - AGENT_PANEL_PX >= MIN_UNCOVERED_PX ? AGENT_PANEL_PX : 0;
 
+const shiftRight = (cam: Cam, covered: number, sign: 1 | -1): Cam => {
+  const c = centreOf(cam);
+  return camAt({ x: c.x + sign * covered / 2 / cam.zoom, y: c.y }, cam.zoom);
+};
+
 /**
  * The camera moved sideways for the agent panel opening (`open`) or closing, keeping the zoom: the centre goes right
  * (or back left) by half the covered width, so what was in the middle of the view is in the middle of the uncovered
@@ -107,8 +121,7 @@ export const coveredWidth = (viewWidth: number, panelOpen: boolean): number =>
  */
 export function shiftForPanel(cam: Cam, covered: number, open: boolean, size: MapSize): Cam {
   if (covered <= 0) return cam;
-  const dx = covered / 2 / cam.zoom;
-  return clampCam({ ...cam, cx: cam.cx + (open ? dx : -dx) }, size, open ? covered : 0);
+  return clampCam(shiftRight(cam, covered, open ? 1 : -1), size, open ? covered : 0);
 }
 
 /**
@@ -117,6 +130,5 @@ export function shiftForPanel(cam: Cam, covered: number, open: boolean, size: Ma
  */
 export function framedBeside(view: View, covered: number, frame: (v: View) => Cam): Cam {
   if (covered <= 0) return frame(view);
-  const c = frame({ width: view.width - covered, height: view.height });
-  return { ...c, cx: c.cx + covered / 2 / c.zoom };
+  return shiftRight(frame({ width: view.width - covered, height: view.height }), covered, 1);
 }
