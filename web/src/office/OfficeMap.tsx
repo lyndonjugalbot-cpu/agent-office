@@ -248,6 +248,7 @@ export function OfficeView() {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
   const onPointerDown = (e: ReactPointerEvent): void => {
+    if (unavailable) return;
     if (e.button !== 0) return; // the main button only: a right-click neither drags nor selects
     // The label buttons handle their own clicks: capturing the pointer here would take their click away.
     if (e.target instanceof Element && e.target.closest('button')) return;
