@@ -2,7 +2,7 @@ import type { HiredAgent } from '@agent-office/shared';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { AgentStatus } from '../panels/status';
 import { useOffice } from '../state/store';
-import { toScreen, type Cam, type View } from './camera';
+import { toScreen, type Cam, type View } from './camera2d';
 import type { OfficeMap, RoomMap } from './layout';
 import { gridCanvas } from './render';
 import { CUSTOM, type CustomName } from './sprites';

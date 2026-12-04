@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_PANEL_PX, clampCam, coveredWidth, framedBeside, frameRect, glideAt, shiftForPanel, overview, panBy, snapCam, toMap, toScreen, zoomAt, ZOOMS, type Cam,
-} from '../src/office/camera';
+} from '../src/office/camera2d';
 
 const size = { w: 33 * 16, h: 18 * 16 };
 const view = { width: 1100, height: 600 };

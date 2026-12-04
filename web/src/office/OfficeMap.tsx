@@ -4,7 +4,7 @@ import { useOffice } from '../state/store';
 import {
   clampCam, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, snapCam, zoomAt,
   type Cam, type Glide, type MapSize, type View,
-} from './camera';
+} from './camera2d';
 import { hitTest } from './hit';
 import { FALLBACK_COLOUR, normaliseColour } from './colour';
 import { createLabelRegistry, Labels, positionLabels } from './Labels';

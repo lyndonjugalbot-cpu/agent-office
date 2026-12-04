@@ -1,4 +1,4 @@
-import { toMap, type Cam, type View } from './camera';
+import { toMap, type Cam, type View } from './camera2d';
 import type { OfficeMap } from './layout';
 import { TILE, type TileRect } from './tiles';
 import type { Walker } from './wander';
