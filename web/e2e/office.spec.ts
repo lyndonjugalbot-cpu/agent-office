@@ -18,8 +18,7 @@ async function giveTask(page: Page, agentId: number, instructions: string): Prom
 interface CameraPose { cx: number; cy: number; zoom: number; gliding: boolean }
 interface WalkerPose { agentId: number; x: number; y: number; mode: 'seated' | 'walking' | 'staying' }
 
-const ZOOMS = [0.5, 1, 2, 3, 4];
-const TILE = 16;
+const ZOOMS = [16, 24, 36, 54, 80];
 
 /** The camera from the dev-only hook, right now (null until the office is up). */
 const camera = (page: Page): Promise<CameraPose | null> =>
@@ -53,6 +52,9 @@ async function zoomTo(page: Page, at: () => Promise<{ x: number; y: number }>, z
   expect((await settledCamera(page)).zoom).toBe(zoom);
 }
 
+/** Waits until the models are ready and the office is drawn (the loading note is gone). */
+const officeReady = (page: Page): Promise<void> => expect(page.getByTestId('office-loading')).toBeHidden({ timeout: 30_000 });
+
 const centreOf = async (loc: Locator): Promise<{ x: number; y: number }> => {
   const b = (await loc.boundingBox())!;
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
@@ -61,6 +63,10 @@ const centreOf = async (loc: Locator): Promise<{ x: number; y: number }> => {
 /** The walkers from the dev-only hook. */
 const walkers = (page: Page): Promise<WalkerPose[]> =>
   page.evaluate(() => (window as unknown as { __agentOfficeWalkers?: () => WalkerPose[] }).__agentOfficeWalkers?.() ?? []);
+
+/** The agent's point in the viewport from the dev-only hook, or null. */
+const screenPoint = (page: Page, id: number): Promise<{ x: number; y: number } | null> =>
+  page.evaluate((agentId) => (window as unknown as { __agentOfficeScreenPoint?: (i: number) => { x: number; y: number } | null }).__agentOfficeScreenPoint?.(agentId) ?? null, id);
 
 /** A point on the bare map (bottom-left corner, away from every label). */
 async function canvasCorner(page: Page): Promise<{ x: number; y: number }> {
@@ -155,31 +161,33 @@ test('clicking an agent tag opens its panel', async ({ page }) => {
   await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
 });
 
-test('name tags show the emoji alone below zoom 2', async ({ page }) => {
+test('name tags show the emoji alone at the two smallest zoom levels', async ({ page }) => {
   await setup(page);
   const nickname = `Compact ${Date.now()}`;
   const id = await hireNamed(page, nickname);
   const tag = page.getByTestId(`agent-tag-${id}`);
+  await officeReady(page);
   const layer = page.getByTestId('office-map').locator('[data-compact]');
   // The name is always the tag's accessible name and tooltip.
   await expect(tag).toHaveAttribute('aria-label', nickname);
   await expect(tag).toHaveAttribute('title', nickname);
   await expect(tag).toBeVisible();
-  await zoomTo(page, () => centreOf(tag), 1);
+  await zoomTo(page, () => centreOf(tag), 24);
   await expect(layer).toHaveAttribute('data-compact', 'true');
   await expect(tag.getByText(nickname)).toBeHidden();
   await expect(tag).toHaveAttribute('data-status', 'idle');
-  await zoomTo(page, () => centreOf(tag), 2);
+  await zoomTo(page, () => centreOf(tag), 36);
   await expect(layer).toHaveAttribute('data-compact', 'false');
   await expect(tag.getByText(nickname)).toBeVisible();
   // Compact or not, the tag opens the panel.
-  await zoomTo(page, () => centreOf(tag), 1);
+  await zoomTo(page, () => centreOf(tag), 24);
   await tag.click();
   await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
 });
 
 test('firing the last agent of the focused room goes back to Overview', async ({ page }) => {
   await setup(page);
+  await officeReady(page);
   const office = page.getByTestId('office-map');
   // Game development: fire whoever earlier tests hired there, so this agent is the room's only one.
   const state = (await (await page.request.get('/api/state', { headers: HEADERS })).json()) as StateSnapshot;
@@ -206,6 +214,7 @@ test.describe('camera, with motion', () => {
 
   test('click a room then Overview', async ({ page }) => {
     await setup(page);
+    await officeReady(page);
     await hire(page, SLUG);
     const office = page.getByTestId('office-map');
     await expect(page.getByTestId('room-sign-engineering')).toBeVisible();
@@ -223,6 +232,7 @@ test.describe('camera, with motion', () => {
 
   test('Overview undoes a pan and a zoom even with no room focused', async ({ page }) => {
     await setup(page);
+    await officeReady(page);
     const first = await settledCamera(page);
     const at = await canvasCorner(page);
     await page.mouse.move(at.x, at.y);
@@ -242,6 +252,7 @@ test.describe('camera, with motion', () => {
 
   test('a drag whose button came up outside the window ends', async ({ page }) => {
     await setup(page);
+    await officeReady(page);
     const first = await settledCamera(page);
     const at = await canvasCorner(page);
     await page.mouse.move(at.x, at.y);
@@ -260,6 +271,7 @@ test.describe('camera, with motion', () => {
 
   test('a drag during a glide lands on a zoom level, and the wheel steps from there', async ({ page }) => {
     await setup(page);
+    await officeReady(page);
     await hire(page, SLUG);
     await expect(page.getByTestId('room-sign-engineering')).toBeVisible();
     await settledCamera(page);
@@ -279,6 +291,7 @@ test.describe('camera, with motion', () => {
 
   test('a second click on the focused room frames it again', async ({ page }) => {
     await setup(page);
+    await officeReady(page);
     await hire(page, SLUG);
     const sign = page.getByTestId('room-sign-engineering');
     await sign.click();
@@ -308,19 +321,19 @@ test.describe('camera, with motion', () => {
     // A new hire walks in from the entrance first.
     const me = async () => (await walkers(page)).find((w) => w.agentId === id);
     await expect.poll(async () => (await me())?.mode, { timeout: 40_000 }).toBe('seated');
-    const cam = await settledCamera(page);
-    const w = (await me())!;
-    const box = (await page.getByTestId('office-map').locator('canvas').boundingBox())!;
-    // The middle of the sprite (drawn 4 art pixels above its tile), on screen.
-    const x = box.x + box.width / 2 + (w.x * TILE + TILE / 2 - cam.cx) * cam.zoom;
-    const y = box.y + box.height / 2 + (w.y * TILE + TILE / 2 - 4 - cam.cy) * cam.zoom;
-    expect(await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.tagName, [x, y])).toBe('CANVAS');
-    await page.mouse.click(x, y);
+    await officeReady(page);
+    await settledCamera(page);
+    // The agent's screen point from the dev-only hook, polled until its model is placed.
+    await expect.poll(() => screenPoint(page, id)).not.toBeNull();
+    const p = (await screenPoint(page, id))!;
+    expect(await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.tagName, [p.x, p.y])).toBe('CANVAS');
+    await page.mouse.click(p.x, p.y);
     await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
   });
 
   test('a wheel zoom survives the agent panel opening and closing', async ({ page }) => {
     await setup(page);
+    await officeReady(page);
     const id = await hireNamed(page, `Zoomed ${Date.now()}`);
     const first = await settledCamera(page);
     const box = (await page.getByTestId('office-map').locator('canvas').boundingBox())!;
@@ -336,18 +349,23 @@ test.describe('camera, with motion', () => {
     await expect.poll(async () => (await camera(page))?.gliding).toBe(false);
     const opened = (await camera(page))!;
     expect(opened.zoom).toBe(zoomed.zoom);
-    expect(opened.cy).toBe(zoomed.cy);
-    expect(opened.cx).toBeCloseTo(zoomed.cx + 224 / zoomed.zoom, 6);
+    // The camera's axes run along the isometric floor diagonals, so a slide to the right on screen of 224 / zoom
+    // (zoom-1 units) moves the centre by 224 / zoom / sqrt(2) along +x and the same along -y.
+    const slide = 224 / zoomed.zoom / Math.SQRT2;
+    expect(opened.cx).toBeCloseTo(zoomed.cx + slide, 6);
+    expect(opened.cy).toBeCloseTo(zoomed.cy - slide, 6);
     await panel.getByRole('button', { name: 'Close panel' }).click();
     await expect(panel).toHaveCount(0);
     await expect.poll(async () => (await camera(page))?.gliding).toBe(false);
     const closed = (await camera(page))!;
     expect(closed.zoom).toBe(zoomed.zoom);
     expect(closed.cx).toBeCloseTo(zoomed.cx, 6);
+    expect(closed.cy).toBeCloseTo(zoomed.cy, 6);
   });
 
   test('the view frames beside the agent panel, and back when it closes', async ({ page }) => {
     await setup(page);
+    await officeReady(page);
     const nickname = `Beside ${Date.now()}`;
     const id = await hireNamed(page, nickname);
     const sign = page.getByTestId('room-sign-engineering');
@@ -359,11 +377,14 @@ test.describe('camera, with motion', () => {
     await expect(panel).toBeVisible();
     const beside = await settledCamera(page);
     expect(beside).not.toEqual(framed);
-    // The room (its sign is centred over it) sits in the middle of the part of the map the panel leaves.
+    // The room (its sign is centred over it) sits in the middle of the part of the map the panel leaves. The camera keeps
+    // its centre inside the office outline, so a room near the edge can sit a little off the exact middle: allow a quarter
+    // of the uncovered width either way.
     const canvas = (await page.getByTestId('office-map').locator('canvas').boundingBox())!;
     const panelBox = (await panel.boundingBox())!;
     const s = await centreOf(sign);
-    expect(Math.abs(s.x - (canvas.x + (panelBox.x - canvas.x) / 2))).toBeLessThanOrEqual(2);
+    const uncovered = panelBox.x - canvas.x;
+    expect(Math.abs(s.x - (canvas.x + uncovered / 2))).toBeLessThanOrEqual(uncovered / 4);
     await panel.getByRole('button', { name: 'Close panel' }).click();
     await expect(panel).toHaveCount(0);
     expect(await settledCamera(page)).toEqual(framed);
@@ -406,13 +427,29 @@ test.describe('wandering', () => {
   });
 });
 
-test('the office draws without art', async ({ page }) => {
+const UNAVAILABLE = "The office couldn't be drawn. Your team is still in the Team list.";
+
+test("office shows a message when it can't be drawn", async ({ page }) => {
   await page.route('**/assets/kenney/**', (r) => r.abort());
   await setup(page);
-  await expect(page.getByTestId('office-art-missing')).toBeVisible();
-  const id = await hire(page, SLUG);
-  await expect(page.getByTestId('room-sign-engineering')).toBeVisible();
-  await page.getByTestId('room-sign-engineering').click();
-  await page.getByTestId(`agent-tag-${id}`).click();
-  await expect(page.getByTestId('agent-panel')).toBeVisible();
+  await expect(page.getByTestId('office-unavailable')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('office-unavailable')).toHaveText(UNAVAILABLE);
+  const nickname = `Listed ${Date.now()}`;
+  const id = await hireNamed(page, nickname);
+  await expect(page.getByTestId('team-list').getByTestId(`team-row-${id}`)).toBeVisible();
+  await page.getByTestId(`team-row-${id}`).click();
+  await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
+});
+
+test('no WebGL shows the message', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      if (type === 'webgl' || type === 'webgl2') return null;
+      return (original as (...a: unknown[]) => unknown).call(this, type, ...rest);
+    } as typeof HTMLCanvasElement.prototype.getContext;
+  });
+  await setup(page);
+  await expect(page.getByTestId('office-unavailable')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('team-list')).toBeVisible();
 });
