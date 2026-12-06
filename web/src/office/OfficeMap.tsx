@@ -13,7 +13,7 @@ import { hitTest } from './hit';
 import { FALLBACK_COLOUR, normaliseColour } from './colour';
 import { FIGURE_H, WALL_HIGH } from './iso';
 import { createLabelRegistry, Labels, positionLabels } from './Labels';
-import { layoutOffice, type OfficeMap } from './layout';
+import { layoutBuilding, layoutOffice, type OfficeMap } from './layout';
 import { lookFor } from './look';
 import { prefersReducedMotion } from './motion';
 import { Agents } from './scene/Agents';
@@ -75,6 +75,8 @@ export function OfficeView() {
     [departments],
   );
   const map = useMemo(() => layoutOffice(depts, team), [depts, team]);
+  // Stopgap until the building view (Task 8): the wander engine runs on the first department floor, else the lobby.
+  const wanderFloor = useMemo(() => { const f = layoutBuilding(depts, team); return f[1] ?? f[0]; }, [depts, team]);
   const agents = useMemo(() => new Map(team.map((a) => [a.id, a])), [team]);
   const colors = useMemo(() => {
     const byDivision = new Map(depts.map((d) => [d.division, d.color]));
@@ -92,7 +94,7 @@ export function OfficeView() {
 
   const [params] = useState(() => new URLSearchParams(window.location.search));
   const showFps = params.get('stats') === '1';
-  const [wander] = useState(() => new Wander(map, {
+  const [wander] = useState(() => new Wander(wanderFloor, {
     timing: import.meta.env.DEV && params.get('wander') === 'fast' ? FAST_TIMING : NORMAL_TIMING,
     reducedMotion: prefersReducedMotion(),
   }));
@@ -106,7 +108,7 @@ export function OfficeView() {
   const onError = useCallback(() => setFailed(true), []);
   const unavailable = !webgl || failed;
 
-  useEffect(() => wander.setMap(map), [wander, map]);
+  useEffect(() => wander.setMap(wanderFloor), [wander, wanderFloor]);
   useEffect(() => wander.setBusy(new Set(busyKey ? busyKey.split(',').map(Number) : [])), [wander, busyKey]);
 
   const root = useRef<HTMLDivElement>(null);
