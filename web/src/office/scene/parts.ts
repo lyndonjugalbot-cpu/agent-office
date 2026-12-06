@@ -3,9 +3,9 @@
  * World units are tiles: a Placed point (x, y) is world (x, 0, y); yaw turns a model that faces +z (iso.ts).
  */
 import { FALLBACK_COLOUR, normaliseColour } from '../colour';
-import { facingYaw, WALL_HIGH, WALL_LOW } from '../iso';
-import type { OfficeMap, RoomMap } from '../layout';
-import { ROOM_BACK, WALL, type Pt, type TileKind, type TileRect } from '../tiles';
+import { facingYaw, nearSides, WALL_HIGH, WALL_LOW, type Side } from '../iso';
+import type { DeskMap, FloorMap, OfficeMap, RoomMap } from '../layout';
+import { FLOOR_W, ROOM_BACK, WALL, type Pt, type TileKind, type TileRect } from '../tiles';
 
 export interface Placed { x: number; y: number; yaw: number }
 export interface Block { rect: TileRect; h: number }
@@ -23,7 +23,7 @@ export interface BuildingParts {
 }
 
 export const FLOOR_COLOUR = '#d4d8de';
-/** How much of a room's colour tints its floor. */
+/** How much of a room's (or a floor's work area's) colour tints its floor. */
 const ROOM_TINT = 0.25;
 /** Where the screen and keyboard stand across the desk's depth, from its back edge (desk.y). */
 export const SCREEN_DEPTH = 0.38, KEYBOARD_DEPTH = 0.62;
@@ -43,6 +43,22 @@ const tileCentre = (p: Pt, yaw = 0): Placed => ({ x: p.x + 0.5, y: p.y + 0.5, ya
 
 /** Ruling 3: the room's top wall row and its backWall rows, as one block. */
 const bandOf = (room: RoomMap): TileRect => ({ x: room.inner.x, y: room.rect.y, w: room.inner.w, h: WALL + ROOM_BACK });
+
+type DeskParts = Pick<BuildingParts, 'desks' | 'screens' | 'keyboards' | 'chairs'>;
+
+/** A desk, its screen and keyboard, and its chair for each desk. */
+function deskParts(at: readonly DeskMap[], sitting: boolean): DeskParts {
+  const out: DeskParts = { desks: [], screens: [], keyboards: [], chairs: [] };
+  for (const { agentId, desk, chair } of at) {
+    const column = chair.x + 0.5;
+    out.desks.push({ agentId, ...centreOf(desk) });
+    out.screens.push({ agentId, x: column, y: desk.y + SCREEN_DEPTH, yaw: 0 });
+    out.keyboards.push({ x: column, y: desk.y + KEYBOARD_DEPTH, yaw: 0 });
+    // The chair's back faces the camera; without a sit clip it is pushed back so the standing figure isn't inside it.
+    out.chairs.push({ agentId, x: column, y: chair.y + 0.5 + (sitting ? 0 : 0.5), yaw: facingYaw('up') });
+  }
+  return out;
+}
 
 export function buildingParts(map: OfficeMap, opts: { sitting: boolean }): BuildingParts {
   const kind = (x: number, y: number): TileKind =>
@@ -68,26 +84,11 @@ export function buildingParts(map: OfficeMap, opts: { sitting: boolean }): Build
     }
   }
 
-  const desks: BuildingParts['desks'] = [];
-  const screens: BuildingParts['screens'] = [];
-  const keyboards: Placed[] = [];
-  const chairs: BuildingParts['chairs'] = [];
-  for (const room of map.rooms) {
-    for (const { agentId, desk, chair } of room.desks) {
-      const column = chair.x + 0.5;
-      desks.push({ agentId, ...centreOf(desk) });
-      screens.push({ agentId, x: column, y: desk.y + SCREEN_DEPTH, yaw: 0 });
-      keyboards.push({ x: column, y: desk.y + KEYBOARD_DEPTH, yaw: 0 });
-      // The chair's back faces the camera; without a sit clip it is pushed back so the standing figure isn't inside it.
-      chairs.push({ agentId, x: column, y: chair.y + 0.5 + (opts.sitting ? 0 : 0.5), yaw: facingYaw('up') });
-    }
-  }
-
   return {
     floors,
     walls,
     windows: map.rooms.flatMap((r) => r.windows.map((w) => ({ x: w.x + 0.5, y: r.inner.y + ROOM_BACK, yaw: 0 }))),
-    desks, screens, keyboards, chairs,
+    ...deskParts(map.rooms.flatMap((r) => r.desks), opts.sitting),
     plants: [...map.plants, ...map.rooms.map((r) => r.plant)].map((p) => tileCentre(p)),
     // Sofas stand against the lobby's front wall, facing into the lobby; their spots are on the north side.
     sofas: map.sofas.map((s) => centreOf(s, facingYaw('up'))),
@@ -96,5 +97,70 @@ export function buildingParts(map: OfficeMap, opts: { sitting: boolean }): Build
     water: tileCentre(map.water, facingYaw('left')),
     hiringDesk: centreOf(map.hiringDesk),
     board: centreOf(map.projectBoard),
+  };
+}
+
+/** A wall tile of a floor: drawn WALL_LOW when near (on the camera's side), else WALL_HIGH. */
+export interface WallBlock { rect: TileRect; near: boolean }
+export interface FloorParts {
+  floors: Array<{ x: number; y: number; color: string }>;
+  walls: WallBlock[];
+  /** Only while the north wall is far. */
+  windows: Placed[];
+  /** Null while the north wall is near. */
+  lift: Placed | null;
+  desks: Array<Placed & { agentId: number }>;
+  screens: Array<Placed & { agentId: number }>;
+  keyboards: Placed[];
+  chairs: Array<Placed & { agentId: number }>;
+  plants: Placed[];
+  sofas: Placed[];
+  coffee: Placed; water: Placed;
+  hiringDesk: Placed | null; board: Placed | null;
+}
+
+/** One floor of the building, seen at quarter turn `turn`: its two near walls low, the back-wall pieces only while it stands. */
+export function floorParts(floor: FloorMap, opts: { sitting: boolean; turn: number }): FloorParts {
+  const near = nearSides(opts.turn);
+  const northFar = !near.includes('north');
+  const tint = mix(FLOOR_COLOUR, normaliseColour(floor.color, FALLBACK_COLOUR), ROOM_TINT);
+  const sidesOf = (x: number, y: number): Side[] => {
+    const s: Side[] = [];
+    if (y === 0) s.push('north');
+    if (y === floor.height - 1) s.push('south');
+    if (x === 0) s.push('west');
+    if (x === floor.width - 1) s.push('east');
+    return s;
+  };
+
+  const floors: FloorParts['floors'] = [];
+  const walls: WallBlock[] = [];
+  for (let y = 0; y < floor.height; y++) {
+    for (let x = 0; x < floor.width; x++) {
+      const k = floor.tiles[y * floor.width + x];
+      if (FLOOR_LIKE.has(k)) {
+        floors.push({ x, y, color: floor.work && inRect(floor.work, x, y) ? tint : FLOOR_COLOUR });
+      } else if (k === 'wall') {
+        const sides = sidesOf(x, y);
+        walls.push({ rect: { x, y, w: 1, h: 1 }, near: sides.length > 0 && sides.every((s) => near.includes(s)) });
+      }
+    }
+  }
+
+  // The break corner's pieces face into the room.
+  const facingIn = (p: Pt): Placed => tileCentre(p, facingYaw(p.x < FLOOR_W / 2 ? 'right' : 'left'));
+  return {
+    floors,
+    walls,
+    // On the back wall's south face (y = 1).
+    windows: northFar ? floor.windows.map((w) => ({ x: w.x + 0.5, y: 1, yaw: 0 })) : [],
+    lift: northFar ? { x: floor.lift.x + 0.5, y: 1, yaw: 0 } : null,
+    ...deskParts(floor.desks, opts.sitting),
+    plants: floor.plants.map((p) => tileCentre(p)),
+    sofas: floor.sofas.map((s) => centreOf(s, facingYaw('up'))),
+    coffee: facingIn(floor.coffee),
+    water: facingIn(floor.water),
+    hiringDesk: floor.hiringDesk ? centreOf(floor.hiringDesk) : null,
+    board: floor.projectBoard ? centreOf(floor.projectBoard) : null,
   };
 }
