@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAMERA_DIR, facingYaw, floorAt, outline, project, WALL_HIGH } from '../src/office/iso';
+import { CAMERA_DIR, cameraDir, depth, facingYaw, floorAt, nearSides, outline, project, WALL_HIGH } from '../src/office/iso';
 
 describe('iso', () => {
   it('a tile is a diamond √3 times as wide as tall', () => {
@@ -47,5 +47,32 @@ describe('iso', () => {
     expect(facingYaw('right')).toBeCloseTo(Math.PI / 2, 9);
     expect(facingYaw('up')).toBeCloseTo(Math.PI, 9);
     expect(facingYaw('left')).toBeCloseTo(-Math.PI / 2, 9);
+  });
+  it('turn 1 turns the floor clockwise on screen', () => {
+    const p = project({ x: 1, y: 0, h: 0 }, 1);
+    expect(p.x).toBeCloseTo(-1 / Math.SQRT2); expect(p.y).toBeCloseTo(1 / Math.sqrt(6));
+  });
+  it.each([0, 1, 2, 3, 0.5])('round-trips screen to floor to screen at turn %s', (t) => {
+    const s = project({ x: 7.3, y: 4.1, h: 0 }, t);
+    const f = floorAt(s, t);
+    expect(f.x).toBeCloseTo(7.3); expect(f.y).toBeCloseTo(4.1);
+  });
+  it('names the near walls for each turn', () => {
+    expect(nearSides(0)).toEqual(['south', 'east']); expect(nearSides(1)).toEqual(['east', 'north']);
+    expect(nearSides(2)).toEqual(['north', 'west']); expect(nearSides(3)).toEqual(['west', 'south']);
+    expect(nearSides(3.6)).toEqual(['south', 'east']);
+    expect(nearSides(-1)).toEqual(['west', 'south']);
+  });
+  it('turn 0 is the old projection and cameraDir(0) is CAMERA_DIR', () => {
+    expect(cameraDir(0)[0]).toBeCloseTo(CAMERA_DIR[0]); expect(cameraDir(0)[2]).toBeCloseTo(CAMERA_DIR[2]);
+    expect(depth(3, 4)).toBe(7);
+  });
+  it('the nearer corner has the larger depth at every turn', () => {
+    // The corner a camera at cameraDir(t) looks at first: the one whose horizontal direction matches it.
+    for (const t of [0, 1, 2, 3]) {
+      const [dx, , dz] = cameraDir(t);
+      const near = depth(dx * 10, dz * 10, t), far = depth(-dx * 10, -dz * 10, t);
+      expect(near).toBeGreaterThan(far);
+    }
   });
 });

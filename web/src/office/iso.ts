@@ -17,22 +17,51 @@ export type Facing = 'up' | 'down' | 'left' | 'right';
 
 const S2 = Math.SQRT2, S6 = Math.sqrt(6), UP = Math.sqrt(2 / 3);
 
-/** Zoom-1 screen offset from the world origin, y down. */
-export function project(p: WorldPt): ScreenPt {
-  return { x: (p.x - p.y) / S2, y: (p.x + p.y) / S6 - p.h * UP };
+const rotate = (x: number, y: number, turn: number): Pt => {
+  const a = turn * Math.PI / 2, c = Math.cos(a), s = Math.sin(a);
+  return { x: x * c - y * s, y: x * s + y * c };
+};
+
+/**
+ * Zoom-1 screen offset from the world origin, y down. `turn` is quarter turns (fractional while a turn animates): the
+ * floor (x, y) is rotated by turn x 90 degrees about the origin first, so turn 1 shows the floor turned clockwise.
+ */
+export function project(p: WorldPt, turn = 0): ScreenPt {
+  const r = rotate(p.x, p.y, turn);
+  return { x: (r.x - r.y) / S2, y: (r.x + r.y) / S6 - p.h * UP };
 }
 
 /** The inverse of project at h = 0. */
-export function floorAt(s: ScreenPt): Pt {
-  const a = s.x * S2, b = s.y * S6; // x - y and x + y
-  return { x: (a + b) / 2, y: (b - a) / 2 };
+export function floorAt(s: ScreenPt, turn = 0): Pt {
+  const a = s.x * S2, b = s.y * S6; // rotated x - y and x + y
+  return rotate((a + b) / 2, (b - a) / 2, -turn);
+}
+
+/** Larger is nearer the camera: the rotated x + y. */
+export function depth(x: number, y: number, turn = 0): number {
+  const r = rotate(x, y, turn);
+  return r.x + r.y;
+}
+
+/** The unit vector from the target to the three.js camera that draws what project(p, turn) says. turn 0 = CAMERA_DIR. */
+export function cameraDir(turn: number): [number, number, number] {
+  const a = turn * Math.PI / 2, S3 = Math.sqrt(3);
+  return [(Math.cos(a) + Math.sin(a)) / S3, 1 / S3, (Math.cos(a) - Math.sin(a)) / S3];
+}
+
+export type Side = 'north' | 'south' | 'west' | 'east';
+const NEAR: readonly [Side, Side][] = [['south', 'east'], ['east', 'north'], ['north', 'west'], ['west', 'south']];
+/** The two walls nearest the camera at Math.round(turn) mod 4. */
+export function nearSides(turn: number): [Side, Side] {
+  const [a, b] = NEAR[((Math.round(turn) % 4) + 4) % 4];
+  return [a, b];
 }
 
 /** Zoom-1 screen bounds of the box over `rect` from height 0 to `height`. */
-export function outline(rect: TileRect, height: number): Bounds {
+export function outline(rect: TileRect, height: number, turn = 0): Bounds {
   const b: Bounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
   for (const x of [rect.x, rect.x + rect.w]) for (const y of [rect.y, rect.y + rect.h]) for (const h of [0, height]) {
-    const p = project({ x, y, h });
+    const p = project({ x, y, h }, turn);
     b.minX = Math.min(b.minX, p.x); b.maxX = Math.max(b.maxX, p.x);
     b.minY = Math.min(b.minY, p.y); b.maxY = Math.max(b.maxY, p.y);
   }

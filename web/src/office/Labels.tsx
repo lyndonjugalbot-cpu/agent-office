@@ -3,7 +3,7 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } f
 import type { AgentStatus } from '../panels/status';
 import { useOffice } from '../state/store';
 import { toScreen, type Cam, type View } from './camera';
-import { FIGURE_H, WALL_HIGH, type WorldPt } from './iso';
+import { depth, FIGURE_H, WALL_HIGH, type WorldPt } from './iso';
 import type { OfficeMap, RoomMap } from './layout';
 import { gridCanvas, ICONS, type IconName } from './icons';
 import { ROOM_BACK } from './tiles';
@@ -78,8 +78,8 @@ export function positionLabels(registry: LabelRegistry, cam: Cam, view: View, wa
     if (px === a.px && py === a.py) continue;
     a.px = px; a.py = py;
     a.el.style.transform = `translate(${px}px, ${py}px)`;
-    // Anchors nearer the camera (larger x + y) draw over those further back.
-    a.el.style.zIndex = String(Math.round((p.x + p.y) * 100));
+    // Anchors nearer the camera (larger depth) draw over those further back.
+    a.el.style.zIndex = String(Math.round(depth(p.x, p.y, cam.turn) * 100));
   }
   const compact = cam.zoom < COMPACT_BELOW ? 'true' : 'false';
   if (registry.root && registry.root.dataset.compact !== compact) registry.root.dataset.compact = compact;

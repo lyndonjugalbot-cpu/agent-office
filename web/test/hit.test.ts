@@ -1,9 +1,10 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { toScreen, type Cam } from '../src/office/camera';
-import { hitTest } from '../src/office/hit';
-import { FIGURE_H, WALL_HIGH } from '../src/office/iso';
-import { layoutOffice } from '../src/office/layout';
+import { hitFloor, hitStorey, hitTest } from '../src/office/hit';
+import { depth, FIGURE_H, WALL_HIGH } from '../src/office/iso';
+import { layoutBuilding, layoutOffice } from '../src/office/layout';
+import { storeyBase, STOREY_H, towerHeight } from '../src/office/tower';
 import type { Walker } from '../src/office/wander';
 
 const agent = (id: number): HiredAgent => ({
@@ -14,7 +15,7 @@ const agent = (id: number): HiredAgent => ({
 const dept: Department = { division: 'engineering', label: 'ENG', color: '#123456', order: 0, agentIds: [1, 2] };
 const m = layoutOffice([dept], [agent(1), agent(2)]);
 const view = { width: 1100, height: 600 };
-const cam: Cam = { cx: m.width / 2, cy: m.height / 2, zoom: 36 };
+const cam: Cam = { cx: m.width / 2, cy: m.height / 2, zoom: 36, turn: 0 };
 const walker = (agentId: number, x: number, y: number): Walker => ({ agentId, x, y, facing: 'down', mode: 'walking', spotId: null });
 const at = (x: number, h: number, y: number) => toScreen(cam, view, { x, h, y });
 const floor = (tx: number, ty: number) => at(tx + 0.5, 0, ty + 0.5);
@@ -63,5 +64,46 @@ describe('hitTest', () => {
     expect(hitTest(m, [], cam, view, floor(8, 6))).toEqual({ kind: 'room', division: 'engineering' });
     expect(hitTest(m, [], cam, view, { x: 2, y: 2 })).toBeNull();
     expect(hitTest(m, [], cam, view, floor(16, 13))).toBeNull(); // lobby floor
+  });
+});
+
+describe('hitStorey', () => {
+  const tcam: Cam = { cx: 11, cy: 7.5, zoom: 24, turn: 0 };
+  const tat = (x: number, h: number, y: number) => toScreen(tcam, view, { x, h, y });
+  it('hits the storey under the pointer, the higher one where blocks overlap on screen', () => {
+    // The middle of storey 2's front (south) face.
+    expect(hitStorey(4, tcam, view, tat(11, storeyBase(2) + STOREY_H / 2, 15))).toBe(2);
+    // Storey 1's roof edge (height 6) lies under storey 2's front face: the higher storey wins.
+    const covered = tat(11, storeyBase(2) + 0.3, 15);
+    expect(hitStorey(4, tcam, view, covered)).toBe(2);
+    expect(hitStorey(4, tcam, view, tat(11, storeyBase(1) + 1, 15))).toBe(1);
+    expect(hitStorey(4, tcam, view, tat(11, 0.5, 15))).toBe(0);
+    expect(hitStorey(4, tcam, view, tat(11, towerHeight(4) - 0.2, 7))).toBe(3);
+    expect(hitStorey(4, tcam, view, tat(11, -3, 15))).toBeNull();
+    expect(hitStorey(4, tcam, view, { x: 2, y: 2 })).toBeNull();
+  });
+});
+
+describe.each([0, 1, 2, 3])('hitFloor at turn %s', (t) => {
+  const floor = layoutBuilding([], [])[0];
+  const rcam: Cam = { cx: 11, cy: 7.5, zoom: 36, turn: t };
+  const walkers = [walker(1, 5, 4)];
+  it('hits an agent at the middle of its figure, not 40px away', () => {
+    const s = toScreen(rcam, view, { x: 5.5, h: FIGURE_H / 2, y: 4.5 });
+    expect(hitFloor(floor, walkers, rcam, view, s)).toEqual({ kind: 'agent', agentId: 1 });
+    expect(hitFloor(floor, walkers, rcam, view, { x: s.x + 40, y: s.y })).not.toEqual({ kind: 'agent', agentId: 1 });
+  });
+  it('the walker nearer the camera wins', () => {
+    const [a, b] = [walker(1, 5, 4), walker(2, 5.1, 4)];
+    // Whichever is nearer at this turn is the one with the larger rotated x + y.
+    const near = depth(a.x, a.y, t) > depth(b.x, b.y, t) ? 1 : 2;
+    const s = toScreen(rcam, view, { x: 5.6, h: 0.3, y: 4.5 });
+    expect(hitFloor(floor, [a, b], rcam, view, s)).toEqual({ kind: 'agent', agentId: near });
+    expect(hitFloor(floor, [b, a], rcam, view, s)).toEqual({ kind: 'agent', agentId: near });
+  });
+  it('finds the hiring desk through the rotated projection', () => {
+    const d = floor.hiringDesk!;
+    const s = toScreen(rcam, view, { x: d.x + d.w / 2, h: 0, y: d.y + d.h / 2 });
+    expect(hitFloor(floor, [], rcam, view, s)).toEqual({ kind: 'hiring' });
   });
 });

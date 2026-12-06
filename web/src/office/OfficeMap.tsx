@@ -6,12 +6,12 @@ import {
 import { useOffice } from '../state/store';
 import { CLIPS } from './art';
 import {
-  clampCam, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, toScreen, zoomAt, ZOOMS,
+  clampCam, coveredWidth, framedBeside, frameRect, GLIDE_MS, glideAt, overview, panBy, shiftForPanel, toScreen, zoomAt, ZOOMS,
   type Cam, type Glide, type MapSize, type View,
 } from './camera';
 import { hitTest } from './hit';
 import { FALLBACK_COLOUR, normaliseColour } from './colour';
-import { FIGURE_H } from './iso';
+import { FIGURE_H, WALL_HIGH } from './iso';
 import { createLabelRegistry, Labels, positionLabels } from './Labels';
 import { layoutOffice, type OfficeMap } from './layout';
 import { lookFor } from './look';
@@ -42,7 +42,7 @@ function useTickClock(tasks: Task[]): number {
   return now;
 }
 
-const sizeOf = (map: OfficeMap): MapSize => ({ w: map.width, h: map.height });
+const sizeOf = (map: OfficeMap): MapSize => ({ w: map.width, h: map.height, top: WALL_HIGH });
 
 /** The camera that shows `focused`'s room, or the whole office, in the part of the view the agent panel leaves. */
 function targetCam(map: OfficeMap, view: View, focused: string | null, panelOpen: boolean): Cam {
@@ -50,8 +50,7 @@ function targetCam(map: OfficeMap, view: View, focused: string | null, panelOpen
   const size = sizeOf(map);
   return framedBeside(view, coveredWidth(view.width, panelOpen), (v) => {
     if (room) return frameRect(room.rect, v, size);
-    const l = map.lobby;
-    return overview(size, v, { x: l.x + l.w / 2, y: l.y + l.h / 2 });
+    return overview(size, v);
   });
 }
 
@@ -112,7 +111,7 @@ export function OfficeView() {
 
   const root = useRef<HTMLDivElement>(null);
   const fps = useRef<HTMLSpanElement>(null);
-  const cam = useRef<Cam>({ cx: 0, cy: 0, zoom: ZOOMS[0] });
+  const cam = useRef<Cam>({ cx: 0, cy: 0, zoom: ZOOMS[0], turn: 0 });
   const glide = useRef<Glide | null>(null);
   /** The camera still shows the framing it was last sent to (no pan or wheel zoom since): the agent panel re-frames it. */
   const framed = useRef(true);
@@ -132,7 +131,7 @@ export function OfficeView() {
   const covered = (): number => coveredWidth(view.current.width, live.current.panelOpen);
   const glideTo = (to: Cam): void => {
     if (prefersReducedMotion() || view.current.width === 0) { cam.current = to; glide.current = null; return; }
-    glide.current = { from: cam.current, to, start: performance.now() };
+    glide.current = { from: cam.current, to, start: performance.now(), ms: GLIDE_MS };
   };
 
   // Track the box's size (the Canvas sizes itself to it); keep the centre and zoom. The first size sets Overview with no glide.

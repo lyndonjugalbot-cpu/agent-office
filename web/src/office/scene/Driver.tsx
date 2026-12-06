@@ -6,7 +6,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { Component, useEffect, useRef, type ErrorInfo, type ReactNode } from 'react';
 import type { OrthographicCamera } from 'three';
 import type { Cam } from '../camera';
-import { CAMERA_DIR } from '../iso';
+import { cameraDir } from '../iso';
 
 const MAX_DT = 100;
 /** How far the camera stands back from its target, in tiles: well outside the office, well inside the far plane. */
@@ -50,9 +50,8 @@ export function Driver({ step }: { step: { current: (dt: number, ts: number) => 
       camera.updateProjectionMatrix();
       shown.current = { width: size.width, height: size.height, zoom: cam.zoom };
     }
-    camera.position.set(
-      cam.cx + CAMERA_DIR[0] * CAMERA_DISTANCE, CAMERA_DIR[1] * CAMERA_DISTANCE, cam.cy + CAMERA_DIR[2] * CAMERA_DISTANCE,
-    );
+    const dir = cameraDir(cam.turn);
+    camera.position.set(cam.cx + dir[0] * CAMERA_DISTANCE, dir[1] * CAMERA_DISTANCE, cam.cy + dir[2] * CAMERA_DISTANCE);
     camera.lookAt(cam.cx, 0, cam.cy);
   }, -1); // before the scene's own frame work (Agents reads the walkers this sets); a negative priority keeps auto-render
   return null;

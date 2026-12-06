@@ -7,28 +7,33 @@ import type { Pt, TileRect } from './tiles';
 
 export const ZOOMS = [16, 24, 36, 54, 80] as const;
 export const GLIDE_MS = 600;
+/** A quarter turn. */
+export const TURN_MS = 400;
 export interface View { width: number; height: number }
-/** The floor point at the view centre, in tiles. */
-export interface Cam { cx: number; cy: number; zoom: number }
-/** Tiles. */
-export interface MapSize { w: number; h: number }
+/** The floor point at the view centre, in tiles; `turn` is quarter turns (fractional while a turn animates). */
+export interface Cam { cx: number; cy: number; zoom: number; turn: number }
+/** Tiles; `top` is the height of the outline: WALL_HIGH for a floor, towerHeight(n) for the building. */
+export interface MapSize { w: number; h: number; top: number }
 
-const centreOf = (cam: Cam): ScreenPt => project({ x: cam.cx, y: cam.cy, h: 0 });
-const camAt = (s: ScreenPt, zoom: number): Cam => {
-  const f = floorAt(s);
-  return { cx: f.x, cy: f.y, zoom };
+/** 0-3, for the turn a camera rests at. */
+export const normaliseTurn = (turn: number): 0 | 1 | 2 | 3 => (((Math.round(turn) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
+
+const centreOf = (cam: Cam): ScreenPt => project({ x: cam.cx, y: cam.cy, h: 0 }, cam.turn);
+const camAt = (s: ScreenPt, zoom: number, turn: number): Cam => {
+  const f = floorAt(s, turn);
+  return { cx: f.x, cy: f.y, zoom, turn };
 };
-const officeOutline = (size: MapSize): Bounds => outline({ x: 0, y: 0, w: size.w, h: size.h }, WALL_HIGH);
+const officeOutline = (size: MapSize, turn: number): Bounds => outline({ x: 0, y: 0, w: size.w, h: size.h }, size.top, turn);
 
 /**
  * Keeps the centre inside the office outline. `covered` is the screen width the agent panel covers on the right (0 when
  * closed): the view is framed half of it further right then (framedBeside), so the centre may go that much past the right edge.
  */
 export function clampCam(cam: Cam, size: MapSize, covered = 0): Cam {
-  const b = officeOutline(size), s = centreOf(cam);
+  const b = officeOutline(size, cam.turn), s = centreOf(cam);
   const x = Math.min(b.maxX + covered / 2 / cam.zoom, Math.max(b.minX, s.x));
   const y = Math.min(b.maxY, Math.max(b.minY, s.y));
-  return x === s.x && y === s.y ? cam : camAt({ x, y }, cam.zoom);
+  return x === s.x && y === s.y ? cam : camAt({ x, y }, cam.zoom, cam.turn);
 }
 
 const largestFit = (b: Bounds, view: View): number | null => {
@@ -38,30 +43,29 @@ const largestFit = (b: Bounds, view: View): number | null => {
   return null;
 };
 
-const centreCam = (b: Bounds, zoom: number): Cam => camAt({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, zoom);
+const centreCam = (b: Bounds, zoom: number, turn: number): Cam =>
+  camAt({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, zoom, turn);
 
-/** `lobbyCentre` is a floor point in tiles. */
-export function overview(size: MapSize, view: View, lobbyCentre: Pt): Cam {
-  const b = officeOutline(size);
-  const zoom = largestFit(b, view);
-  if (zoom === null) return clampCam({ cx: lobbyCentre.x, cy: lobbyCentre.y, zoom: ZOOMS[0] }, size);
-  return clampCam(centreCam(b, zoom), size);
+/** The largest zoom that fits the whole outline, else the smallest; centred on the outline, turn 0. */
+export function overview(size: MapSize, view: View): Cam {
+  const b = officeOutline(size, 0);
+  return clampCam(centreCam(b, largestFit(b, view) ?? ZOOMS[0], 0), size);
 }
 
-export function frameRect(rect: TileRect, view: View, size: MapSize): Cam {
-  const b = outline({ x: rect.x - 1, y: rect.y - 1, w: rect.w + 2, h: rect.h + 2 }, WALL_HIGH);
-  return clampCam(centreCam(b, largestFit(b, view) ?? ZOOMS[0]), size);
+export function frameRect(rect: TileRect, view: View, size: MapSize, turn = 0): Cam {
+  const b = outline({ x: rect.x - 1, y: rect.y - 1, w: rect.w + 2, h: rect.h + 2 }, WALL_HIGH, turn);
+  return clampCam(centreCam(b, largestFit(b, view) ?? ZOOMS[0], turn), size);
 }
 
 export function toScreen(cam: Cam, view: View, p: WorldPt): ScreenPt {
-  const s = project(p), c = centreOf(cam);
+  const s = project(p, cam.turn), c = centreOf(cam);
   return { x: (s.x - c.x) * cam.zoom + view.width / 2, y: (s.y - c.y) * cam.zoom + view.height / 2 };
 }
 
 /** The floor point (h = 0) under a screen point. */
 export function toFloor(cam: Cam, view: View, s: ScreenPt): Pt {
   const c = centreOf(cam);
-  return floorAt({ x: c.x + (s.x - view.width / 2) / cam.zoom, y: c.y + (s.y - view.height / 2) / cam.zoom });
+  return floorAt({ x: c.x + (s.x - view.width / 2) / cam.zoom, y: c.y + (s.y - view.height / 2) / cam.zoom }, cam.turn);
 }
 
 /** The index of the zoom level nearest `zoom` (a glide cut short leaves the zoom between levels). */
@@ -77,27 +81,27 @@ export function zoomAt(cam: Cam, view: View, at: ScreenPt, dir: 1 | -1, size: Ma
   const next = Math.min(ZOOMS.length - 1, Math.max(0, i + dir));
   const zoom = ZOOMS[next];
   if (zoom === cam.zoom) return cam;
-  const p = project({ ...toFloor(cam, view, at), h: 0 });
-  return clampCam(camAt({ x: p.x - (at.x - view.width / 2) / zoom, y: p.y - (at.y - view.height / 2) / zoom }, zoom), size, covered);
+  const p = project({ ...toFloor(cam, view, at), h: 0 }, cam.turn);
+  return clampCam(camAt({ x: p.x - (at.x - view.width / 2) / zoom, y: p.y - (at.y - view.height / 2) / zoom }, zoom, cam.turn), size, covered);
 }
 
 /** `dx`, `dy` are a screen drag delta: dragging the content right moves the centre left. */
 export function panBy(cam: Cam, dx: number, dy: number, _view: View, size: MapSize, covered = 0): Cam {
   const c = centreOf(cam);
-  return clampCam(camAt({ x: c.x - dx / cam.zoom, y: c.y - dy / cam.zoom }, cam.zoom), size, covered);
+  return clampCam(camAt({ x: c.x - dx / cam.zoom, y: c.y - dy / cam.zoom }, cam.zoom, cam.turn), size, covered);
 }
 
-export interface Glide { from: Cam; to: Cam; start: number }
+export interface Glide { from: Cam; to: Cam; start: number; ms: number }
 
-const easeInOutCubic = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+export const ease = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 export function glideAt(g: Glide, now: number): { cam: Cam; done: boolean } {
-  const t = (now - g.start) / GLIDE_MS;
+  const t = (now - g.start) / g.ms;
   if (t >= 1) return { cam: g.to, done: true };
   if (t <= 0) return { cam: g.from, done: false };
-  const e = easeInOutCubic(t);
+  const e = ease(t);
   const l = (a: number, b: number): number => a + (b - a) * e;
-  return { cam: { cx: l(g.from.cx, g.to.cx), cy: l(g.from.cy, g.to.cy), zoom: l(g.from.zoom, g.to.zoom) }, done: false };
+  return { cam: { cx: l(g.from.cx, g.to.cx), cy: l(g.from.cy, g.to.cy), zoom: l(g.from.zoom, g.to.zoom), turn: l(g.from.turn, g.to.turn) }, done: false };
 }
 
 /** The agent panel's width (Tailwind max-w-md); it overlays the right of the map while it is open. */
@@ -111,7 +115,7 @@ export const coveredWidth = (viewWidth: number, panelOpen: boolean): number =>
 
 const shiftRight = (cam: Cam, covered: number, sign: 1 | -1): Cam => {
   const c = centreOf(cam);
-  return camAt({ x: c.x + sign * covered / 2 / cam.zoom, y: c.y }, cam.zoom);
+  return camAt({ x: c.x + sign * covered / 2 / cam.zoom, y: c.y }, cam.zoom, cam.turn);
 };
 
 /**
