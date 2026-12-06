@@ -7,22 +7,25 @@ export function TopBar() {
   const selectedProjectId = useOffice((s) => s.selectedProjectId);
   const selectProject = useOffice((s) => s.selectProject);
   const setScreen = useOffice((s) => s.setScreen);
+  const inFloor = useOffice((s) => s.place.kind === 'floor');
   const resetCamera = useOffice((s) => s.resetCamera);
   const working = snapshot.tasks.filter((t) => ACTIVE_STATUSES.includes(t.status)).length;
   const btn = 'rounded bg-slate-700 px-3 py-1 text-sm hover:bg-slate-600';
 
   return (
     <header className="flex items-center gap-4 bg-slate-900 px-4 py-2 text-sm">
-      <button
-        data-testid="overview-button"
-        className={btn}
-        onClick={() => {
-          setScreen('office');
-          resetCamera();
-        }}
-      >
-        Overview
-      </button>
+      {!inFloor && (
+        <button
+          data-testid="overview-button"
+          className={btn}
+          onClick={() => {
+            setScreen('office');
+            resetCamera();
+          }}
+        >
+          Overview
+        </button>
+      )}
       <select
         data-testid="topbar-project"
         aria-label="Project"
