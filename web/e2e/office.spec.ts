@@ -643,7 +643,7 @@ test.describe('camera, with motion', () => {
     expect(Number(during.opacity)).toBeLessThan(1);
     await waitUntilStill(page);
     const layer = page.getByTestId('office-labels');
-    expect(await layer.evaluate((el) => ({ inert: el.inert, opacity: el.style.opacity }))).toEqual({ inert: false, opacity: '' });
+    expect(await layer.evaluate((el: HTMLElement) => ({ inert: el.inert, opacity: el.style.opacity }))).toEqual({ inert: false, opacity: '' });
     // The floor bar is not part of the layer: it never fades.
     await expect(page.getByTestId('floor-bar')).toHaveCSS('opacity', '1');
   });
