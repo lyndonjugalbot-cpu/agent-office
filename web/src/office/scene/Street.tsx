@@ -6,7 +6,7 @@
  */
 import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
-import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from 'react';
+import { Component, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from 'react';
 import {
   BoxGeometry, Color, Group, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3,
   type InstancedMesh, type Material,
@@ -230,6 +230,7 @@ const PROPS = streetProps();
 const LAMP_SPOTS: readonly Spot[] = PROPS.filter((p) => p.kind === 'lamp').map(spot);
 const TREE_SPOTS: readonly (readonly Spot[])[] = TREES.map((_, v) => PROPS.filter((p) => p.kind === 'tree' && p.variant === v).map(spot));
 const LIGHT_PROPS: readonly StreetProp[] = PROPS.filter((p) => p.kind === 'trafficLight');
+const LIGHT_SPOTS: readonly Spot[] = LIGHT_PROPS.map(spot);
 
 function Lamps(): JSX.Element | null {
   return STREET_PROPS.lamp ? <LampModel path={STREET_PROPS.lamp} /> : null;
@@ -308,7 +309,7 @@ function TrafficLightModel({ path, lampsAt }: { path: string; lampsAt: LampsAt }
     const y = (c: LightState): number => (KIT_LAMP_Y[c] - box.min.y) * s;
     return { y: { red: y('red'), amber: y('amber'), green: y('green') }, z: KIT_LAMP_FACE * s + LAMP_DEPTH / 2, size: 2 * KIT_LAMP_R * s * LAMP_GROW };
   }, [model]);
-  return <><Instanced model={prepared} at={LIGHT_PROPS.map(spot)} />{lampsAt(layout)}</>;
+  return <><Instanced model={prepared} at={LIGHT_SPOTS} />{lampsAt(layout)}</>;
 }
 
 /** No model: a grey post and a dark head, the lamps on its front. */
@@ -476,7 +477,8 @@ function People({ frame, live }: { frame: FrameRef; live: LiveRef }): JSX.Elemen
   return <group ref={holder} />;
 }
 
-export function Street({ stagingRef, stateRef }: {
+/** Memoised: its props are refs, so the office's re-renders (hover, staging) leave it alone. */
+export const Street = memo(function Street({ stagingRef, stateRef }: {
   stagingRef: { current: Staging };
   stateRef: { current: StreetState };
 }): JSX.Element {
@@ -532,4 +534,4 @@ export function Street({ stagingRef, stateRef }: {
       <Kind name="people"><People frame={frame} live={live} /></Kind>
     </group>
   );
-}
+});
