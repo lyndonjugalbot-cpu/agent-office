@@ -138,7 +138,6 @@ test('approvals list decides an approval without opening the agent', async ({ pa
   await expect(approve).toBeVisible();
   const id = (await approve.getAttribute('data-testid'))!.slice('approve-'.length);
   await expect(page.getByTestId(`team-row-${agentId}`)).toHaveAttribute('data-status', 'waiting_for_you');
-  await page.getByTestId('overview-button').click();
   await page.getByTestId('topbar-approvals').click();
   const card = page.getByTestId('approvals-list').getByTestId(`approval-${id}`);
   await expect(card).toContainText('npm install left-pad');
