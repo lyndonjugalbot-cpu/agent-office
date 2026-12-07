@@ -12,8 +12,12 @@ export const TURN_MS = 400;
 export interface View { width: number; height: number }
 /** The floor point at the view centre, in tiles; `turn` is quarter turns (fractional while a turn animates). */
 export interface Cam { cx: number; cy: number; zoom: number; turn: number }
-/** Tiles; `x`, `y` are the map's origin (default 0); `top` is the height of the outline: WALL_HIGH for a floor, towerHeight(n) for the building. */
-export interface MapSize { x?: number; y?: number; w: number; h: number; top: number }
+/**
+ * Tiles; `x`, `y` are the map's origin (default 0); `top` is the height of the outline: WALL_HIGH for a floor,
+ * towerHeight(n) for the building. `tower` is set for the building view only, and switches the clamp to the ground's
+ * (clampCam): the map's rect is then the ground and `tower` the tower's footprint.
+ */
+export interface MapSize { x?: number; y?: number; w: number; h: number; top: number; tower?: TileRect }
 
 /** 0-3, for the turn a camera rests at. */
 export const normaliseTurn = (turn: number): 0 | 1 | 2 | 3 => (((Math.round(turn) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
@@ -28,12 +32,40 @@ const officeOutline = (size: MapSize, turn: number): Bounds => outline({ x: size
 /**
  * Keeps the centre inside the office outline. `covered` is the screen width the agent panel covers on the right (0 when
  * closed): the view is framed half of it further right then (framedBeside), so the centre may go that much past the right edge.
+ * The building view (`size.tower` set) is kept on the ground instead (clampToGround).
  */
 export function clampCam(cam: Cam, size: MapSize, covered = 0): Cam {
+  if (size.tower) return clampToGround(cam, size, size.tower, covered);
   const b = officeOutline(size, cam.turn), s = centreOf(cam);
   const x = Math.min(b.maxX + covered / 2 / cam.zoom, Math.max(b.minX, s.x));
   const y = Math.min(b.maxY, Math.max(b.minY, s.y));
   return x === s.x && y === s.y ? cam : camAt({ x, y }, cam.zoom, cam.turn);
+}
+
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+const dist2 = (a: ScreenPt, b: ScreenPt): number => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+const EPS = 1e-9;
+
+/**
+ * The building view's clamp. The ground is a diamond on screen, so the box clamp floors use would let the centre reach
+ * the empty corners of its screen box. Here the centre's floor point stays on the ground's rect (at any turn), or inside
+ * the screen box of the tower up to its roof (the pre-street building clamp), so the roof of a tall tower can still be
+ * centred at the closest zoom. Outside both, it goes to whichever of the two clamped points is nearer on screen.
+ * With the agent panel open the middle of the uncovered part (the centre less half the `covered` width) is what is
+ * clamped, then shifted back, as framedBeside and shiftForPanel place it.
+ */
+function clampToGround(cam: Cam, size: MapSize, tower: TileRect, covered: number): Cam {
+  const shift = covered / 2 / cam.zoom, c = centreOf(cam);
+  const u = { x: c.x - shift, y: c.y };
+  const f = shift === 0 ? { x: cam.cx, y: cam.cy } : floorAt(u, cam.turn);
+  const x0 = size.x ?? 0, y0 = size.y ?? 0, x1 = x0 + size.w, y1 = y0 + size.h;
+  if (f.x >= x0 - EPS && f.x <= x1 + EPS && f.y >= y0 - EPS && f.y <= y1 + EPS) return cam;
+  const b = outline(tower, size.top, cam.turn);
+  if (u.x >= b.minX - EPS && u.x <= b.maxX + EPS && u.y >= b.minY - EPS && u.y <= b.maxY + EPS) return cam;
+  const onGround = project({ x: clamp(f.x, x0, x1), y: clamp(f.y, y0, y1), h: 0 }, cam.turn);
+  const onTower = { x: clamp(u.x, b.minX, b.maxX), y: clamp(u.y, b.minY, b.maxY) };
+  const p = dist2(u, onGround) <= dist2(u, onTower) ? onGround : onTower;
+  return camAt({ x: p.x + shift, y: p.y }, cam.zoom, cam.turn);
 }
 
 const largestFit = (b: Bounds, view: View): number | null => {

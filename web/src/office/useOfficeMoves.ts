@@ -9,11 +9,11 @@ import { emptyFloor, type FloorMap } from './layout';
 import { prefersReducedMotion } from './motion';
 import { FLOOR_D, FLOOR_W } from './tiles';
 import { GROUND, STREET_FRAME } from './street';
-import { towerHeight } from './tower';
+import { TOWER_RECT, towerHeight } from './tower';
 import { landTurn, MOVE_MS, pressTurn, stagingAt, type Move, type Staging, type TurnQueue } from './transition';
 
-/** The building view's map: the whole ground (the street included), as tall as the tower. */
-const towerSize = (count: number): MapSize => ({ ...GROUND, top: towerHeight(count) });
+/** The building view's map: the whole ground (the street included), as tall as the tower; panning stays on the ground. */
+const towerSize = (count: number): MapSize => ({ ...GROUND, top: towerHeight(count), tower: TOWER_RECT });
 const FLOOR_SIZE: MapSize = { w: FLOOR_W, h: FLOOR_D, top: WALL_HIGH };
 
 export const floorIndexOf = (floors: readonly FloorMap[], agentId: number): number =>

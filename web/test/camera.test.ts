@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { towerHeight } from '../src/office/tower';
+import { TOWER_RECT, towerHeight } from '../src/office/tower';
 import { GROUND, STREET_FRAME } from '../src/office/street';
 import { OrthographicCamera, Vector3 } from 'three';
 import {
@@ -249,28 +249,89 @@ describe('rotation', () => {
 
 describe('a map with an origin, and a framed overview', () => {
   const outlineOf = (frame: typeof STREET_FRAME, top: number) => outline(frame, top, 0);
-  const sizeFor = (n: number) => ({ ...GROUND, top: towerHeight(n) });
+  const sizeFor = (n: number) => ({ ...GROUND, top: towerHeight(n), tower: TOWER_RECT });
   const dims = (b: Bounds) => ({ w: b.maxX - b.minX, h: b.maxY - b.minY });
   const street = { width: 1440, height: 900 };
 
-  it('a map with an origin clamps the centre inside its own rect', () => {
+  // The building view: the centre's floor point stays on the ground, or in the tower's own pre-street pan limit (the
+  // screen box of the tower up to its roof), so a tall roof can still be centred.
+  const inGround = (c: Cam): boolean =>
+    c.cx >= GROUND.x - 1e-6 && c.cx <= GROUND.x + GROUND.w + 1e-6 && c.cy >= GROUND.y - 1e-6 && c.cy <= GROUND.y + GROUND.h + 1e-6;
+  const inTowerBox = (c: Cam, n: number, shift = 0): boolean => {
+    const b = outline(TOWER_RECT, towerHeight(n), c.turn), s = project({ x: c.cx, y: c.cy, h: 0 }, c.turn);
+    return s.x - shift >= b.minX - 1e-6 && s.x - shift <= b.maxX + 1e-6 && s.y >= b.minY - 1e-6 && s.y <= b.maxY + 1e-6;
+  };
+  const near = (c: Cam, x: number, y: number) => Math.abs(c.cx - x) < 1e-6 && Math.abs(c.cy - y) < 1e-6;
+
+  it('the building centre reaches the ground corners and not beyond', () => {
     const g = sizeFor(4);
-    const b = outline(GROUND, towerHeight(4), 0);
-    for (const [cx, cy] of [[-500, -500], [500, 500], [-500, 11], [11, 500]]) {
-      const c = clampCam({ cx, cy, zoom: 24, turn: 0 }, g), s = centreOf(c);
-      expect(s.x).toBeGreaterThanOrEqual(b.minX - 1e-9);
-      expect(s.x).toBeLessThanOrEqual(b.maxX + 1e-9);
-      expect(s.y).toBeGreaterThanOrEqual(b.minY - 1e-9);
-      expect(s.y).toBeLessThanOrEqual(b.maxY + 1e-9);
+    for (const [x, y] of [[-24, -24], [46, 46], [-24, 46], [46, -24]]) {
+      const c: Cam = { cx: x, cy: y, zoom: 24, turn: 0 };
+      expect(clampCam(c, g)).toEqual(c);
     }
-    // the origin is the ground's own, not 0,0: far in the origin's direction is pulled back to the ground's outline
-    expect(clampCam({ cx: -500, cy: -500, zoom: 24, turn: 0 }, g).cx).toBeLessThan(0);
-    // the centre can reach the origin corner (-24, -24) and the far corner (46, 46)
-    const reach = (c: Cam, x: number, y: number) => Math.abs(c.cx - x) < 1e-6 && Math.abs(c.cy - y) < 1e-6;
-    const nearOrigin = clampCam({ cx: -24, cy: -24, zoom: 24, turn: 0 }, g);
-    const nearFar = clampCam({ cx: 46, cy: 46, zoom: 24, turn: 0 }, g);
-    expect(reach(nearOrigin, -24, -24)).toBe(true);
-    expect(reach(nearFar, 46, 46)).toBe(true);
+    // Far past each corner, or past one edge only: pulled back onto the ground's rect.
+    for (const [x, y, ex, ey] of [
+      [-500, -500, -24, -24], [500, 500, 46, 46], [-500, 500, -24, 46], [500, -500, 46, -24],
+      [100, 11, 46, 11], [-100, 11, -24, 11], [11, 100, 11, 46], [30, -100, 30, -24],
+    ]) {
+      const c = clampCam({ cx: x, cy: y, zoom: 24, turn: 0 }, g);
+      expect(near(c, ex, ey), `(${x}, ${y}) -> (${c.cx}, ${c.cy})`).toBe(true);
+    }
+  });
+
+  it.each([0, 1, 2, 3])('at turn %s, panning to any extreme keeps the centre on the ground or the tower', (turn) => {
+    for (const n of [1, 4, 12]) {
+      const g = sizeFor(n);
+      for (const zoom of ZOOMS) {
+        const start: Cam = { cx: 15, cy: 11.5, zoom, turn };
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+          // One huge jump, and a long drag in small steps that slides along the edge.
+          const jump = panBy(start, dx * 1e6, dy * 1e6, street, g);
+          let drag = start;
+          for (let i = 0; i < 400; i++) drag = panBy(drag, dx * 40, dy * 40, street, g);
+          for (const c of [jump, drag]) {
+            expect(inGround(c) || inTowerBox(c, n), `n ${n} zoom ${zoom} drag ${dx},${dy}: (${c.cx}, ${c.cy})`).toBe(true);
+            expect(clampCam(c, g)).toEqual(c);
+          }
+        }
+      }
+    }
+  });
+
+  it('the roof of a 12-storey tower can still be centred at zoom 80', () => {
+    const g = sizeFor(12), top = towerHeight(12);
+    for (const [x, y] of [[11, 7.5], [0, 0], [22, 0], [0, 15], [22, 15]]) {
+      const f = floorAt(project({ x, y, h: top }));
+      const c: Cam = { cx: f.x, cy: f.y, zoom: 80, turn: 0 };
+      expect(clampCam(c, g)).toEqual(c);
+      expect(toScreen(c, street, { x, y, h: top }).y).toBeCloseTo(street.height / 2, 6);
+    }
+    // The roof's centre lies off the ground's rect: only the tower's limit lets it be centred.
+    const f = floorAt(project({ x: 11, y: 7.5, h: top }));
+    expect(f.y).toBeLessThan(GROUND.y);
+  });
+
+  it('with the panel open the building clamp allows the framing shift', () => {
+    const g = sizeFor(4), shift = (zoom: number) => AGENT_PANEL_PX / 2 / zoom;
+    const framed = framedBeside(street, AGENT_PANEL_PX, (v) => overview(g, v, STREET_FRAME));
+    expect(clampCam(framed, g, AGENT_PANEL_PX)).toEqual(framed);
+    expect(panBy(framed, 0, 0, street, g, AGENT_PANEL_PX)).toEqual(framed);
+    // Far right: the middle of the uncovered part stops on the ground's edge; the centre is half the panel further right.
+    for (const zoom of ZOOMS) {
+      // The view whose uncovered part is centred on (500, 11).
+      const p = project({ x: 500, y: 11, h: 0 }), q = floorAt({ x: p.x + shift(zoom), y: p.y });
+      const far = clampCam({ cx: q.x, cy: q.y, zoom, turn: 0 }, g, AGENT_PANEL_PX);
+      const plain = clampCam({ cx: 500, cy: 11, zoom, turn: 0 }, g);
+      expect(near(plain, 46, 11)).toBe(true);
+      expect(centreOf(far).x).toBeCloseTo(centreOf(plain).x + shift(zoom), 9);
+      expect(centreOf(far).y).toBeCloseTo(centreOf(plain).y, 9);
+    }
+    // A manual view at the ground's edge slides right for the panel and back when it closes.
+    const edge: Cam = { cx: 46, cy: 11, zoom: 36, turn: 0 };
+    const opened = shiftForPanel(edge, AGENT_PANEL_PX, true, g);
+    expect(centreOf(opened).x).toBeCloseTo(centreOf(edge).x + shift(36), 9);
+    const closed = shiftForPanel(opened, AGENT_PANEL_PX, false, g);
+    expect(near(closed, 46, 11)).toBe(true);
   });
 
   it('overview with a frame contains the whole frame and the tower height', () => {
