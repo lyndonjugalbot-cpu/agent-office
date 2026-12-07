@@ -43,6 +43,11 @@ const LOBBY_SIGN_H = 1.2;
 /** The point an agent's tag hangs from when the agent stands on tile (x, y). */
 const headOf = (x: number, y: number): WorldPt => ({ x: x + 0.5, h: FIGURE_H + TAG_RISE, y: y + 0.5 });
 const MARGIN = 160;
+/**
+ * Added to an anchor's depth before it becomes a z-index: depth is negative at turns 1-3 (down to about -37 on a
+ * 22 x 15 floor), and the z-index must stay positive, still ordered by depth, and under the floor bar (z 100000).
+ */
+export const DEPTH_OFFSET = 100;
 
 function LabelAnchor({ registry, id, at, agentId = null, align = 'bottom', children }: {
   registry: LabelRegistry; id: string; at: WorldPt; agentId?: number | null; align?: 'bottom' | 'center'; children: ReactNode;
@@ -79,7 +84,7 @@ export function positionLabels(registry: LabelRegistry, cam: Cam, view: View, wa
     a.px = px; a.py = py;
     a.el.style.transform = `translate(${px}px, ${py}px)`;
     // Anchors nearer the camera (larger depth) draw over those further back.
-    a.el.style.zIndex = String(Math.round(depth(p.x, p.y, cam.turn) * 100));
+    a.el.style.zIndex = String(Math.round((depth(p.x, p.y, cam.turn) + DEPTH_OFFSET) * 100));
   }
   const compact = cam.zoom < COMPACT_BELOW ? 'true' : 'false';
   if (registry.root && registry.root.dataset.compact !== compact) registry.root.dataset.compact = compact;
@@ -174,7 +179,8 @@ export function Labels(props: Props) {
   const { registry } = props;
   const rootRef = useCallback((el: HTMLDivElement | null) => { registry.root = el; }, [registry]);
   return (
-    <div ref={rootRef} className="group/labels pointer-events-none absolute inset-0">
+    // `isolate`: the anchors' z-indexes stay inside this layer, which paints over the canvas and under the floor bar.
+    <div ref={rootRef} className="group/labels pointer-events-none absolute inset-0 isolate">
       {props.mode === 'building' ? <BuildingLabels {...props} /> : <FloorLabels {...props} />}
     </div>
   );

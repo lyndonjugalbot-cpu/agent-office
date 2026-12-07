@@ -1,8 +1,8 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { toScreen } from '../src/office/camera';
-import { FIGURE_H } from '../src/office/iso';
-import { COMPACT_BELOW, createLabelRegistry, floorSigns, positionLabels } from '../src/office/Labels';
+import { depth, FIGURE_H } from '../src/office/iso';
+import { COMPACT_BELOW, createLabelRegistry, DEPTH_OFFSET, floorSigns, positionLabels } from '../src/office/Labels';
 import { layoutBuilding, LOBBY_COLOUR } from '../src/office/layout';
 import { signAnchor } from '../src/office/tower';
 
@@ -36,7 +36,7 @@ describe('positionLabels', () => {
     const s = toScreen(cam, view, { x: 2.5, h: FIGURE_H + 0.2, y: 3.5 });
     expect(el.style.visibility).toBe('visible');
     expect(el.style.transform).toBe(`translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`);
-    expect(el.style.zIndex).toBe(String(Math.round((2.5 + 3.5) * 100)));
+    expect(el.style.zIndex).toBe(String(Math.round((2.5 + 3.5 + DEPTH_OFFSET) * 100)));
   });
 
   it('places a fixed anchor at toScreen of its world point', () => {
@@ -48,7 +48,7 @@ describe('positionLabels', () => {
     positionLabels(r, cam, view, []);
     const s = toScreen(cam, view, at);
     expect(el.style.transform).toBe(`translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`);
-    expect(el.style.zIndex).toBe('900');
+    expect(el.style.zIndex).toBe(String((9 + DEPTH_OFFSET) * 100));
   });
 });
 
@@ -58,6 +58,31 @@ const agent = (id: number): HiredAgent => ({
   firedAt: null, personaUpdateAvailable: false,
 });
 const eng: Department = { division: 'engineering', label: 'Engineering', color: '#123456', order: 0, agentIds: [1, 2] };
+
+describe('positionLabels z-order at every turn', () => {
+  // A negative z-index would paint the label under the canvas: every anchor must stay above 0 at every turn, still
+  // ordered by depth, and below the floor bar and the loading notice (z 100000).
+  it.each([0, 1, 2, 3])('turn %s: positive, nearer on top, under 100000', (turn) => {
+    const r = createLabelRegistry();
+    const pts = [{ x: 0, y: 0 }, { x: 22, y: 0 }, { x: 0, y: 15 }, { x: 22, y: 15 }, { x: 11, y: 7 }];
+    const els = pts.map((p, i) => {
+      const el = fakeEl();
+      r.anchors.set(`p${i}`, { el, at: { x: p.x, h: 0, y: p.y }, agentId: null, px: NaN, py: NaN, shown: false });
+      return el;
+    });
+    // A wide view and a low zoom, so every corner is on screen and written.
+    positionLabels(r, { cx: 11, cy: 7.5, zoom: 16, turn }, { width: 4000, height: 4000 }, []);
+    const z = els.map((el) => Number(el.style.zIndex));
+    for (const v of z) {
+      expect(v).toBeGreaterThan(0);
+      expect(v).toBeLessThan(100000);
+    }
+    const order = (i: number) => depth(pts[i].x, pts[i].y, turn);
+    for (let i = 0; i < pts.length; i++) for (let j = 0; j < pts.length; j++) {
+      if (order(i) > order(j)) expect(z[i]).toBeGreaterThan(z[j]);
+    }
+  });
+});
 
 describe('floorSigns (the building-mode labels)', () => {
   it('one sign per floor, lobby first, with its label, colour, window state and anchor, and nothing else', () => {
