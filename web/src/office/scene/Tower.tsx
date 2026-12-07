@@ -4,7 +4,7 @@
  */
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, type JSX } from 'react';
-import { BoxGeometry, Color, MeshStandardMaterial, PlaneGeometry, type Group } from 'three';
+import { BoxGeometry, Color, MeshStandardMaterial, PlaneGeometry, type Group, type Mesh } from 'three';
 import { ease } from '../camera';
 import { FALLBACK_COLOUR, normaliseColour } from '../colour';
 import type { FloorMap } from '../layout';
@@ -117,9 +117,11 @@ export function Tower({ floors, windows, stagingRef, hoveredRef, target }: Tower
   const root = useRef<Group>(null);
   const roof = useRef<Group>(null);
   const roofShown = useRef(1);
+  const plot = useRef<Mesh>(null);
+  const plotShown = useRef(1);
   useFrame(() => {
-    const g = root.current, r = roof.current;
-    if (!g || !r) return;
+    const g = root.current, r = roof.current, ground = plot.current;
+    if (!g || !r || !ground) return;
     const s = stagingRef.current;
     g.visible = s.tower;
     g.position.y = s.drop;
@@ -129,6 +131,12 @@ export function Tower({ floors, windows, stagingRef, hoveredRef, target }: Tower
     if (s.others > 0 && s.others !== roofShown.current) {
       setOpacity(r, s.others);
       roofShown.current = s.others;
+    }
+    // The plot (and the shadows on it) fades with them too, so the backdrop goes as the floor comes.
+    ground.visible = s.others > 0;
+    if (s.others > 0 && s.others !== plotShown.current) {
+      setOpacity(ground, s.others);
+      plotShown.current = s.others;
     }
   });
 
@@ -141,7 +149,7 @@ export function Tower({ floors, windows, stagingRef, hoveredRef, target }: Tower
 
   return (
     <group ref={root}>
-      <mesh position={[CX, -0.01, CZ]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+      <mesh ref={plot} position={[CX, -0.01, CZ]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[PLOT, PLOT]} />
         <meshStandardMaterial color={PLOT_COLOUR} />
       </mesh>

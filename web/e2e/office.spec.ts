@@ -617,6 +617,27 @@ test.describe('camera, with motion', () => {
     expect(after.cy).toBeCloseTo(before.cy, 6);
   });
 
+  test('the floor labels fade in with the floor and take no clicks until it lands', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    // Inside the page, so the layer is read a couple of frames into the 600 ms move.
+    const during = await page.evaluate(async () => {
+      (document.querySelector('[data-testid="floor-sign-lobby"]') as HTMLElement).click();
+      for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+      const layer = document.querySelector('[data-testid="office-labels"]') as HTMLElement;
+      const moving = (window as unknown as { __agentOfficeCamera: () => { moving: boolean } }).__agentOfficeCamera().moving;
+      return { moving, mode: layer.dataset.mode, inert: layer.inert, opacity: layer.style.opacity };
+    });
+    expect(during.moving).toBe(true);
+    expect(during).toMatchObject({ mode: 'floor', inert: true });
+    expect(Number(during.opacity)).toBeLessThan(1);
+    await waitUntilStill(page);
+    const layer = page.getByTestId('office-labels');
+    expect(await layer.evaluate((el) => ({ inert: el.inert, opacity: el.style.opacity }))).toEqual({ inert: false, opacity: '' });
+    // The floor bar is not part of the layer: it never fades.
+    await expect(page.getByTestId('floor-bar')).toHaveCSS('opacity', '1');
+  });
+
   test('a drag that starts just before a turn does not freeze the floor', async ({ page }) => {
     await setup(page);
     await officeReady(page);

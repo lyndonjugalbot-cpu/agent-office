@@ -2,18 +2,23 @@ import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { toScreen } from '../src/office/camera';
 import { depth, FIGURE_H } from '../src/office/iso';
-import { COMPACT_BELOW, createLabelRegistry, DEPTH_OFFSET, floorSigns, positionLabels } from '../src/office/Labels';
+import {
+  COMPACT_BELOW, createLabelRegistry, DEPTH_OFFSET, floorSigns, positionLabels, stageLabels, type LabelLayer,
+} from '../src/office/Labels';
 import { layoutBuilding, LOBBY_COLOUR } from '../src/office/layout';
 import { signAnchor } from '../src/office/tower';
 
 /** A stand-in for an anchor element: only `style` is touched. */
 const fakeEl = () => ({ style: {} as Record<string, string> }) as unknown as HTMLElement;
 const view = { width: 800, height: 600 };
+/** A stand-in for the labels layer. */
+const fakeLayer = (mode?: 'building' | 'floor'): LabelLayer =>
+  ({ dataset: mode ? { mode } : {}, style: { opacity: '' }, inert: false }) as unknown as LabelLayer;
 
 describe('positionLabels', () => {
   it('name tags go compact below zoom 36 and full at 36 and above', () => {
     const r = createLabelRegistry();
-    const root = { dataset: {} as DOMStringMap };
+    const root = fakeLayer();
     r.root = root;
     r.anchors.set('a', { el: fakeEl(), at: { x: 1, h: 0, y: 1 }, agentId: null, px: NaN, py: NaN, shown: false });
     expect(COMPACT_BELOW).toBe(36);
@@ -49,6 +54,35 @@ describe('positionLabels', () => {
     const s = toScreen(cam, view, at);
     expect(el.style.transform).toBe(`translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`);
     expect(el.style.zIndex).toBe(String((9 + DEPTH_OFFSET) * 100));
+  });
+});
+
+describe('stageLabels', () => {
+  it('fades the floor labels with the staging and makes them inert while busy', () => {
+    const r = createLabelRegistry();
+    const root = fakeLayer('floor');
+    r.root = root;
+    stageLabels(r, 0.25, true);
+    expect(root.style.opacity).toBe('0.25');
+    expect(root.inert).toBe(true);
+    stageLabels(r, 1, false);
+    expect(root.style.opacity).toBe('');
+    expect(root.inert).toBe(false);
+    stageLabels(r, 0, false);
+    expect(root.style.opacity).toBe('0');
+  });
+
+  it('leaves the building signs at full opacity', () => {
+    const r = createLabelRegistry();
+    const root = fakeLayer('building');
+    r.root = root;
+    stageLabels(r, 0, true);
+    expect(root.style.opacity).toBe('');
+    expect(root.inert).toBe(true);
+  });
+
+  it('does nothing without a layer', () => {
+    expect(() => stageLabels(createLabelRegistry(), 0.5, true)).not.toThrow();
   });
 });
 

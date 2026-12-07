@@ -26,10 +26,12 @@ interface Anchor {
   shown: boolean;
 }
 
+/** The labels layer: `data-compact` says whether name tags show names, `data-mode` which labels it holds. */
+export type LabelLayer = Pick<HTMLElement, 'dataset' | 'style' | 'inert'>;
+
 export interface LabelRegistry {
   anchors: Map<string, Anchor>;
-  /** The labels layer; its `data-compact` says whether name tags show names. */
-  root: Pick<HTMLElement, 'dataset'> | null;
+  root: LabelLayer | null;
 }
 export const createLabelRegistry = (): LabelRegistry => ({ anchors: new Map(), root: null });
 
@@ -88,6 +90,19 @@ export function positionLabels(registry: LabelRegistry, cam: Cam, view: View, wa
   }
   const compact = cam.zoom < COMPACT_BELOW ? 'true' : 'false';
   if (registry.root && registry.root.dataset.compact !== compact) registry.root.dataset.compact = compact;
+}
+
+/**
+ * Called by the office loop each frame: a floor's labels (tags, bubbles, lobby buttons) fade with its contents during a
+ * move, and while a move or a turn runs no label takes a click (inert). The building's signs stay at full opacity.
+ */
+export function stageLabels(registry: LabelRegistry, floorOpacity: number, inert: boolean): void {
+  const root = registry.root;
+  if (!root) return;
+  const alpha = root.dataset.mode === 'floor' ? Math.min(1, Math.max(0, floorOpacity)) : 1;
+  const opacity = alpha >= 1 ? '' : String(Math.round(alpha * 1000) / 1000);
+  if (root.style.opacity !== opacity) root.style.opacity = opacity;
+  if (root.inert !== inert) root.inert = inert;
 }
 
 const pixel = 'border border-slate-400 bg-slate-950/90 rounded-none text-[11px] text-white';
@@ -180,7 +195,7 @@ export function Labels(props: Props) {
   const rootRef = useCallback((el: HTMLDivElement | null) => { registry.root = el; }, [registry]);
   return (
     // `isolate`: the anchors' z-indexes stay inside this layer, which paints over the canvas and under the floor bar.
-    <div ref={rootRef} className="group/labels pointer-events-none absolute inset-0 isolate">
+    <div ref={rootRef} data-testid="office-labels" data-mode={props.mode} className="group/labels pointer-events-none absolute inset-0 isolate">
       {props.mode === 'building' ? <BuildingLabels {...props} /> : <FloorLabels {...props} />}
     </div>
   );

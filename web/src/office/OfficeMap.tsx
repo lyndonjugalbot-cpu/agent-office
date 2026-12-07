@@ -13,7 +13,7 @@ import { FALLBACK_COLOUR, normaliseColour } from './colour';
 import { FloorBar } from './FloorBar';
 import { hitFloor, hitStorey } from './hit';
 import { FIGURE_H, WALL_HIGH } from './iso';
-import { createLabelRegistry, Labels, positionLabels } from './Labels';
+import { createLabelRegistry, Labels, positionLabels, stageLabels } from './Labels';
 import { emptyFloor, layoutBuilding, type FloorMap } from './layout';
 import { lookFor } from './look';
 import { prefersReducedMotion } from './motion';
@@ -451,6 +451,8 @@ export function OfficeView() {
         settle();
       }
     }
+    // The floor's labels follow its contents (none once a leave has landed); nothing on them takes a click mid-move.
+    stageLabels(labels, shownRef.current === null ? 0 : s.contents, busy());
 
     const w = wander.current;
     if (w) {
