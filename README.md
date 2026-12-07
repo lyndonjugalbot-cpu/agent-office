@@ -1,6 +1,6 @@
 # Agent Office
 
-A personal isometric 3D office in the browser (built with three.js and React Three Fiber, where idle agents wander and the camera pans and zooms), staffed with AI agents you hire from the open-source
+A personal isometric 3D office building in the browser (built with three.js and React Three Fiber, with one floor per department: click a floor to go in, and turn the view with Q and E), staffed with AI agents you hire from the open-source
 [agency-agents](https://github.com/msitarzewski/agency-agents) roster (MIT). Agents work on real
 project folders on your own Mac through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview):
 they read and write files, run commands and search the web, and ask you before doing anything
