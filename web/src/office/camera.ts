@@ -12,8 +12,8 @@ export const TURN_MS = 400;
 export interface View { width: number; height: number }
 /** The floor point at the view centre, in tiles; `turn` is quarter turns (fractional while a turn animates). */
 export interface Cam { cx: number; cy: number; zoom: number; turn: number }
-/** Tiles; `top` is the height of the outline: WALL_HIGH for a floor, towerHeight(n) for the building. */
-export interface MapSize { w: number; h: number; top: number }
+/** Tiles; `x`, `y` are the map's origin (default 0); `top` is the height of the outline: WALL_HIGH for a floor, towerHeight(n) for the building. */
+export interface MapSize { x?: number; y?: number; w: number; h: number; top: number }
 
 /** 0-3, for the turn a camera rests at. */
 export const normaliseTurn = (turn: number): 0 | 1 | 2 | 3 => (((Math.round(turn) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
@@ -23,7 +23,7 @@ const camAt = (s: ScreenPt, zoom: number, turn: number): Cam => {
   const f = floorAt(s, turn);
   return { cx: f.x, cy: f.y, zoom, turn };
 };
-const officeOutline = (size: MapSize, turn: number): Bounds => outline({ x: 0, y: 0, w: size.w, h: size.h }, size.top, turn);
+const officeOutline = (size: MapSize, turn: number): Bounds => outline({ x: size.x ?? 0, y: size.y ?? 0, w: size.w, h: size.h }, size.top, turn);
 
 /**
  * Keeps the centre inside the office outline. `covered` is the screen width the agent panel covers on the right (0 when
@@ -46,9 +46,12 @@ const largestFit = (b: Bounds, view: View): number | null => {
 const centreCam = (b: Bounds, zoom: number, turn: number): Cam =>
   camAt({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, zoom, turn);
 
-/** The largest zoom that fits the whole outline, else the smallest; centred on the outline, turn 0. */
-export function overview(size: MapSize, view: View): Cam {
-  const b = officeOutline(size, 0);
+/**
+ * The largest zoom that fits the outline of `frame` (default: the whole map) up to `size.top`, else the smallest;
+ * centred on that outline, turn 0, then clamped to the map.
+ */
+export function overview(size: MapSize, view: View, frame?: TileRect): Cam {
+  const b = frame ? outline(frame, size.top, 0) : officeOutline(size, 0);
   return clampCam(centreCam(b, largestFit(b, view) ?? ZOOMS[0], 0), size);
 }
 

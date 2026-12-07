@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { towerHeight } from '../src/office/tower';
+import { GROUND, STREET_FRAME } from '../src/office/street';
 import { OrthographicCamera, Vector3 } from 'three';
 import {
   AGENT_PANEL_PX, clampCam, TURN_MS, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, toFloor, toScreen, zoomAt, ZOOMS, type Cam,
@@ -243,5 +244,83 @@ describe('rotation', () => {
     expect(mid.cam.cx).toBe(11); expect(mid.cam.cy).toBe(7.5);
     expect(toScreen(mid.cam, view, { x: 11, h: 0, y: 7.5 }).x).toBeCloseTo(view.width / 2, 9);
     expect(glideAt(g, TURN_MS)).toEqual({ cam: to, done: true });
+  });
+});
+
+describe('a map with an origin, and a framed overview', () => {
+  const outlineOf = (frame: typeof STREET_FRAME, top: number) => outline(frame, top, 0);
+  const sizeFor = (n: number) => ({ ...GROUND, top: towerHeight(n) });
+  const dims = (b: Bounds) => ({ w: b.maxX - b.minX, h: b.maxY - b.minY });
+  const street = { width: 1440, height: 900 };
+
+  it('a map with an origin clamps the centre inside its own rect', () => {
+    const g = sizeFor(4);
+    const b = outline(GROUND, towerHeight(4), 0);
+    for (const [cx, cy] of [[-500, -500], [500, 500], [-500, 11], [11, 500]]) {
+      const c = clampCam({ cx, cy, zoom: 24, turn: 0 }, g), s = centreOf(c);
+      expect(s.x).toBeGreaterThanOrEqual(b.minX - 1e-9);
+      expect(s.x).toBeLessThanOrEqual(b.maxX + 1e-9);
+      expect(s.y).toBeGreaterThanOrEqual(b.minY - 1e-9);
+      expect(s.y).toBeLessThanOrEqual(b.maxY + 1e-9);
+    }
+    // the origin is the ground's own, not 0,0: far in the origin's direction is pulled back to the ground's outline
+    expect(clampCam({ cx: -500, cy: -500, zoom: 24, turn: 0 }, g).cx).toBeLessThan(0);
+    // the centre can reach the origin corner (-24, -24) and the far corner (46, 46)
+    const reach = (c: Cam, x: number, y: number) => Math.abs(c.cx - x) < 1e-6 && Math.abs(c.cy - y) < 1e-6;
+    const nearOrigin = clampCam({ cx: -24, cy: -24, zoom: 24, turn: 0 }, g);
+    const nearFar = clampCam({ cx: 46, cy: 46, zoom: 24, turn: 0 }, g);
+    expect(reach(nearOrigin, -24, -24)).toBe(true);
+    expect(reach(nearFar, 46, 46)).toBe(true);
+  });
+
+  it('overview with a frame contains the whole frame and the tower height', () => {
+    const zooms: Record<number, number> = {};
+    for (let n = 1; n <= 12; n++) {
+      const top = towerHeight(n), cam = overview(sizeFor(n), street, STREET_FRAME);
+      zooms[n] = cam.zoom;
+      const fit = fits(outlineOf(STREET_FRAME, top), cam.zoom, street);
+      if (fit) {
+        for (const h of [0, top]) {
+          for (const [x, y] of [[0, 0], [30, 0], [0, 23], [30, 23]]) {
+            const p = toScreen(cam, street, { x, y, h });
+            expect(p.x).toBeGreaterThanOrEqual(-1);
+            expect(p.x).toBeLessThanOrEqual(street.width + 1);
+            expect(p.y).toBeGreaterThanOrEqual(-1);
+            expect(p.y).toBeLessThanOrEqual(street.height + 1);
+          }
+        }
+      } else {
+        // no zoom fits: the fallback is the smallest zoom, centred on the frame
+        expect(cam.zoom).toBe(ZOOMS[0]);
+      }
+    }
+    // every storey count 1..12 fits at 1440x900 (the smallest zoom, 16, already fits the tallest tower), so the fallback branch never runs here
+    expect(Object.values(zooms)).toEqual([36, 24, 24, 24, 24, 24, 16, 16, 16, 16, 16, 16]);
+    for (let n = 1; n <= 12; n++) expect(fits(outlineOf(STREET_FRAME, towerHeight(n)), zooms[n], street)).toBe(true);
+    expect(zooms[1]).toBeGreaterThanOrEqual(zooms[12]);
+  });
+
+  it('overview in a small view falls back to the smallest zoom, centred on the frame', () => {
+    const cam = overview(sizeFor(12), { width: 400, height: 300 }, STREET_FRAME);
+    expect(cam.zoom).toBe(ZOOMS[0]);
+    const c = boxCentre(outlineOf(STREET_FRAME, towerHeight(12)));
+    expect(centreOf(cam).x).toBeCloseTo(c.x, 6);
+    expect(centreOf(cam).y).toBeCloseTo(c.y, 6);
+  });
+
+  it('floors without an origin clamp exactly as before at turns 0-3', () => {
+    for (const turn of [0, 1, 2, 3]) {
+      const b = outline(office, size.top, turn);
+      for (const [dx, dy] of [[-1e4, -1e4], [1e4, 1e4], [0, 0]]) {
+        const c = clampCam({ cx: 16.5 + dx, cy: 9 + dy, zoom: 24, turn }, size);
+        const s = project({ x: c.cx, y: c.cy, h: 0 }, turn);
+        expect(s.x).toBeGreaterThanOrEqual(b.minX - 1e-9);
+        expect(s.x).toBeLessThanOrEqual(b.maxX + 1e-9);
+        expect(s.y).toBeGreaterThanOrEqual(b.minY - 1e-9);
+        expect(s.y).toBeLessThanOrEqual(b.maxY + 1e-9);
+      }
+      const f = frameRect({ x: 2, y: 2, w: 10, h: 8 }, view, size, turn);
+      expect(f).toEqual(frameRect({ x: 2, y: 2, w: 10, h: 8 }, view, { ...size, x: 0, y: 0 }, turn));
+    }
   });
 });
