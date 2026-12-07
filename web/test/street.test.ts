@@ -1,16 +1,17 @@
 import { describe, expect, test } from 'vitest';
 import {
   CAR_GAP, CAR_LEN, CAR_SPEED, CROSSROADS, FADE_TILES, FRONT_ROAD, FROZEN_T, GROUND, LANE_LOOP, PAVEMENTS,
-  PERSON_GAP_S, PERSON_ROUTES, SHADOW_BOX, SIDE_ROAD, STREET_FRAME, TREE_CLUSTERS, carsAt, lightAt, peopleAt,
+  PERSON_GAP_S, PERSON_ROUTES, personDistance, SHADOW_BOX, SIDE_ROAD, STREET_FRAME, TREE_CLUSTERS, carsAt, lightAt, peopleAt,
   streetProps, streetTime, type Mover,
 } from '../src/office/street';
 import { CAR_MODELS, CHARACTERS } from '../src/office/art';
 import type { TileRect } from '../src/office/tiles';
+import { TOWER_RECT } from '../src/office/tower';
 
 const DT = 0.05;
 const STARTS = [0, 1e6];
 const TOL = 1e-6;
-const TOWER: TileRect = { x: 0, y: 0, w: 22, h: 15 };
+const TOWER = TOWER_RECT;
 
 function samples(fn: (t: number) => void): void {
   for (const t0 of STARTS) for (let i = 0; i <= 72 / DT; i++) fn(t0 + i * DT);
@@ -94,8 +95,9 @@ describe('cars', () => {
             const sa = laneS(a, lane), sb = laneS(b, lane);
             if (sb > sa) expect(sb - sa).toBeCloseTo(CAR_SPEED * DT, 5);
             // heading points along the lane
-            const dx = lane.axis === 'x' ? lane.dir : 0, dy = lane.axis === 'y' ? lane.dir : 0;
-            expect(b.heading).toBeCloseTo(Math.atan2(dx, dy), 9);
+            const want = [-Math.PI / 2, Math.PI / 2, 0, Math.PI][LANES.indexOf(lane)];
+            expect(Math.abs(Math.sin(b.heading - want))).toBeLessThan(1e-9);
+            expect(Math.cos(b.heading - want)).toBeCloseTo(1, 9);
           }
         });
         prev = cur;
@@ -142,34 +144,15 @@ describe('cars', () => {
         else expect(c.opacity).toBeCloseTo(Math.min(s, 70 - s) / 2, 5);
       });
       peopleAt(t).forEach((p, i) => {
-        const route = PERSON_ROUTES[Math.floor(i / 4)];
-        // distance walked: nearest-point along the polyline, from the end it started at
-        const d = walked(p, route, i % 2 === 1);
-        if (p.opacity === 0) return;
-        if (d > 2 + 1e-3 && d < route.length - 2 - 1e-3) expect(p.opacity).toBe(1);
-        else expect(p.opacity).toBeLessThanOrEqual(1);
-        expect(p.opacity).toBeGreaterThan(0);
+        const L = PERSON_ROUTES[Math.floor(i / 4)].length;
+        const d = personDistance(i, t);
+        if (d > L) expect(p.opacity).toBe(0);
+        else if (d > 2 + 1e-6 && d < L - 2 - 1e-6) expect(p.opacity).toBe(1);
+        else expect(p.opacity).toBeCloseTo(Math.min(d, L - d) / 2, 5);
       });
     });
   });
 });
-
-/** Distance walked along a route, from the person's starting end (ignores the side offset). */
-function walked(p: Mover, route: typeof PERSON_ROUTES[number], reverse: boolean): number {
-  const pts = reverse ? [...route.points].reverse() : route.points;
-  let acc = 0;
-  let best = { d: 0, err: Infinity };
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const a = pts[i], b = pts[i + 1];
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
-    const along = Math.min(Math.max((p.x - a.x) * ux + (p.y - a.y) * uy, 0), len);
-    const err = Math.hypot(a.x + ux * along - p.x, a.y + uy * along - p.y);
-    if (err < best.err - 1e-9) best = { d: acc + along, err };
-    acc += len;
-  }
-  return best.d;
-}
 
 describe('people', () => {
   test('no person ever stands on a road', () => {
@@ -218,6 +201,28 @@ describe('people', () => {
     const cars = carsAt(0).map((c) => c.model);
     cars.forEach((m) => expect(m).toBeLessThan(CAR_MODELS.length));
     for (let l = 0; l < 4; l++) expect(new Set(cars.slice(l * 3, l * 3 + 3)).size).toBe(3);
+  });
+
+  test('each route has exactly 2 people walking each way', () => {
+    // even slots walk the route's listed way, odd slots the reverse: check by heading of the first segment
+    PERSON_ROUTES.forEach((route, r) => {
+      let fwd = 0, back = 0;
+      for (let j = 0; j < 4; j++) {
+        // find a time when this person is on the first segment, away from the ends
+        let t = 0;
+        while (true) {
+          const d = personDistance(r * 4 + j, t);
+          const seg1 = Math.hypot(route.points[1].x - route.points[0].x, route.points[1].y - route.points[0].y);
+          if (d > 5 && d < Math.min(route.length, seg1) - 5) break;
+          t += 1;
+        }
+        const h = peopleAt(t)[r * 4 + j].heading;
+        const a = route.points[0], b = route.points[1];
+        const want = Math.atan2(b.x - a.x, b.y - a.y);
+        if (Math.abs(Math.sin(h - want)) < 1e-9 && Math.cos(h - want) > 0) fwd++; else back++;
+      }
+      expect([fwd, back]).toEqual([2, 2]);
+    });
   });
 
   test('there are 12 cars and 16 people at every t', () => {

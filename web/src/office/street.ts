@@ -158,6 +158,13 @@ const SIDE = 0.4;
 /** Fixed, uneven start offsets as fractions of each route's period (length + hidden gap). */
 const PERSON_PHASE = [0.04, 0.31, 0.57, 0.83, 0.12, 0.46, 0.69, 0.93, 0.21, 0.38, 0.77, 0.61, 0.09, 0.52, 0.88, 0.27];
 
+/** Distance a person has walked along their route at time t (0..L+gap). Past L they are hidden. */
+export function personDistance(slot: number, t: number): number {
+  const route = PERSON_ROUTES[Math.floor(slot / 4)];
+  const period = route.length + PERSON_GAP_S * WALK_SPEED;
+  return mod(WALK_SPEED * t + PERSON_PHASE[slot] * period, period);
+}
+
 export function peopleAt(t: number): Mover[] {
   const out: Mover[] = [];
   PERSON_ROUTES.forEach((route, r) => {
@@ -166,7 +173,7 @@ export function peopleAt(t: number): Mover[] {
       const slot = r * 4 + j;
       const reverse = j % 2 === 1;
       const pts = reverse ? [...route.points].reverse() : route.points;
-      const d = mod(WALK_SPEED * t + PERSON_PHASE[slot] * period, period);
+      const d = personDistance(slot, t);
       const shown = d <= route.length;
       const dd = Math.min(d, route.length);
       // find the segment holding dd
