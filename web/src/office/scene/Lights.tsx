@@ -2,7 +2,7 @@
 import { useLayoutEffect, useMemo, useRef, type JSX } from 'react';
 import { Object3D, type DirectionalLight } from 'three';
 
-/** Sunlight from high on the front-left: the tall back and left walls throw short shadows, mostly outside the rooms. */
+/** Sunlight from high on the front-left: the tall back and left walls throw short shadows, mostly outside the floor. */
 export const SUN_DIR: readonly [number, number, number] = [-0.35, 1, 0.25];
 const SHADOW_MAP = 2048;
 
