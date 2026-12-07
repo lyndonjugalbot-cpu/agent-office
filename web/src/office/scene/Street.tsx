@@ -486,8 +486,8 @@ export function Street({ stagingRef, stateRef }: {
   const live = useRef({ cars: false, people: false });
   const shown = useRef(1);
 
-  // Priority -1, like the Driver: equal priorities run in mount order, so Street must be mounted after <Driver> (as a
-  // later sibling) to read this frame's staging. The kinds (priority 0) then read the frame worked out here.
+  // Priority -0.5: after the Driver's -1 (which sets this frame's staging), whatever the mount order, and before the
+  // kinds' 0, which read the frame worked out here. Negative, so R3F still renders on its own.
   useFrame(() => {
     const g = root.current, flat = statics.current;
     if (!g || !flat) return;
@@ -518,7 +518,7 @@ export function Street({ stagingRef, stateRef }: {
       frozen,
       t,
     };
-  }, -1);
+  }, -0.5);
 
   return (
     <group ref={root} visible={false}>
