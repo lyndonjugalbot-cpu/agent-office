@@ -210,8 +210,8 @@ test('firing a floor last agent removes it and takes you out', async ({ page }) 
   await setup(page);
   await officeReady(page);
   const office = page.getByTestId('office-map');
-  // Game development: no other test hires there but this one (and the hiring test, earlier). Fire whoever is left, so
-  // this agent is the only one on the floor.
+  // Game development: no other test hires there but this one. Fire whoever is left, so this agent is the only one on
+  // the floor.
   const state = (await (await page.request.get('/api/state', { headers: HEADERS })).json()) as StateSnapshot;
   for (const a of state.team.filter((t) => t.division === 'game-development' && t.firedAt === null)) {
     expect((await page.request.delete(`/api/team/${a.id}`, { headers: HEADERS })).ok()).toBeTruthy();
@@ -595,9 +595,19 @@ test.describe('camera, with motion', () => {
     const nickname = `Queued ${Date.now()}`;
     const id = await hireNamed(page, nickname);
     const floor = await floorOf(page, id);
-    expect(await clickAndSeeMoving(page, 'floor-sign-lobby')).toBe(true);
-    // At once, inside the same move.
-    expect(await clickAndSeeMoving(page, `team-row-${id}`)).toBe(true);
+    // Both clicks inside the page, so the Team click lands inside the enter move. Two frames later React has handled it
+    // (the panel is open) and the move still runs: the jump to the agent's floor waits, so the office is still headed
+    // for the lobby.
+    const during = await page.evaluate(async (agentId) => {
+      const cam = (window as unknown as { __agentOfficeCamera: () => { moving: boolean; place: string } }).__agentOfficeCamera;
+      (document.querySelector('[data-testid="floor-sign-lobby"]') as HTMLElement).click();
+      const before = cam().moving;
+      (document.querySelector(`[data-testid="team-row-${agentId}"]`) as HTMLElement).click();
+      for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+      const panel = document.querySelector('[data-testid="agent-panel"]') !== null;
+      return { before, after: cam().moving, panel, place: cam().place };
+    }, id);
+    expect(during).toEqual({ before: true, after: true, panel: true, place: 'floor:lobby:0' });
     await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', new RegExp(`^floor:${floor}:\\d$`));
     await waitUntilStill(page);
     await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
