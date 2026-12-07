@@ -302,10 +302,17 @@ export function OfficeView() {
     // On it already: the panel effect frames the floor beside the panel.
   };
 
-  /** After a move or the last queued turn lands: catch up with the panel and a showAgent that waited. */
+  /**
+   * After a move or the last queued turn lands: catch up with the panel, with a storey added or removed meanwhile (a
+   * framed building view frames the tower as it is now), and with a showAgent that waited.
+   */
   const settle = (): void => {
     if (busy()) return;
     syncPanel();
+    if (shownRef.current === null && !inFloorNow() && framed.current && view.current.width > 0) {
+      const to = buildingCam();
+      if (!sameCam(glide.current ? glide.current.to : cam.current, to)) glideTo(to);
+    }
     const id = pendingAgent.current;
     pendingAgent.current = null;
     if (id !== null) goToAgent(id);
