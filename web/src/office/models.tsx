@@ -1,5 +1,5 @@
 /**
- * Loading and preparing the Kenney models, cloning characters, and the two pieces drawn from simple shapes.
+ * Loading and preparing the Kenney models, cloning characters, and the three pieces drawn from simple shapes.
  * Kenney origins sit at a model's left-front-bottom corner, so everything is placed by its bounding box instead.
  */
 import { useGLTF } from '@react-three/drei';
@@ -12,7 +12,7 @@ import {
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { CHARACTERS, CLIPS, CLOTHES_MATERIAL, FURNITURE, SCREEN_FACE, type FurnitureName } from './art';
 import { FIGURE_H } from './iso';
-import type { Placed } from './scene/parts';
+import { LIFT_DOOR_H, type Placed } from './scene/parts';
 
 /** One uniform scale for every furniture model: a desk top stands about 0.5 high, about 55 % of FIGURE_H. */
 export const FURNITURE_SIZE = 1.3;
@@ -188,6 +188,31 @@ export function WaterCooler({ x, y, yaw }: Placed): JSX.Element {
       <mesh position={[0, 0.78, 0]} castShadow>
         <cylinderGeometry args={[0.13, 0.13, 0.36, 20]} />
         <meshStandardMaterial color="#bfe3f5" transparent opacity={0.85} />
+      </mesh>
+    </group>
+  );
+}
+
+/** A closed lift door, facing +z at yaw 0 with its back at z = 0: a frame, two panels and a lit call button beside it. */
+export function LiftDoor({ x, y, yaw }: Placed): JSX.Element {
+  const frame = { w: 1.0, h: LIFT_DOOR_H, d: 0.12 }, panel = { w: 0.45, h: 2.0, d: 0.02 }, call = { w: 0.12, h: 0.2, d: 0.02 };
+  const front = frame.d + panel.d / 2;
+  return (
+    <group position={[x, 0, y]} rotation={[0, yaw, 0]}>
+      <mesh position={[0, frame.h / 2, frame.d / 2]} castShadow receiveShadow>
+        <boxGeometry args={[frame.w, frame.h, frame.d]} />
+        <meshStandardMaterial color="#9ca3af" />
+      </mesh>
+      {[-1, 1].map((side) => (
+        // Closed: the two panels meet in the middle with a hairline between them.
+        <mesh key={side} position={[side * (panel.w / 2 + 0.005), panel.h / 2, front]} receiveShadow>
+          <boxGeometry args={[panel.w, panel.h, panel.d]} />
+          <meshStandardMaterial color="#d1d5db" />
+        </mesh>
+      ))}
+      <mesh position={[frame.w / 2 + 0.15, 1.2, call.d / 2]}>
+        <boxGeometry args={[call.w, call.h, call.d]} />
+        <meshStandardMaterial color="#fde68a" emissive="#fde68a" emissiveIntensity={0.8} />
       </mesh>
     </group>
   );

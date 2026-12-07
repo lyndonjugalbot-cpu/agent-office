@@ -4,10 +4,10 @@ import { PlaneGeometry, type Vector3 } from 'three';
 import { screenState, SCREEN_COLOURS } from '../look';
 import { screenPanel, useOfficeModels } from '../models';
 import type { AgentVisual } from '../visual';
-import type { BuildingParts } from './parts';
+import type { FloorParts } from './parts';
 
 function Panel({ at, offset, geometry, visual }: {
-  at: BuildingParts['screens'][number]; offset: Vector3; geometry: PlaneGeometry; visual: AgentVisual | undefined;
+  at: FloorParts['screens'][number]; offset: Vector3; geometry: PlaneGeometry; visual: AgentVisual | undefined;
 }): JSX.Element {
   const state = visual ? screenState(visual) : 'off';
   const colour = SCREEN_COLOURS[state];
@@ -21,7 +21,7 @@ function Panel({ at, offset, geometry, visual }: {
 }
 
 export function Screens({ screens, visuals }: {
-  screens: BuildingParts['screens']; visuals: ReadonlyMap<number, AgentVisual>;
+  screens: FloorParts['screens']; visuals: ReadonlyMap<number, AgentVisual>;
 }): JSX.Element {
   const models = useOfficeModels();
   const { screen, desk } = models.furniture;

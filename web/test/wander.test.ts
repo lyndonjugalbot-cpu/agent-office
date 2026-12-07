@@ -1,6 +1,6 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { layoutOffice, type OfficeMap } from '../src/office/layout';
+import { emptyFloor, layoutBuilding, type FloorMap } from '../src/office/layout';
 import { NORMAL_TIMING, Wander, type WanderOptions } from '../src/office/wander';
 
 const agent = (id: number): HiredAgent => ({
@@ -11,14 +11,16 @@ const agent = (id: number): HiredAgent => ({
 const dept = (division: string, order: number, ids: number[]): Department => ({
   division, label: division.toUpperCase(), color: '#123456', order, agentIds: ids,
 });
-const mapOf = (...rooms: number[][]): OfficeMap =>
-  layoutOffice(rooms.map((ids, i) => dept(`d${i}`, i, ids)), rooms.flat().map(agent));
+/** The first department floor of a building with one department per list of ids. */
+const mapOf = (...rooms: number[][]): FloorMap =>
+  layoutBuilding(rooms.map((ids, i) => dept(`d${i}`, i, ids)), rooms.flat().map(agent))[1];
 const m = mapOf([1, 2, 3]);
-const chairs = m.rooms[0].desks.map((d) => d.chair);
+const chairs = m.desks.map((d) => d.chair);
 const run = (w: Wander, ms: number, each?: () => void): void => {
   for (let t = 0; t < ms; t += 50) { w.step(50); each?.(); }
 };
 const find = (w: Wander, id: number) => w.walkers().find((a) => a.agentId === id)!;
+const FAST = { waitMinMs: 100, waitMaxMs: 300, stayMinMs: 500, stayMaxMs: 1000 };
 const seq = (...v: number[]) => { let i = 0; return () => v[i++ % v.length]; };
 
 describe('Wander', () => {
@@ -51,7 +53,7 @@ describe('Wander', () => {
     const now = find(w, away.agentId);
     expect([now.mode, now.spotId]).toEqual(['walking', null]);
     run(w, 30_000);
-    const chair = chairs[m.rooms[0].desks.findIndex((d) => d.agentId === away.agentId)];
+    const chair = chairs[m.desks.findIndex((d) => d.agentId === away.agentId)];
     const end = find(w, away.agentId);
     expect([end.mode, end.x, end.y]).toEqual(['seated', chair.x, chair.y]);
   });
@@ -118,14 +120,14 @@ describe('Wander', () => {
   });
 
   const withHire = mapOf([1, 2, 3, 9]);
-  it('a new hire walks in from the entrance', () => {
+  it('a new hire walks in from the lift', () => {
     const w = new Wander(m);
     w.setMap(withHire);
     const n = find(w, 9);
-    expect([n.mode, Math.round(n.x), Math.round(n.y), n.spotId]).toEqual(['walking', withHire.entrance.x, withHire.entrance.y, null]);
+    expect([n.mode, Math.round(n.x), Math.round(n.y), n.spotId]).toEqual(['walking', withHire.lift.x, withHire.lift.y, null]);
     // Stop at the arrival: with a random wait, the agent may set off wandering again later in a long run.
     for (let t = 0; t < 30_000 && find(w, 9).mode !== 'seated'; t += 50) w.step(50);
-    const chair = withHire.rooms[0].desks.find((d) => d.agentId === 9)!.chair;
+    const chair = withHire.desks.find((d) => d.agentId === 9)!.chair;
     expect([find(w, 9).mode, find(w, 9).x, find(w, 9).y]).toEqual(['seated', chair.x, chair.y]);
   });
 
@@ -147,9 +149,9 @@ describe('Wander', () => {
     const w = new Wander(m, { rng: () => 0 });
     run(w, 20_050);
     const away = w.walkers().find((a) => a.mode !== 'seated')!;
-    const two = mapOf([1, 2, 3], [7]);
+    const two = mapOf([3, 1, 2]); // desks reassigned: every chair moves
     w.setMap(two);
-    const chair = two.rooms[0].desks.find((d) => d.agentId === away.agentId)!.chair;
+    const chair = two.desks.find((d) => d.agentId === away.agentId)!.chair;
     const now = find(w, away.agentId);
     expect([now.mode, now.x, now.y, now.spotId]).toEqual(['seated', chair.x, chair.y, null]);
   });
@@ -165,18 +167,72 @@ describe('Wander', () => {
     expect(w.walkers().some((a) => a.spotId === 'coffee')).toBe(true);
   });
 
-  it('only candidate spots for the own room are used', () => {
-    const two = mapOf([1, 2], [3, 4]);
-    const w = new Wander(two, { rng: seq(0.99) });
+  it('only candidate spots for the own division are used', () => {
+    const w = new Wander(m, { rng: seq(0.99) });
     const seen = new Set<string>();
     run(w, 200_000, () => w.walkers().forEach((a) => a.spotId && seen.add(`${a.agentId}|${a.spotId}`)));
+    expect(seen.size).toBeGreaterThan(0);
     for (const key of seen) {
       const [id, spot] = key.split('|');
-      const room = two.rooms.find((r) => r.desks.some((d) => d.agentId === Number(id)))!;
-      const s = two.spots.find((x) => x.id === spot)!;
-      expect(s.division === null || s.division === room.division).toBe(true);
+      const s = m.spots.find((x) => x.id === spot)!;
+      expect(s.division === null || s.division === m.division).toBe(true);
       expect(s.besideAgentId).not.toBe(Number(id));
     }
+  });
+
+  it('only picks spots on its own floor', () => {
+    const floor = mapOf([1, 2, 3, 4, 5, 6]);
+    const w = new Wander(floor, { rng: seq(0.1, 0.9, 0.5, 0.3), timing: FAST });
+    const ids = new Set(floor.spots.map((s) => s.id));
+    let saw = 0;
+    run(w, 100_000, () => w.walkers().forEach((a) => { if (a.spotId) { saw++; expect(ids.has(a.spotId)).toBe(true); } }));
+    expect(saw).toBeGreaterThan(0);
+  });
+
+  it('walks a new hire out of the lift', () => {
+    const w = new Wander(m, { rng: seq(0.5) });
+    w.setMap(withHire);
+    const j = find(w, 9);
+    expect([j.x, j.y]).toEqual([17, 0]);
+    expect(j.mode).toBe('walking');
+  });
+
+  it('walks a leaver to the lift and then removes them', () => {
+    const w = new Wander(m, { rng: seq(0.5) });
+    w.setMap(mapOf([1, 2]));
+    expect(w.leaving()).toBe(1);
+    expect(w.walkers().some((x) => x.agentId === 3)).toBe(true);
+    expect(find(w, 3).mode).toBe('walking');
+    for (let i = 0; i < 200; i++) w.step(100);
+    expect(w.leaving()).toBe(0);
+    expect(w.walkers().some((x) => x.agentId === 3)).toBe(false);
+  });
+
+  it('a leaver ignores busy, takes no spot and does not count toward the cap', () => {
+    const w = new Wander(m, { rng: () => 0 });
+    run(w, 20_050);
+    const away = w.walkers().find((a) => a.spotId !== null)!;
+    w.setMap(mapOf([1, 2, 3].filter((id) => id !== away.agentId)));
+    expect(find(w, away.agentId)).toMatchObject({ mode: 'walking', spotId: null });
+    w.setBusy(new Set([away.agentId]));
+    expect(w.leaving()).toBe(1);
+    expect(find(w, away.agentId).mode).toBe('walking');
+  });
+
+  it('removes a leaver at once with reduced motion', () => {
+    const w = new Wander(m, { reducedMotion: true });
+    w.setMap(mapOf([1, 2]));
+    expect(w.leaving()).toBe(0);
+    expect(w.walkers().some((x) => x.agentId === 3)).toBe(false);
+  });
+
+  it('walks the last agent out of an emptied floor', () => {
+    const w = new Wander(m, { rng: seq(0.5) });
+    w.setMap(emptyFloor(m));
+    expect(w.leaving()).toBe(m.desks.length);
+    for (let i = 0; i < 300; i++) w.step(100);
+    expect(w.leaving()).toBe(0);
+    expect(w.walkers()).toHaveLength(0);
   });
 
   it('unreachable spot is skipped', () => {

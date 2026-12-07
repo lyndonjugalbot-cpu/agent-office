@@ -1,6 +1,6 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { layoutOffice, walkable, type OfficeMap } from '../src/office/layout';
+import { layoutBuilding, walkable, type FloorMap } from '../src/office/layout';
 import { findPath } from '../src/office/path';
 import type { Pt } from '../src/office/tiles';
 
@@ -13,18 +13,17 @@ const dept = (division: string, order: number, ids: number[]): Department => ({
   division, label: division.toUpperCase(), color: '#123456', order, agentIds: ids,
 });
 
-const base: OfficeMap = layoutOffice([dept('engineering', 0, [1])], [agent(1)]);
-// The room plant at (1, 3) would otherwise block this fixture's leftOfDesk, so that tile is reset to floor.
-const m: OfficeMap = { ...base, tiles: base.tiles.map((k, i) => (i === 3 * base.width + 1 ? 'floor' : k)) };
-const entrance = m.entrance; // { x: 16, y: 17 }
-const chair = m.rooms[0].desks[0].chair; // { x: 2, y: 4 }
+// The engineering floor with one desk: desk 0 on (2, 3)-(3, 3), its chair at (2, 4); the lift door at (17, 0).
+const m: FloorMap = layoutBuilding([dept('engineering', 0, [1])], [agent(1)])[1];
+const lift = m.lift;
+const chair = m.desks[0].chair;
 const leftOfDesk: Pt = { x: 1, y: 3 };
 const rightOfDesk: Pt = { x: 4, y: 3 };
-const lobbySpot: Pt = { x: 16, y: 10 };
+const breakSpot: Pt = { x: 17, y: 7 };
 const manhattan = (a: Pt, b: Pt): number => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 
-/** A copy of the map with some tiles overwritten to 'wall'. */
-const walled = (blocked: Pt[]): OfficeMap => {
+/** A copy of the floor with some tiles overwritten to 'wall'. */
+const walled = (blocked: Pt[]): FloorMap => {
   const tiles = [...m.tiles];
   for (const p of blocked) tiles[p.y * m.width + p.x] = 'wall';
   return { ...m, tiles };
@@ -32,58 +31,54 @@ const walled = (blocked: Pt[]): OfficeMap => {
 
 describe('findPath', () => {
   it('sanity: the fixture points are walkable', () => {
-    expect(walkable(m, entrance)).toBe(true);
-    expect(walkable(m, chair)).toBe(true);
-    expect(walkable(m, leftOfDesk)).toBe(true);
-    expect(walkable(m, rightOfDesk)).toBe(true);
-    expect(walkable(m, lobbySpot)).toBe(true);
+    expect(lift).toEqual({ x: 17, y: 0 });
+    expect(chair).toEqual({ x: 2, y: 4 });
+    for (const p of [lift, chair, leftOfDesk, rightOfDesk, breakSpot]) expect(walkable(m, p)).toBe(true);
   });
 
   it('shortest path length is Manhattan when clear', () => {
-    expect(manhattan(entrance, lobbySpot)).toBe(7);
-    expect(findPath(m, entrance, lobbySpot)!.length).toBe(manhattan(entrance, lobbySpot) + 1);
+    expect(manhattan(lift, breakSpot)).toBe(7);
+    expect(findPath(m, lift, breakSpot)!.length).toBe(manhattan(lift, breakSpot) + 1);
   });
 
   it('goes around a desk', () => {
     const p = findPath(m, leftOfDesk, rightOfDesk)!;
     p.forEach((q) => expect(walkable(m, q)).toBe(true));
     expect(p.some((q) => q.y === 3 && (q.x === 2 || q.x === 3))).toBe(false); // never on the desk tiles
-    // (1,3) -> (1,4) -> (2,4) -> (3,4) -> (4,4) -> (4,3): six tiles, the detour below the desk
-    expect(p).toEqual([
-      { x: 1, y: 3 }, { x: 1, y: 4 }, { x: 2, y: 4 }, { x: 3, y: 4 }, { x: 4, y: 4 }, { x: 4, y: 3 },
-    ]);
+    // Round the desk above or below it: six tiles either way.
+    expect(p).toHaveLength(6);
+    expect(p[0]).toEqual(leftOfDesk);
+    expect(p[p.length - 1]).toEqual(rightOfDesk);
   });
 
   it('every step is one tile', () => {
-    const p = findPath(m, entrance, chair)!;
+    const p = findPath(m, lift, chair)!;
     p.slice(1).forEach((q, i) => expect(manhattan(q, p[i])).toBe(1));
   });
 
-  it('reaches a chair from the entrance through the corridor and door', () => {
-    const p = findPath(m, m.entrance, chair)!;
-    expect(p).not.toBeNull();
-    expect(p[0]).toEqual(m.entrance);
+  it('reaches a chair from the lift door', () => {
+    const p = findPath(m, lift, chair)!;
+    expect(p[0]).toEqual(lift);
     expect(p[p.length - 1]).toEqual(chair);
-    expect(p).toContainEqual(m.rooms[0].door);
   });
 
-  it('null for a wall target', () => expect(findPath(m, m.entrance, { x: 0, y: 0 })).toBeNull());
+  it('null for a wall target', () => expect(findPath(m, lift, { x: 0, y: 0 })).toBeNull());
 
   it('null when either end is not walkable', () => {
-    expect(findPath(m, { x: 0, y: 0 }, entrance)).toBeNull();
-    expect(findPath(m, m.coffee, entrance)).toBeNull(); // furniture
-    expect(findPath(m, entrance, { x: 2, y: 3 })).toBeNull(); // desk tile
+    expect(findPath(m, { x: 0, y: 0 }, lift)).toBeNull();
+    expect(findPath(m, m.coffee, lift)).toBeNull(); // furniture
+    expect(findPath(m, lift, { x: 2, y: 3 })).toBeNull(); // desk tile
   });
 
   it('null when there is no route', () => {
-    const sealed = walled([{ x: 15, y: 12 }, { x: 17, y: 12 }, { x: 16, y: 11 }, { x: 16, y: 13 }]);
-    expect(walkable(sealed, { x: 16, y: 12 })).toBe(true);
-    expect(findPath(sealed, entrance, { x: 16, y: 12 })).toBeNull();
+    const sealed = walled([{ x: 9, y: 10 }, { x: 11, y: 10 }, { x: 10, y: 9 }, { x: 10, y: 11 }]);
+    expect(walkable(sealed, { x: 10, y: 10 })).toBe(true);
+    expect(findPath(sealed, lift, { x: 10, y: 10 })).toBeNull();
   });
 
-  it('same point', () => expect(findPath(m, m.entrance, m.entrance)).toEqual([m.entrance]));
+  it('same point', () => expect(findPath(m, lift, lift)).toEqual([lift]));
 
   it('is deterministic', () => {
-    expect(findPath(m, entrance, chair)).toEqual(findPath(m, entrance, chair));
+    expect(findPath(m, lift, chair)).toEqual(findPath(m, lift, chair));
   });
 });

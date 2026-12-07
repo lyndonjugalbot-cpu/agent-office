@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { towerHeight } from '../src/office/tower';
 import { OrthographicCamera, Vector3 } from 'three';
 import {
-  AGENT_PANEL_PX, clampCam, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, toFloor, toScreen, zoomAt, ZOOMS, type Cam,
+  AGENT_PANEL_PX, clampCam, TURN_MS, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, toFloor, toScreen, zoomAt, ZOOMS, type Cam,
 } from '../src/office/camera';
-import { CAMERA_DIR, floorAt, outline, project, WALL_HIGH, type Bounds } from '../src/office/iso';
+import { cameraDir, floorAt, outline, project, WALL_HIGH, type Bounds } from '../src/office/iso';
 
-const size = { w: 33, h: 18 };
+const size = { w: 33, h: 18, top: WALL_HIGH };
 const view = { width: 1100, height: 600 };
-const lobby = { x: 16.5, y: 15.5 };
-const cam: Cam = { cx: 16.5, cy: 9, zoom: 24 };
+const cam: Cam = { cx: 16.5, cy: 9, zoom: 24, turn: 0 };
 const at = { x: 700, y: 200 };
 const office = { x: 0, y: 0, w: size.w, h: size.h };
 
@@ -19,11 +19,11 @@ const boxCentre = (b: Bounds) => ({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.max
 
 describe('camera', () => {
   it('toScreen matches three.js', () => {
-    const c: Cam = { cx: 12.3, cy: 7.8, zoom: 36 };
+    const c: Cam = { cx: 12.3, cy: 7.8, zoom: 36, turn: 0 };
     const v = { width: 900, height: 640 };
     const t = new OrthographicCamera(-v.width / 2, v.width / 2, v.height / 2, -v.height / 2, 0.1, 1000);
     t.zoom = c.zoom;
-    t.position.set(c.cx, 0, c.cy).add(new Vector3(...CAMERA_DIR).multiplyScalar(200));
+    t.position.set(c.cx, 0, c.cy).add(new Vector3(...cameraDir(0)).multiplyScalar(200));
     t.lookAt(c.cx, 0, c.cy);
     t.updateProjectionMatrix();
     t.updateMatrixWorld(true);
@@ -37,24 +37,21 @@ describe('camera', () => {
   });
   it('overview fits the whole office outline at the largest level', () => {
     const b = outline(office, WALL_HIGH);
-    const c = overview(size, view, lobby);
+    const c = overview(size, view);
     expect(fits(b, c.zoom)).toBe(true);
     const next = ZOOMS[ZOOMS.indexOf(c.zoom as never) + 1];
     if (next !== undefined) expect(fits(b, next)).toBe(false);
     expect(centreOf(c).x).toBeCloseTo(boxCentre(b).x, 9);
     expect(centreOf(c).y).toBeCloseTo(boxCentre(b).y, 9);
-    expect(overview(size, { width: 6000, height: 4000 }, lobby).zoom).toBe(80);
+    expect(overview(size, { width: 6000, height: 4000 }).zoom).toBe(80);
   });
-  it('overview falls back to 16 on the lobby when nothing fits', () => {
-    const tall = { w: 33, h: 400 };
-    const c = overview(tall, { width: 800, height: 600 }, { x: 16.5, y: 390 });
+  it('overview falls back to 16, centred on the outline, when nothing fits', () => {
+    const tall = { w: 33, h: 400, top: WALL_HIGH };
+    const c = overview(tall, { width: 800, height: 600 });
     expect(c.zoom).toBe(16);
-    expect(c.cx).toBeCloseTo(16.5, 9);
-    expect(c.cy).toBeCloseTo(390, 9);
-  });
-  it('overview clamps the fallback centre', () => {
-    const c = overview({ w: 33, h: 400 }, { width: 800, height: 600 }, { x: 16.5, y: 900 });
-    expect(centreOf(c).y).toBeLessThanOrEqual(outline({ x: 0, y: 0, w: 33, h: 400 }, WALL_HIGH).maxY + 1e-9);
+    const b = outline({ x: 0, y: 0, w: 33, h: 400 }, WALL_HIGH);
+    expect(centreOf(c).x).toBeCloseTo(boxCentre(b).x, 9);
+    expect(centreOf(c).y).toBeCloseTo(boxCentre(b).y, 9);
   });
   it('frameRect includes the full-height walls of the room', () => {
     const rect = { x: 2, y: 3, w: 15, h: 8 };
@@ -80,20 +77,20 @@ describe('camera', () => {
     expect(zoomAt(cam, view, at, -1, size).zoom).toBe(16);
   });
   it('zoomAt steps from the nearest level when the zoom is off-grid (a glide cut short)', () => {
-    const off: Cam = { ...cam, zoom: 26 };
+    const off: Cam = { ...cam, zoom: 26, turn: 0 };
     const inward = zoomAt(off, view, at, 1, size);
     expect(inward.zoom).toBe(36);
     expect(zoomAt(off, view, at, -1, size).zoom).toBe(16);
-    expect(zoomAt({ ...cam, zoom: 31 }, view, at, -1, size).zoom).toBe(24);
+    expect(zoomAt({ ...cam, zoom: 31, turn: 0 }, view, at, -1, size).zoom).toBe(24);
     const a = toFloor(inward, view, at), b = toFloor(off, view, at);
     expect(a.x).toBeCloseTo(b.x, 9);
     expect(a.y).toBeCloseTo(b.y, 9);
-    expect(zoomAt({ ...cam, zoom: 90 }, view, at, 1, size).zoom).toBe(80);
-    expect(zoomAt({ ...cam, zoom: 12 }, view, at, -1, size).zoom).toBe(16);
+    expect(zoomAt({ ...cam, zoom: 90, turn: 0 }, view, at, 1, size).zoom).toBe(80);
+    expect(zoomAt({ ...cam, zoom: 12, turn: 0 }, view, at, -1, size).zoom).toBe(16);
   });
   it('zoomAt stops at the ends', () => {
-    expect(zoomAt({ ...cam, zoom: 80 }, view, at, 1, size).zoom).toBe(80);
-    expect(zoomAt({ ...cam, zoom: 16 }, view, at, -1, size).zoom).toBe(16);
+    expect(zoomAt({ ...cam, zoom: 80, turn: 0 }, view, at, 1, size).zoom).toBe(80);
+    expect(zoomAt({ ...cam, zoom: 16, turn: 0 }, view, at, -1, size).zoom).toBe(16);
     expect(ZOOMS).toEqual([16, 24, 36, 54, 80]);
   });
   it('clamps the centre to the office outline', () => {
@@ -121,8 +118,8 @@ describe('camera', () => {
     expect(s.y).toBeCloseTo(300, 9);
   });
   it('a glide eases and lands on the target', () => {
-    const a: Cam = { cx: 0, cy: 0, zoom: 16 }, b: Cam = { cx: 100, cy: 50, zoom: 32 };
-    const g = { from: a, to: b, start: 0 };
+    const a: Cam = { cx: 0, cy: 0, zoom: 16, turn: 0 }, b: Cam = { cx: 100, cy: 50, zoom: 32, turn: 0 };
+    const g = { from: a, to: b, start: 0, ms: 600 };
     expect(glideAt(g, 0)).toEqual({ cam: a, done: false });
     const mid = glideAt(g, 300);
     expect(mid.done).toBe(false);
@@ -149,7 +146,7 @@ describe('framing beside the agent panel', () => {
     expect(framedBeside(view, 0, (v) => frameRect(rect, v, size))).toEqual(frameRect(rect, view, size));
   });
   it('framedBeside centres the room in the uncovered part', () => {
-    const big = { w: 200, h: 200 };
+    const big = { w: 200, h: 200, top: WALL_HIGH };
     const rect = { x: 40, y: 30, w: 15, h: 9 };
     const c = framedBeside(view, AGENT_PANEL_PX, (v) => frameRect(rect, v, big));
     const grown = outline({ x: 39, y: 29, w: 17, h: 11 }, WALL_HIGH);
@@ -160,30 +157,30 @@ describe('framing beside the agent panel', () => {
     expect(mid.y).toBeCloseTo(view.height / 2, 6);
   });
   it('the overview fits the whole office in the uncovered width', () => {
-    const c = framedBeside(view, AGENT_PANEL_PX, (v) => overview(size, v, lobby));
+    const c = framedBeside(view, AGENT_PANEL_PX, (v) => overview(size, v));
     const b = outline(office, WALL_HIGH);
     expect(fits(b, c.zoom, { width: view.width - AGENT_PANEL_PX, height: view.height })).toBe(true);
     expect(toScreen(c, view, { ...floorAt(boxCentre(b)), h: 0 }).x).toBeCloseTo((view.width - AGENT_PANEL_PX) / 2, 6);
   });
   it('with the panel open the clamp allows the framing shift, so the next pan or zoom does not jump', () => {
-    const c = framedBeside(view, AGENT_PANEL_PX, (v) => overview(size, v, lobby));
+    const c = framedBeside(view, AGENT_PANEL_PX, (v) => overview(size, v));
     for (const cam0 of [c]) {
       expect(clampCam(cam0, size, AGENT_PANEL_PX)).toEqual(cam0);
       expect(panBy(cam0, 0, 0, view, size, AGENT_PANEL_PX)).toEqual(cam0);
     }
     const b = outline(office, WALL_HIGH);
     // The bound is half the covered width, in zoom-1 screen units at the camera's zoom.
-    const far = clampCam({ cx: 1e6, cy: 0, zoom: 32 }, size, AGENT_PANEL_PX);
+    const far = clampCam({ cx: 1e6, cy: 0, zoom: 32, turn: 0 }, size, AGENT_PANEL_PX);
     expect(centreOf(far).x).toBeCloseTo(b.maxX + AGENT_PANEL_PX / 2 / 32, 9);
-    expect(centreOf(clampCam({ cx: 1e6, cy: 0, zoom: 32 }, size)).x).toBeCloseTo(b.maxX, 9);
+    expect(centreOf(clampCam({ cx: 1e6, cy: 0, zoom: 32, turn: 0 }, size)).x).toBeCloseTo(b.maxX, 9);
     // A zoom keeps the pointer point still without a jump back inside the plain clamp.
     const right = floorAt({ x: b.maxX + 5, y: 0 });
-    const start: Cam = { cx: right.x, cy: right.y, zoom: 16 };
+    const start: Cam = { cx: right.x, cy: right.y, zoom: 16, turn: 0 };
     const zoomed = zoomAt(start, view, { x: 550, y: 300 }, 1, size, AGENT_PANEL_PX);
     expect(centreOf(zoomed).x).toBeCloseTo(b.maxX + 5, 9);
   });
   it('a manual view moves sideways for the panel, keeping its zoom', () => {
-    const c: Cam = { cx: 12, cy: 6, zoom: 24 };
+    const c: Cam = { cx: 12, cy: 6, zoom: 24, turn: 0 };
     const opened = shiftForPanel(c, AGENT_PANEL_PX, true, size);
     expect(opened.zoom).toBe(24);
     expect(centreOf(opened).x).toBeCloseTo(centreOf(c).x + 448 / 2 / 24, 9);
@@ -198,9 +195,53 @@ describe('framing beside the agent panel', () => {
     // Clamped at the panel-aware bound; closing clamps to the outline.
     const b = outline(office, WALL_HIGH);
     const edge = floorAt({ x: b.maxX, y: 0 });
-    const shifted = shiftForPanel({ cx: edge.x, cy: edge.y, zoom: 32 }, AGENT_PANEL_PX, true, size);
+    const shifted = shiftForPanel({ cx: edge.x, cy: edge.y, zoom: 32, turn: 0 }, AGENT_PANEL_PX, true, size);
     expect(centreOf(shifted).x).toBeCloseTo(b.maxX + 448 / 2 / 32, 9);
     const back = shiftForPanel(shifted, AGENT_PANEL_PX, false, size);
     expect(centreOf(back).x).toBeLessThanOrEqual(b.maxX + 1e-9);
+  });
+});
+
+describe('rotation', () => {
+  const floorSize = { w: 22, h: 15, top: WALL_HIGH };
+  it('the building overview fits the whole tower', () => {
+    const tower = { w: 22, h: 15, top: towerHeight(8) };
+    const v = { width: 1440, height: 900 };
+    const c = overview(tower, v);
+    const b = outline({ x: 0, y: 0, w: 22, h: 15 }, tower.top);
+    expect(fits(b, c.zoom, v)).toBe(true);
+    const next = ZOOMS[ZOOMS.indexOf(c.zoom as never) + 1];
+    if (next !== undefined) expect(fits(b, next, v)).toBe(false);
+    expect(c.turn).toBe(0);
+    expect(centreOf(c).x).toBeCloseTo(boxCentre(b).x, 9);
+  });
+  it.each([0, 1, 2, 3])('frames a floor at turn %s with its full-height walls in view', (t) => {
+    const c = frameRect({ x: 0, y: 0, w: 22, h: 15 }, view, floorSize, t);
+    expect(c.turn).toBe(t);
+    for (const x of [0, 22]) for (const y of [0, 15]) for (const h of [0, WALL_HIGH]) {
+      const s = toScreen(c, view, { x, h, y });
+      expect(s.x).toBeGreaterThanOrEqual(-1e-6); expect(s.x).toBeLessThanOrEqual(view.width + 1e-6);
+      expect(s.y).toBeGreaterThanOrEqual(-1e-6); expect(s.y).toBeLessThanOrEqual(view.height + 1e-6);
+    }
+  });
+  it.each([1, 3])('keeps the pan limit at turn %s', (t) => {
+    const c: Cam = { cx: 11, cy: 7.5, zoom: 24, turn: t };
+    const b = outline({ x: 0, y: 0, w: 22, h: 15 }, WALL_HIGH, t);
+    const far = panBy(c, -1e6, -1e6, view, floorSize);
+    const s = project({ x: far.cx, y: far.cy, h: 0 }, t);
+    expect(s.x).toBeCloseTo(b.maxX, 9);
+    expect(s.y).toBeCloseTo(b.maxY, 9);
+    expect(clampCam(far, floorSize)).toEqual(far);
+    expect(far.turn).toBe(t);
+  });
+  it('a turn glide ends on its target and keeps the centre', () => {
+    const from: Cam = { cx: 11, cy: 7.5, zoom: 24, turn: 0 }, to = { ...from, turn: 1 };
+    const g = { from, to, start: 0, ms: TURN_MS };
+    const mid = glideAt(g, TURN_MS / 2);
+    expect(mid.done).toBe(false);
+    expect(mid.cam.turn).toBeCloseTo(0.5, 9);
+    expect(mid.cam.cx).toBe(11); expect(mid.cam.cy).toBe(7.5);
+    expect(toScreen(mid.cam, view, { x: 11, h: 0, y: 7.5 }).x).toBeCloseTo(view.width / 2, 9);
+    expect(glideAt(g, TURN_MS)).toEqual({ cam: to, done: true });
   });
 });

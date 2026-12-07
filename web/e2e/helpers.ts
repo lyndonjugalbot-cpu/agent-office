@@ -62,3 +62,38 @@ export async function createProject(from: Page | APIRequestContext, name: string
   expect(res.ok()).toBeTruthy();
   return (await res.json()).id as number;
 }
+
+type Hooks = { __agentOfficeFloorOf?: (id: number) => string | null; __agentOfficeCamera?: () => { moving: boolean } };
+
+/** The floor id of a present agent, from the dev hook (polls until the office is up). */
+export async function floorOf(page: Page, agentId: number): Promise<string> {
+  let floor: string | null = null;
+  await expect
+    .poll(async () => {
+      floor = await page.evaluate((id) => (window as unknown as Hooks).__agentOfficeFloorOf?.(id) ?? null, agentId);
+      return floor;
+    }, { message: `agent ${agentId} has a floor` })
+    .not.toBeNull();
+  return floor!;
+}
+
+/** Waits until no move or turn is running (the dev hook's `moving`). */
+export async function waitUntilStill(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Hooks).__agentOfficeCamera?.().moving ?? true))
+    .toBe(false);
+}
+
+/** From the building view: clicks a floor's sign and waits until data-place is that floor (at turn 0) and nothing is moving. */
+export async function enterFloor(page: Page, floorId: string): Promise<void> {
+  await page.getByTestId(`floor-sign-${floorId}`).click();
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floorId}:0`);
+  await waitUntilStill(page);
+}
+
+/** Clicks the agent's floor sign and waits until data-place is that floor and nothing is moving. */
+export async function enterFloorOf(page: Page, agentId: number): Promise<string> {
+  const floor = await floorOf(page, agentId);
+  await enterFloor(page, floor);
+  return floor;
+}

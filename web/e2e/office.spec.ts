@@ -1,6 +1,6 @@
 import type { Approval, StateSnapshot, Task } from '@agent-office/shared';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { createProject, hire, setup, stopOwnTasks } from './helpers';
+import { createProject, enterFloor, enterFloorOf, floorOf, hire, setup, stopOwnTasks, waitUntilStill } from './helpers';
 
 const SLUG = 'engineering-frontend-developer';
 const HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
@@ -15,7 +15,7 @@ async function giveTask(page: Page, agentId: number, instructions: string): Prom
   return ((await res.json()) as Task).id;
 }
 
-interface CameraPose { cx: number; cy: number; zoom: number; gliding: boolean }
+interface CameraPose { cx: number; cy: number; zoom: number; turn: number; gliding: boolean; moving: boolean; place: string }
 interface WalkerPose { agentId: number; x: number; y: number; mode: 'seated' | 'walking' | 'staying' }
 
 const ZOOMS = [16, 24, 36, 54, 80];
@@ -24,11 +24,24 @@ const ZOOMS = [16, 24, 36, 54, 80];
 const camera = (page: Page): Promise<CameraPose | null> =>
   page.evaluate(() => (window as unknown as { __agentOfficeCamera?: () => CameraPose }).__agentOfficeCamera?.() ?? null);
 
-/** The camera from the dev-only hook, once the office is up and any glide has finished. */
+/** The camera from the dev-only hook, once the office is up and any glide, move or turn has finished. */
 async function settledCamera(page: Page): Promise<CameraPose> {
-  await expect.poll(async () => (await camera(page))?.gliding).toBe(false);
+  await expect.poll(async () => { const c = await camera(page); return c !== null && !c.gliding && !c.moving; }).toBe(true);
   return (await camera(page))!;
 }
+
+/**
+ * Clicks the element with this test id from inside the page and reports, in the same breath, whether the camera is
+ * moving: a move lasts well under a second, and a click through Playwright returns after it can have landed.
+ */
+const clickAndSeeMoving = (page: Page, testId: string): Promise<boolean> =>
+  page.evaluate((id) => {
+    (document.querySelector(`[data-testid="${id}"]`) as HTMLElement).click();
+    return (window as unknown as { __agentOfficeCamera: () => { moving: boolean } }).__agentOfficeCamera().moving;
+  }, testId);
+
+/** Where the camera looks, without the motion flags and the place. */
+const view = (c: CameraPose): Pick<CameraPose, 'cx' | 'cy' | 'zoom'> => ({ cx: c.cx, cy: c.cy, zoom: c.zoom });
 
 /** Hires through the API with a nickname of its own and returns the id. */
 async function hireNamed(page: Page, nickname: string, slug = SLUG): Promise<number> {
@@ -88,18 +101,19 @@ test('hiring creates a room and the agent shows its status', async ({ page }) =>
   // Marketing: a division no other test hires into, so its room cannot exist before this hire.
   const slug = 'marketing-video-optimization-specialist';
   await setup(page);
+  await enterFloor(page, 'lobby');
   await expect(page.getByTestId('lobby-hiring-desk')).toBeVisible();
-  await expect(page.getByTestId('room-sign-marketing')).toHaveCount(0);
+  await page.getByTestId('floor-building').click();
+  await expect(page.getByTestId('floor-sign-marketing')).toHaveCount(0);
   const id = await hire(page, slug);
-  await expect(page.getByTestId('room-sign-marketing')).toBeVisible();
+  await expect(page.getByTestId('floor-sign-marketing')).toBeVisible();
+  await enterFloorOf(page, id);
   await expect(page.getByTestId(`agent-tag-${id}`)).toHaveAttribute('data-status', 'idle');
   const taskId = await giveTask(page, id, 'Write notes E2E-INSTALL');
   try {
     await expect(page.getByTestId(`agent-tag-${id}`)).toHaveAttribute('data-status', 'waiting_for_you');
     await expect(page.getByTestId(`agent-flag-${id}`)).toBeVisible();
-    // The speech bubble shows the current action: in the overview for an agent waiting on the owner, and in a focused room.
-    await expect(page.getByTestId(`agent-bubble-${id}`)).toBeVisible();
-    await page.getByTestId('room-sign-marketing').click();
+    // The speech bubble shows the current action of an agent waiting on the owner.
     await expect(page.getByTestId(`agent-bubble-${id}`)).toBeVisible();
     await expect(page.getByTestId(`agent-bubble-${id}`)).not.toBeEmpty();
   } finally {
@@ -111,6 +125,7 @@ test('hiring creates a room and the agent shows its status', async ({ page }) =>
 test('a finished task shows the green tick', async ({ page }) => {
   await setup(page);
   const id = await hire(page, SLUG);
+  await enterFloorOf(page, id);
   await giveTask(page, id, 'Quick job [e2e:quick]');
   await expect(page.getByTestId(`agent-tick-${id}`)).toBeVisible();
   await expect(page.getByTestId(`agent-tag-${id}`)).toHaveAttribute('data-status', 'idle');
@@ -119,6 +134,7 @@ test('a finished task shows the green tick', async ({ page }) => {
 test('a failed task shows the red marker until the owner opens it', async ({ page }) => {
   await setup(page);
   const id = await hire(page, SLUG);
+  await enterFloorOf(page, id);
   await giveTask(page, id, 'Break E2E-FAIL');
   await expect(page.getByTestId(`agent-tag-${id}`)).toHaveAttribute('data-status', 'failed');
   await expect(page.getByTestId(`agent-alert-${id}`)).toBeVisible();
@@ -129,6 +145,7 @@ test('a failed task shows the red marker until the owner opens it', async ({ pag
   // The status itself is unchanged, and the marker stays cleared after a reload.
   await expect(page.getByTestId(`agent-tag-${id}`)).toHaveAttribute('data-status', 'failed');
   await page.reload();
+  await enterFloorOf(page, id);
   await expect(page.getByTestId(`agent-tag-${id}`)).toHaveAttribute('data-status', 'failed');
   await expect(page.getByTestId(`agent-alert-${id}`)).toHaveCount(0);
 });
@@ -142,8 +159,11 @@ test('a queued task shows the clock', async ({ page }) => {
     const a = await hire(page, SLUG);
     const b = await hire(page, SLUG);
     tasks.push(await giveTask(page, a, 'Hold the slot E2E-WAIT'));
-    await expect(page.getByTestId(`agent-tag-${a}`)).toHaveAttribute('data-status', 'working');
+    await expect(page.getByTestId(`team-row-${a}`)).toHaveAttribute('data-status', 'working');
     tasks.push(await giveTask(page, b, 'Wait in line E2E-WAIT'));
+    await expect(page.getByTestId(`team-row-${b}`)).toHaveAttribute('data-status', 'queued');
+    // The two may share a floor or not (a floor holds only so many desks): go to b's own.
+    await enterFloorOf(page, b);
     await expect(page.getByTestId(`agent-tag-${b}`)).toHaveAttribute('data-status', 'queued');
     await expect(page.getByTestId(`agent-clock-${b}`)).toBeVisible();
   } finally {
@@ -156,7 +176,7 @@ test('clicking an agent tag opens its panel', async ({ page }) => {
   await setup(page);
   const nickname = `Tagged ${Date.now()}`;
   const id = await hireNamed(page, nickname);
-  await page.getByTestId('room-sign-engineering').click();
+  await enterFloorOf(page, id);
   await page.getByTestId(`agent-tag-${id}`).click();
   await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
 });
@@ -167,6 +187,7 @@ test('name tags show the emoji alone at the two smallest zoom levels', async ({ 
   const id = await hireNamed(page, nickname);
   const tag = page.getByTestId(`agent-tag-${id}`);
   await officeReady(page);
+  await enterFloorOf(page, id);
   const layer = page.getByTestId('office-map').locator('[data-compact]');
   // The name is always the tag's accessible name and tooltip.
   await expect(tag).toHaveAttribute('aria-label', nickname);
@@ -185,49 +206,207 @@ test('name tags show the emoji alone at the two smallest zoom levels', async ({ 
   await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
 });
 
-test('firing the last agent of the focused room goes back to Overview', async ({ page }) => {
+test('firing a floor last agent removes it and takes you out', async ({ page }) => {
   await setup(page);
   await officeReady(page);
   const office = page.getByTestId('office-map');
-  // Game development: fire whoever earlier tests hired there, so this agent is the room's only one.
+  // Game development: no other test hires there but this one. Fire whoever is left, so this agent is the only one on
+  // the floor.
   const state = (await (await page.request.get('/api/state', { headers: HEADERS })).json()) as StateSnapshot;
   for (const a of state.team.filter((t) => t.division === 'game-development' && t.firedAt === null)) {
     expect((await page.request.delete(`/api/team/${a.id}`, { headers: HEADERS })).ok()).toBeTruthy();
   }
+  await expect(page.getByTestId('floor-sign-game-development')).toHaveCount(0);
   const id = await hire(page, 'unity-architect');
-  await page.getByTestId('room-sign-game-development').click();
-  await expect(office).toHaveAttribute('data-focused', 'game-development');
-  await settledCamera(page);
+  await expect(page.getByTestId('floor-sign-game-development')).toBeVisible();
+  expect(await enterFloorOf(page, id)).toBe('game-development');
   expect((await page.request.delete(`/api/team/${id}`, { headers: HEADERS })).ok()).toBeTruthy();
-  await expect(page.getByTestId('room-sign-game-development')).toHaveCount(0);
-  await expect(office).toHaveAttribute('data-focused', '');
-  const after = await settledCamera(page);
-  // The same office loaded fresh opens at Overview: the camera went there.
+  await expect(office).toHaveAttribute('data-place', 'building');
+  await waitUntilStill(page);
+  await expect(page.getByTestId('overview-button')).toBeVisible();
+  await expect(page.getByTestId('floor-sign-game-development')).toHaveCount(0);
+  // The floor stays gone after a reload.
   await page.reload();
-  await expect(page.getByTestId('lobby-hiring-desk')).toBeVisible();
-  expect(await settledCamera(page)).toEqual(after);
+  await expect(page.getByTestId('floor-sign-lobby')).toBeVisible();
+  await expect(page.getByTestId('floor-sign-game-development')).toHaveCount(0);
+});
+
+test('the building shows a sign for each floor', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  const id = await hire(page, SLUG);
+  const floor = await floorOf(page, id);
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+  await expect(page.getByTestId('floor-sign-lobby')).toBeVisible();
+  await expect(page.getByTestId('floor-sign-lobby')).toHaveAttribute('data-windows', 'working');
+  await expect(page.getByTestId(`floor-sign-${floor}`)).toBeVisible();
+  await expect(page.getByTestId(`floor-sign-${floor}`)).toHaveAttribute('data-windows', /^(alert|waiting|working|idle)$/);
+});
+
+test('clicking a sign enters that floor', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  const id = await hire(page, SLUG);
+  const office = page.getByTestId('office-map');
+  await enterFloor(page, 'lobby');
+  await expect(page.getByTestId('floor-bar')).toContainText('G · Lobby');
+  await page.getByTestId('floor-building').click();
+  await expect(office).toHaveAttribute('data-place', 'building');
+  await waitUntilStill(page);
+  const floor = await enterFloorOf(page, id);
+  await expect(office).toHaveAttribute('data-place', `floor:${floor}:0`);
+  await expect(page.getByTestId('floor-bar')).toContainText(/\d+ · Engineering/);
+});
+
+test('the rotate buttons and Q/E turn the view', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  await enterFloor(page, 'lobby');
+  const office = page.getByTestId('office-map');
+  const turned = async (turn: number): Promise<void> => {
+    await expect(office).toHaveAttribute('data-place', `floor:lobby:${turn}`);
+    await waitUntilStill(page);
+  };
+  await page.getByTestId('floor-rotate-right').click();
+  await turned(1);
+  await page.keyboard.press('e');
+  await turned(2);
+  await page.keyboard.press('q');
+  await turned(1);
+  await page.getByTestId('floor-rotate-left').click();
+  await turned(0);
+});
+
+test('Escape and the Building button leave the floor', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  const office = page.getByTestId('office-map');
+  await enterFloor(page, 'lobby');
+  await expect(page.getByTestId('overview-button')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(office).toHaveAttribute('data-place', 'building');
+  await waitUntilStill(page);
+  await expect(page.getByTestId('overview-button')).toBeVisible();
+  await enterFloor(page, 'lobby');
+  await page.getByTestId('floor-building').click();
+  await expect(office).toHaveAttribute('data-place', 'building');
+  await waitUntilStill(page);
+  await expect(page.getByTestId('overview-button')).toBeVisible();
+});
+
+test('floor up and down change floor and stop at the ends', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  const office = page.getByTestId('office-map');
+  const floorNumber = async (): Promise<number> => {
+    const title = (await page.getByTestId('floor-bar').innerText()).match(/(\d+|G) · /)!;
+    return title[1] === 'G' ? 0 : Number(title[1]);
+  };
+  await enterFloor(page, 'lobby');
+  await expect(page.getByTestId('floor-down')).toBeDisabled();
+  await expect(page.getByTestId('floor-up')).toBeEnabled();
+  expect(await floorNumber()).toBe(0);
+  let top = 0;
+  for (let i = 0; i < 30 && (await page.getByTestId('floor-up').isEnabled()); i++) {
+    await page.getByTestId('floor-up').click();
+    await expect.poll(floorNumber).toBe(top + 1);
+    await waitUntilStill(page);
+    top += 1;
+  }
+  expect(top).toBeGreaterThanOrEqual(1);
+  await expect(page.getByTestId('floor-up')).toBeDisabled();
+  await expect(page.getByTestId('floor-down')).toBeEnabled();
+  expect(await floorNumber()).toBe(top);
+  await expect(office).not.toHaveAttribute('data-place', /^floor:lobby:/);
+  for (let n = top; n > 0; n--) {
+    await page.getByTestId('floor-down').click();
+    await expect.poll(floorNumber).toBe(n - 1);
+    await waitUntilStill(page);
+  }
+  await expect(office).toHaveAttribute('data-place', 'floor:lobby:0');
+  await expect(page.getByTestId('floor-down')).toBeDisabled();
+});
+
+test('a Team list click lands on the agent floor with the panel open', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  const nickname = `Listed ${Date.now()}`;
+  const id = await hireNamed(page, nickname);
+  const floor = await floorOf(page, id);
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+  await page.getByTestId(`team-row-${id}`).click();
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floor}:0`);
+  await waitUntilStill(page);
+  await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
+});
+
+test('an agent waiting for approval turns their floor windows amber', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  // Design: fire whoever earlier tests left there (a 409 for one that still has work is fine), so no other agent's
+  // alert or waiting status colours the floor.
+  const state = (await (await page.request.get('/api/state', { headers: HEADERS })).json()) as StateSnapshot;
+  for (const a of state.team.filter((t) => t.division === 'design' && t.firedAt === null)) {
+    await page.request.delete(`/api/team/${a.id}`, { headers: HEADERS });
+  }
+  const id = await hire(page, 'design-ui-designer');
+  const floor = await floorOf(page, id);
+  const sign = page.getByTestId(`floor-sign-${floor}`);
+  await expect(sign).toHaveAttribute('data-windows', 'idle');
+  const taskId = await giveTask(page, id, 'Write notes E2E-INSTALL');
+  try {
+    await expect(sign).toHaveAttribute('data-windows', 'waiting');
+  } finally {
+    await approveTask(page, taskId);
+  }
+  // The agent may work for a moment more before it is idle again.
+  await expect(sign).toHaveAttribute('data-windows', 'idle', { timeout: 15_000 });
+});
+
+test('keys typed in a text field neither turn nor leave', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  const id = await hire(page, SLUG);
+  const floor = await enterFloorOf(page, id);
+  const office = page.getByTestId('office-map');
+  await page.getByTestId(`team-row-${id}`).click();
+  const box = page.getByTestId('task-instructions');
+  await expect(box).toBeVisible();
+  await waitUntilStill(page);
+  const place = `floor:${floor}:0`;
+  await expect(office).toHaveAttribute('data-place', place);
+  await box.focus();
+  await page.keyboard.type('qe');
+  await page.keyboard.press('Escape');
+  await expect(box).toHaveValue('qe');
+  await expect(office).toHaveAttribute('data-place', place);
+  await waitUntilStill(page);
+  await expect(office).toHaveAttribute('data-place', place);
 });
 
 test.describe('camera, with motion', () => {
   // The rest of the suite runs with reduced motion, where every glide is a jump; these tests need the glides.
   test.use({ reducedMotion: 'no-preference' });
 
-  test('click a room then Overview', async ({ page }) => {
+  test('enter a floor then Building', async ({ page }) => {
     await setup(page);
     await officeReady(page);
-    await hire(page, SLUG);
+    const id = await hire(page, SLUG);
     const office = page.getByTestId('office-map');
-    await expect(page.getByTestId('room-sign-engineering')).toBeVisible();
+    const floor = await floorOf(page, id);
+    await expect(page.getByTestId(`floor-sign-${floor}`)).toBeVisible();
     const overview = await settledCamera(page);
-    await page.getByTestId('room-sign-engineering').click();
-    await expect(office).toHaveAttribute('data-focused', 'engineering');
-    const room = await settledCamera(page);
-    expect(room.zoom > overview.zoom || room.cx !== overview.cx || room.cy !== overview.cy).toBeTruthy();
-    await expect(page.getByTestId('overview-button')).toBeVisible();
-    await page.getByTestId('overview-button').click();
-    await expect(office).toHaveAttribute('data-focused', '');
+    // The glide takes 600 ms: the camera is moving, then it lands on the floor.
+    expect(await clickAndSeeMoving(page, `floor-sign-${floor}`)).toBe(true);
+    await expect(office).toHaveAttribute('data-place', `floor:${floor}:0`);
+    const inside = await settledCamera(page);
+    expect(inside.zoom > overview.zoom || inside.cx !== overview.cx || inside.cy !== overview.cy).toBeTruthy();
+    await expect(page.getByTestId('floor-bar')).toBeVisible();
+    await page.getByTestId('floor-building').click();
+    await expect(office).toHaveAttribute('data-place', 'building');
     const back = await settledCamera(page);
-    expect(back).toEqual(overview);
+    expect(view(back)).toEqual(view(overview));
+    await expect(page.getByTestId('overview-button')).toBeVisible();
   });
 
   test('Overview undoes a pan and a zoom even with no room focused', async ({ page }) => {
@@ -272,11 +451,12 @@ test.describe('camera, with motion', () => {
   test('a drag during a glide lands on a zoom level, and the wheel steps from there', async ({ page }) => {
     await setup(page);
     await officeReady(page);
-    await hire(page, SLUG);
-    await expect(page.getByTestId('room-sign-engineering')).toBeVisible();
+    const id = await hire(page, SLUG);
+    await enterFloorOf(page, id);
     await settledCamera(page);
     const at = await canvasCorner(page);
-    await page.getByTestId('room-sign-engineering').click();
+    // The agent panel opening slides the view: a glide inside the floor.
+    await page.getByTestId(`team-row-${id}`).click();
     expect((await camera(page))?.gliding).toBe(true);
     await page.mouse.move(at.x, at.y);
     await page.mouse.down();
@@ -289,13 +469,12 @@ test.describe('camera, with motion', () => {
     await expect.poll(async () => (await settledCamera(page)).zoom).toBe(out);
   });
 
-  test('a second click on the focused room frames it again', async ({ page }) => {
+  test('the Building overview button returns to the overview after a pan', async ({ page }) => {
     await setup(page);
     await officeReady(page);
-    await hire(page, SLUG);
-    const sign = page.getByTestId('room-sign-engineering');
-    await sign.click();
-    await expect(page.getByTestId('office-map')).toHaveAttribute('data-focused', 'engineering');
+    const id = await hire(page, SLUG);
+    const overview = await settledCamera(page);
+    await enterFloorOf(page, id);
     const framed = await settledCamera(page);
     const at = await canvasCorner(page);
     await page.mouse.move(at.x, at.y);
@@ -303,8 +482,11 @@ test.describe('camera, with motion', () => {
     await page.mouse.move(at.x + 60, at.y - 20, { steps: 4 });
     await page.mouse.up();
     expect((await settledCamera(page)).cx).not.toBe(framed.cx);
-    await sign.click();
-    await expect.poll(() => camera(page)).toEqual(framed);
+    await page.getByTestId('floor-building').click();
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+    expect(view(await settledCamera(page))).toEqual(view(overview));
+    await page.getByTestId('overview-button').click();
+    expect(view(await settledCamera(page))).toEqual(view(overview));
   });
 
   test('clicking an agent on the map opens its panel', async ({ page }) => {
@@ -317,7 +499,7 @@ test.describe('camera, with motion', () => {
     for (const a of state.team) await page.request.delete(`/api/team/${a.id}`, { headers: HEADERS });
     const nickname = `Walker ${Date.now()}`;
     const id = await hireNamed(page, nickname);
-    await page.getByTestId('room-sign-engineering').click();
+    await enterFloorOf(page, id);
     // A new hire walks in from the entrance first.
     const me = async () => (await walkers(page)).find((w) => w.agentId === id);
     await expect.poll(async () => (await me())?.mode, { timeout: 40_000 }).toBe('seated');
@@ -335,6 +517,7 @@ test.describe('camera, with motion', () => {
     await setup(page);
     await officeReady(page);
     const id = await hireNamed(page, `Zoomed ${Date.now()}`);
+    await enterFloorOf(page, id);
     const first = await settledCamera(page);
     const box = (await page.getByTestId('office-map').locator('canvas').boundingBox())!;
     // The view centre: the wheel keeps that map point still, so only the zoom changes.
@@ -368,37 +551,144 @@ test.describe('camera, with motion', () => {
     await officeReady(page);
     const nickname = `Beside ${Date.now()}`;
     const id = await hireNamed(page, nickname);
-    const sign = page.getByTestId('room-sign-engineering');
-    await sign.click();
+    await enterFloorOf(page, id);
     const framed = await settledCamera(page);
     // The team list opens the panel (the agent's own tag moves while it walks in).
     await page.getByTestId(`team-row-${id}`).click();
     const panel = page.getByTestId('agent-panel');
     await expect(panel).toBeVisible();
     const beside = await settledCamera(page);
-    expect(beside).not.toEqual(framed);
-    // The room (its sign is centred over it) sits in the middle of the part of the map the panel leaves. The sign is not
-    // at the room outline's screen centre: it sits about 1.06 x zoom px right of it for a one-band room and 2.12 x zoom
-    // for two, so allow a quarter of the uncovered width either way.
-    const canvas = (await page.getByTestId('office-map').locator('canvas').boundingBox())!;
+    expect(view(beside)).not.toEqual(view(framed));
+    // The floor sits in the part of the map the panel leaves: the agent's tag is not under the panel.
     const panelBox = (await panel.boundingBox())!;
-    const s = await centreOf(sign);
-    const uncovered = panelBox.x - canvas.x;
-    expect(Math.abs(s.x - (canvas.x + uncovered / 2))).toBeLessThanOrEqual(uncovered / 4);
+    const t = await centreOf(page.getByTestId(`agent-tag-${id}`));
+    expect(t.x).toBeLessThan(panelBox.x);
     await panel.getByRole('button', { name: 'Close panel' }).click();
     await expect(panel).toHaveCount(0);
-    expect(await settledCamera(page)).toEqual(framed);
+    expect(view(await settledCamera(page))).toEqual(view(framed));
+  });
+
+  test('input during an enter glide is ignored', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    const id = await hire(page, SLUG);
+    const floor = await floorOf(page, id);
+    // All inside the page, so every input lands while the glide runs: the click, then Escape, Q, and a click on the
+    // lobby sign (still in the page, or gone; either way it must do nothing).
+    const during = await page.evaluate((f) => {
+      const w = window as unknown as { __agentOfficeCamera: () => { moving: boolean; place: string } };
+      (document.querySelector(`[data-testid="floor-sign-${f}"]`) as HTMLElement).click();
+      const started = w.__agentOfficeCamera().moving;
+      for (const key of ['Escape', 'q']) window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      (document.querySelector('[data-testid="floor-sign-lobby"]') as HTMLElement | null)?.click();
+      return { started, stillMoving: w.__agentOfficeCamera().moving };
+    }, floor);
+    expect(during).toEqual({ started: true, stillMoving: true });
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floor}:0`);
+    await waitUntilStill(page);
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floor}:0`);
+  });
+
+  test('a Team list click during a move lands after it', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    const nickname = `Queued ${Date.now()}`;
+    const id = await hireNamed(page, nickname);
+    const floor = await floorOf(page, id);
+    // Both clicks inside the page, so the Team click lands inside the enter move. A microtask later React has handled
+    // it (the panel is open, its effects have run) and no frame has run, so the move cannot have landed: the jump to
+    // the agent's floor waits, and the office is still headed for the lobby. (Frames are no clock here: the first
+    // frame inside a floor can take most of the move.)
+    const during = await page.evaluate(async (agentId) => {
+      const cam = (window as unknown as { __agentOfficeCamera: () => { moving: boolean; place: string } }).__agentOfficeCamera;
+      (document.querySelector('[data-testid="floor-sign-lobby"]') as HTMLElement).click();
+      const before = cam().moving;
+      (document.querySelector(`[data-testid="team-row-${agentId}"]`) as HTMLElement).click();
+      await Promise.resolve();
+      const panel = document.querySelector('[data-testid="agent-panel"]') !== null;
+      return { before, after: cam().moving, panel, place: cam().place };
+    }, id);
+    expect(during).toEqual({ before: true, after: true, panel: true, place: 'floor:lobby:0' });
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', new RegExp(`^floor:${floor}:\\d$`));
+    await waitUntilStill(page);
+    await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
+  });
+
+  test('a quarter turn keeps the centre and zoom', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await enterFloor(page, 'lobby');
+    const before = await settledCamera(page);
+    await page.keyboard.press('e');
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'floor:lobby:1');
+    const after = await settledCamera(page);
+    expect(after.turn).toBe(1);
+    expect(after.zoom).toBe(before.zoom);
+    expect(after.cx).toBeCloseTo(before.cx, 6);
+    expect(after.cy).toBeCloseTo(before.cy, 6);
+  });
+
+  test('the floor labels fade in with the floor and take no clicks until it lands', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    // Inside the page, so the layer is read right after the move's first frame (the office's frame callback runs
+    // before this one, which was asked for later). One frame only: the first frame inside a floor can take most of
+    // the 600 ms move.
+    const during = await page.evaluate(async () => {
+      (document.querySelector('[data-testid="floor-sign-lobby"]') as HTMLElement).click();
+      await new Promise((r) => requestAnimationFrame(r));
+      const layer = document.querySelector('[data-testid="office-labels"]') as HTMLElement;
+      const moving = (window as unknown as { __agentOfficeCamera: () => { moving: boolean } }).__agentOfficeCamera().moving;
+      return { moving, mode: layer.dataset.mode, inert: layer.inert, opacity: layer.style.opacity };
+    });
+    expect(during.moving).toBe(true);
+    expect(during).toMatchObject({ mode: 'floor', inert: true });
+    expect(Number(during.opacity)).toBeLessThan(1);
+    await waitUntilStill(page);
+    const layer = page.getByTestId('office-labels');
+    expect(await layer.evaluate((el: HTMLElement) => ({ inert: el.inert, opacity: el.style.opacity }))).toEqual({ inert: false, opacity: '' });
+    // The floor bar is not part of the layer: it never fades.
+    await expect(page.getByTestId('floor-bar')).toHaveCSS('opacity', '1');
+  });
+
+  test('a drag that starts just before a turn does not freeze the floor', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await enterFloor(page, 'lobby');
+    await settledCamera(page);
+    const at = await canvasCorner(page);
+    // The button goes down before the turn and the pointer moves while it runs.
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.keyboard.press('e');
+    await page.mouse.move(at.x + 30, at.y, { steps: 3 });
+    await page.mouse.up();
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'floor:lobby:1');
+    await waitUntilStill(page);
+    expect((await settledCamera(page)).turn).toBe(1);
+    // Still answers: Escape leaves.
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+    await waitUntilStill(page);
   });
 });
 
 test('the lobby hiring desk and project board open their screens', async ({ page }) => {
   await setup(page);
+  await enterFloor(page, 'lobby');
   await page.getByTestId('lobby-hiring-desk').click();
   await expect(page.getByTestId('roster-search')).toBeVisible();
   // Someone hired while the office is covered gets a desk (and a placed tag) when the office comes back.
   const id = await hire(page, SLUG);
-  await page.getByTestId('overview-button').click();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByTestId('lobby-hiring-desk')).toBeVisible();
+  await page.getByTestId('floor-building').click();
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+  await enterFloorOf(page, id);
   await expect(page.getByTestId(`agent-tag-${id}`)).toBeVisible();
+  await page.getByTestId('floor-building').click();
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+  await enterFloor(page, 'lobby');
   await page.getByTestId('lobby-project-board').click();
   await expect(page.getByTestId('project-new')).toBeVisible();
 });
@@ -417,6 +707,7 @@ test.describe('wandering', () => {
     for (const a of state.team) await page.request.delete(`/api/team/${a.id}`, { headers: HEADERS });
     const id = await hire(page, SLUG);
     await page.goto('/?wander=fast');
+    await enterFloorOf(page, id);
     await expect(page.getByTestId(`agent-tag-${id}`)).toBeVisible();
     const modeOf = async () => (await walkers(page)).find((w) => w.agentId === id)?.mode;
     // Registered and seated first, so a missing walker cannot pass for one that left.
@@ -439,6 +730,9 @@ test("office shows a message when it can't be drawn", async ({ page }) => {
   await expect(page.getByTestId('team-list').getByTestId(`team-row-${id}`)).toBeVisible();
   await page.getByTestId(`team-row-${id}`).click();
   await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
+  // With no office to go into, the Team click stays in the building view and Overview stays.
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+  await expect(page.getByTestId('overview-button')).toBeVisible();
   // Hiring still works while the office is unavailable.
   await page.getByTestId('open-hiring').click();
   await expect(page.getByTestId('roster-search')).toBeVisible();

@@ -3,15 +3,15 @@ import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } f
 import type { AgentStatus } from '../panels/status';
 import { useOffice } from '../state/store';
 import { toScreen, type Cam, type View } from './camera';
-import { FIGURE_H, WALL_HIGH, type WorldPt } from './iso';
-import type { OfficeMap, RoomMap } from './layout';
+import { depth, FIGURE_H, type WorldPt } from './iso';
+import type { FloorMap } from './layout';
 import { gridCanvas, ICONS, type IconName } from './icons';
-import { ROOM_BACK } from './tiles';
+import { signAnchor, type WindowState } from './tower';
 import type { AgentVisual } from './visual';
 import type { Walker } from './wander';
 
 /**
- * DOM labels pinned to points on the map (lobby buttons, room signs, agent tags). Each anchor registers its element;
+ * DOM labels pinned to points on the map (floor signs, lobby buttons, agent tags). Each anchor registers its element;
  * the office loop moves them every frame with a transform, so nothing re-renders while the camera or agents move.
  */
 interface Anchor {
@@ -26,14 +26,16 @@ interface Anchor {
   shown: boolean;
 }
 
+/** The labels layer: `data-compact` says whether name tags show names, `data-mode` which labels it holds. */
+export type LabelLayer = Pick<HTMLElement, 'dataset' | 'style' | 'inert'>;
+
 export interface LabelRegistry {
   anchors: Map<string, Anchor>;
-  /** The labels layer; its `data-compact` says whether name tags show names. */
-  root: Pick<HTMLElement, 'dataset'> | null;
+  root: LabelLayer | null;
 }
 export const createLabelRegistry = (): LabelRegistry => ({ anchors: new Map(), root: null });
 
-/** Below this zoom, name tags show the emoji only (full rooms in Overview would overlap); the name is in title and aria-label. */
+/** Below this zoom, name tags show the emoji only (a full floor zoomed out would overlap); the name is in title and aria-label. */
 export const COMPACT_BELOW = 36;
 
 /** Tiles above the figure's head at which its tag sits. */
@@ -43,6 +45,11 @@ const LOBBY_SIGN_H = 1.2;
 /** The point an agent's tag hangs from when the agent stands on tile (x, y). */
 const headOf = (x: number, y: number): WorldPt => ({ x: x + 0.5, h: FIGURE_H + TAG_RISE, y: y + 0.5 });
 const MARGIN = 160;
+/**
+ * Added to an anchor's depth before it becomes a z-index: depth is negative at turns 1-3 (down to about -37 on a
+ * 22 x 15 floor), and the z-index must stay positive, still ordered by depth, and under the floor bar (z 100000).
+ */
+export const DEPTH_OFFSET = 100;
 
 function LabelAnchor({ registry, id, at, agentId = null, align = 'bottom', children }: {
   registry: LabelRegistry; id: string; at: WorldPt; agentId?: number | null; align?: 'bottom' | 'center'; children: ReactNode;
@@ -78,11 +85,24 @@ export function positionLabels(registry: LabelRegistry, cam: Cam, view: View, wa
     if (px === a.px && py === a.py) continue;
     a.px = px; a.py = py;
     a.el.style.transform = `translate(${px}px, ${py}px)`;
-    // Anchors nearer the camera (larger x + y) draw over those further back.
-    a.el.style.zIndex = String(Math.round((p.x + p.y) * 100));
+    // Anchors nearer the camera (larger depth) draw over those further back.
+    a.el.style.zIndex = String(Math.round((depth(p.x, p.y, cam.turn) + DEPTH_OFFSET) * 100));
   }
   const compact = cam.zoom < COMPACT_BELOW ? 'true' : 'false';
   if (registry.root && registry.root.dataset.compact !== compact) registry.root.dataset.compact = compact;
+}
+
+/**
+ * Called by the office loop each frame: a floor's labels (tags, bubbles, lobby buttons) fade with its contents during a
+ * move, and while a move or a turn runs no label takes a click (inert). The building's signs stay at full opacity.
+ */
+export function stageLabels(registry: LabelRegistry, floorOpacity: number, inert: boolean): void {
+  const root = registry.root;
+  if (!root) return;
+  const alpha = root.dataset.mode === 'floor' ? Math.min(1, Math.max(0, floorOpacity)) : 1;
+  const opacity = alpha >= 1 ? '' : String(Math.round(alpha * 1000) / 1000);
+  if (root.style.opacity !== opacity) root.style.opacity = opacity;
+  if (root.inert !== inert) root.inert = inert;
 }
 
 const pixel = 'border border-slate-400 bg-slate-950/90 rounded-none text-[11px] text-white';
@@ -130,61 +150,89 @@ const AgentLabel = memo(function AgentLabel({ agent, x, y, status, action, alert
   );
 });
 
-const RoomSign = memo(function RoomSign({ room, registry, onRoom }: {
-  room: RoomMap; registry: LabelRegistry; onRoom: (division: string) => void;
+export interface FloorSign { id: string; label: string; color: string; windows: WindowState; at: WorldPt }
+
+/** The building view's labels: one sign per storey, on the middle of its front face. */
+export function floorSigns(floors: readonly FloorMap[], windows: readonly WindowState[]): FloorSign[] {
+  return floors.map((f, i) => ({ id: f.id, label: f.label, color: f.color, windows: windows[i] ?? 'idle', at: signAnchor(i) }));
+}
+
+const SignLabel = memo(function SignLabel({ sign, index, hovered, registry, onFloor }: {
+  sign: FloorSign; index: number; hovered: boolean; registry: LabelRegistry; onFloor: (i: number) => void;
 }) {
   return (
-    <LabelAnchor registry={registry} id={`room:${room.division}`} align="center"
-      at={{ x: room.inner.x + room.inner.w / 2, h: WALL_HIGH, y: room.inner.y + ROOM_BACK }}>
-      <button data-testid={`room-sign-${room.division}`} onClick={() => onRoom(room.division)}
-        style={{ borderColor: room.color }} className={`${button} border-2`}>
-        {room.label}
+    <LabelAnchor registry={registry} id={`floor:${sign.id}`} at={sign.at} align="center">
+      <button data-testid={`floor-sign-${sign.id}`} data-windows={sign.windows} data-hover={hovered ? 'true' : undefined}
+        onClick={() => onFloor(index)} style={{ borderColor: sign.color }}
+        className={`${button} border-2 data-[hover=true]:bg-slate-800`}>
+        {sign.label}
       </button>
     </LabelAnchor>
   );
 });
 
-interface Props {
-  map: OfficeMap;
+interface Shared {
   agents: ReadonlyMap<number, HiredAgent>;
   visuals: ReadonlyMap<number, AgentVisual>;
-  focused: string | null;
   registry: LabelRegistry;
-  /** A room sign was clicked: focus that room, or frame it again when it is already focused. */
-  onRoom: (division: string) => void;
 }
+type Props = Shared & (
+  | {
+    mode: 'building'; floors: readonly FloorMap[]; windows: readonly WindowState[];
+    /** The storey under the pointer, or null. */
+    hovered: number | null;
+    /** A floor's sign was clicked. */
+    onFloor: (index: number) => void;
+  }
+  | { mode: 'floor'; floor: FloorMap }
+);
 
 const IDLE: AgentVisual = { status: 'idle', action: null, alert: false, tick: false };
 
-/** The DOM labels over the 3D view. Clicks on them never reach the view below. */
-export function Labels({ map, agents, visuals, focused, registry, onRoom }: Props) {
-  const setScreen = useOffice((s) => s.setScreen);
+/** The DOM labels over the 3D view: floor signs in the building view; agent tags (and the lobby buttons) in a floor. */
+export function Labels(props: Props) {
+  const { registry } = props;
   const rootRef = useCallback((el: HTMLDivElement | null) => { registry.root = el; }, [registry]);
-  const { hiringDesk: hd, projectBoard: pb } = map;
-  const inFocus = useMemo(
-    () => new Set(map.rooms.find((r) => r.division === focused)?.desks.map((d) => d.agentId) ?? []),
-    [map, focused],
-  );
   return (
-    <div ref={rootRef} className="group/labels pointer-events-none absolute inset-0">
-      <LabelAnchor registry={registry} id="lobby:hiring" at={{ x: hd.x + hd.w / 2, h: LOBBY_SIGN_H, y: hd.y + hd.h / 2 }}>
-        <button data-testid="lobby-hiring-desk" className={button} onClick={() => setScreen('hiring')}>Hiring desk</button>
-      </LabelAnchor>
-      <LabelAnchor registry={registry} id="lobby:board" at={{ x: pb.x + pb.w / 2, h: LOBBY_SIGN_H, y: pb.y + pb.h / 2 }}>
-        <button data-testid="lobby-project-board" className={button} onClick={() => setScreen('projects')}>Project board</button>
-      </LabelAnchor>
-      {map.rooms.map((r) => <RoomSign key={r.division} room={r} registry={registry} onRoom={onRoom} />)}
-      {map.rooms.flatMap((r) => r.desks).map((d) => {
+    // `isolate`: the anchors' z-indexes stay inside this layer, which paints over the canvas and under the floor bar.
+    <div ref={rootRef} data-testid="office-labels" data-mode={props.mode} className="group/labels pointer-events-none absolute inset-0 isolate">
+      {props.mode === 'building' ? <BuildingLabels {...props} /> : <FloorLabels {...props} />}
+    </div>
+  );
+}
+
+function BuildingLabels({ floors, windows, hovered, onFloor, registry }: Extract<Props, { mode: 'building' }>) {
+  const signs = useMemo(() => floorSigns(floors, windows), [floors, windows]);
+  return signs.map((sign, i) => (
+    <SignLabel key={sign.id} sign={sign} index={i} hovered={hovered === i} registry={registry} onFloor={onFloor} />
+  ));
+}
+
+function FloorLabels({ floor, agents, visuals, registry }: Extract<Props, { mode: 'floor' }>) {
+  const setScreen = useOffice((s) => s.setScreen);
+  const { hiringDesk: hd, projectBoard: pb } = floor;
+  return (
+    <>
+      {hd && (
+        <LabelAnchor registry={registry} id="lobby:hiring" at={{ x: hd.x + hd.w / 2, h: LOBBY_SIGN_H, y: hd.y + hd.h / 2 }}>
+          <button data-testid="lobby-hiring-desk" className={button} onClick={() => setScreen('hiring')}>Hiring desk</button>
+        </LabelAnchor>
+      )}
+      {pb && (
+        <LabelAnchor registry={registry} id="lobby:board" at={{ x: pb.x + pb.w / 2, h: LOBBY_SIGN_H, y: pb.y + pb.h / 2 }}>
+          <button data-testid="lobby-project-board" className={button} onClick={() => setScreen('projects')}>Project board</button>
+        </LabelAnchor>
+      )}
+      {floor.desks.map((d) => {
         const agent = agents.get(d.agentId);
         if (!agent) return null;
         const v = visuals.get(d.agentId) ?? IDLE;
-        // Bubbles show in the focused room; in the overview only for agents waiting on the owner.
-        const talking = focused ? inFocus.has(d.agentId) : v.status === 'waiting_for_you';
+        // Everyone on the floor you are in shows their bubble.
         return (
           <AgentLabel key={d.agentId} agent={agent} x={d.chair.x} y={d.chair.y}
-            status={v.status} action={talking ? v.action : null} alert={v.alert} tick={v.tick} registry={registry} />
+            status={v.status} action={v.action} alert={v.alert} tick={v.tick} registry={registry} />
         );
       })}
-    </div>
+    </>
   );
 }

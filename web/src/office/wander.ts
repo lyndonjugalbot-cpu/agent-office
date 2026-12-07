@@ -1,5 +1,5 @@
 import type { Facing } from './iso';
-import type { OfficeMap } from './layout';
+import type { FloorMap } from './layout';
 import { findPath } from './path';
 import type { Pt } from './tiles';
 
@@ -17,7 +17,7 @@ export interface WanderOptions { rng?: () => number; timing?: WanderTiming; redu
 const SPEED = 3 / 1000; // tiles per ms
 const MAX_DT = 100;
 
-type Phase = 'seated' | 'out' | 'stay' | 'back' | 'in';
+type Phase = 'seated' | 'out' | 'stay' | 'back' | 'in' | 'leave';
 
 interface Agent extends Walker {
   phase: Phase;
@@ -28,11 +28,10 @@ interface Agent extends Walker {
   timer: number; // clock time of the next wait / stay expiry
 }
 
-const chairKey = (m: OfficeMap): string =>
-  m.rooms.flatMap((r) => r.desks.map((d) => `${d.agentId}:${d.chair.x},${d.chair.y}`)).sort().join('|');
+const chairKey = (m: FloorMap): string => m.desks.map((d) => `${d.agentId}:${d.chair.x},${d.chair.y}`).sort().join('|');
 
 export class Wander {
-  private map: OfficeMap;
+  private map: FloorMap;
   private rng: () => number;
   private timing: WanderTiming;
   private reduced: boolean;
@@ -41,7 +40,7 @@ export class Wander {
   private reserved = new Map<string, number>(); // spot id -> agent id
   private clock = 0;
 
-  constructor(map: OfficeMap, opts: WanderOptions = {}) {
+  constructor(map: FloorMap, opts: WanderOptions = {}) {
     this.map = map;
     this.rng = opts.rng ?? Math.random;
     this.timing = opts.timing ?? NORMAL_TIMING;
@@ -49,27 +48,37 @@ export class Wander {
     for (const [id, chair, division] of this.chairs(map)) this.agents.set(id, this.seatedAgent(id, chair, division));
   }
 
-  setMap(map: OfficeMap): void {
+  setMap(map: FloorMap): void {
     if (chairKey(map) === chairKey(this.map)) { this.map = map; return; }
     const old = this.map;
     this.map = map;
     const present = new Set<number>();
-    const oldIds = new Set(old.rooms.flatMap((r) => r.desks.map((d) => d.agentId)));
+    const oldIds = new Set(old.desks.map((d) => d.agentId));
     for (const [id, chair, division] of this.chairs(map)) {
       present.add(id);
       const prev = this.agents.get(id);
       if (!prev || !oldIds.has(id)) {
         const a = this.seatedAgent(id, chair, division);
         this.agents.set(id, a);
-        if (!this.reduced) this.startPath(a, 'in', map.entrance, chair);
+        if (!this.reduced) this.startPath(a, 'in', map.lift, chair);
       } else {
         this.release(id);
         Object.assign(prev, this.seatedAgent(id, chair, division));
       }
     }
-    for (const id of [...this.agents.keys()]) {
-      if (!present.has(id)) { this.release(id); this.agents.delete(id); }
+    for (const [id, a] of [...this.agents]) {
+      if (present.has(id)) continue;
+      this.release(id);
+      if (a.phase === 'leave') continue; // already on its way out (the new map may differ, the route stands)
+      if (this.reduced || !this.startLeave(a)) this.agents.delete(id);
     }
+  }
+
+  /** Walkers still on their way out to the lift. */
+  leaving(): number {
+    let n = 0;
+    for (const a of this.agents.values()) if (a.phase === 'leave') n++;
+    return n;
   }
 
   setBusy(busy: ReadonlySet<number>): void {
@@ -84,9 +93,10 @@ export class Wander {
   setReducedMotion(on: boolean): void {
     if (on === this.reduced) return;
     this.reduced = on;
-    for (const a of this.agents.values()) {
-      this.release(a.agentId);
-      Object.assign(a, this.seatedAgent(a.agentId, a.chair, a.division));
+    for (const [id, a] of [...this.agents]) {
+      this.release(id);
+      if (a.phase === 'leave') { if (on) this.agents.delete(id); continue; }
+      Object.assign(a, this.seatedAgent(id, a.chair, a.division));
     }
   }
 
@@ -94,7 +104,7 @@ export class Wander {
     if (!Number.isFinite(dtMs)) return;
     const dt = Math.min(Math.max(dtMs, 0), MAX_DT);
     this.clock += dt;
-    for (const a of this.agents.values()) {
+    for (const a of [...this.agents.values()]) {
       if (this.reduced) continue;
       if (a.phase === 'seated') this.tryWander(a);
       else if (a.phase === 'stay') {
@@ -109,8 +119,8 @@ export class Wander {
       .sort((p, q) => p.y - q.y || p.agentId - q.agentId);
   }
 
-  private chairs(map: OfficeMap): Array<[number, Pt, string]> {
-    return map.rooms.flatMap((r) => r.desks.map((d): [number, Pt, string] => [d.agentId, d.chair, r.division]));
+  private chairs(map: FloorMap): Array<[number, Pt, string | null]> {
+    return map.desks.map((d): [number, Pt, string | null] => [d.agentId, d.chair, map.division]);
   }
 
   private rand(min: number, max: number): number { return min + this.rng() * (max - min); }
@@ -142,6 +152,16 @@ export class Wander {
     return true;
   }
 
+  /** Send an agent who left the floor from its last tile to the lift. Returns false when there is no route. */
+  private startLeave(a: Agent): boolean {
+    const from = { x: Math.round(a.last.x), y: Math.round(a.last.y) };
+    const p = findPath(this.map, from, this.map.lift);
+    if (!p) return false;
+    a.path = [{ x: a.x, y: a.y }, ...p.slice(1)];
+    a.phase = 'leave'; a.mode = 'walking'; a.spotId = null;
+    return true;
+  }
+
   /** Walk back to the chair from the last tile reached (the agent first returns to that tile). */
   private returnToChair(a: Agent, via: Pt): void {
     a.spotId = null;
@@ -155,7 +175,7 @@ export class Wander {
     if (this.clock < a.timer) return;
     const retry = (): void => { a.timer = this.clock + this.rand(this.timing.waitMinMs, this.timing.waitMaxMs); };
     if (this.busy.has(a.agentId)) return retry();
-    const idle = [...this.agents.values()].filter((o) => !this.busy.has(o.agentId));
+    const idle = [...this.agents.values()].filter((o) => o.phase !== 'leave' && !this.busy.has(o.agentId));
     const away = idle.filter((o) => o.mode !== 'seated').length;
     if (away >= Math.ceil(idle.length / 3)) return retry();
     const candidates = this.map.spots.filter((s) =>
@@ -183,6 +203,7 @@ export class Wander {
       }
     }
     if (a.path.length > 0) return;
+    if (a.phase === 'leave') { this.agents.delete(a.agentId); return; }
     if (a.phase === 'out') {
       a.phase = 'stay'; a.mode = 'staying';
       a.timer = this.clock + this.rand(this.timing.stayMinMs, this.timing.stayMaxMs);

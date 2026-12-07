@@ -1,4 +1,4 @@
-import { walkable, type OfficeMap } from './layout';
+import { walkable, type Grid } from './layout';
 import type { Pt } from './tiles';
 
 /** Neighbour order for tie-breaking: up, right, down, left. */
@@ -52,7 +52,7 @@ const before = (a: Entry, b: Entry): boolean => a.f < b.f || (a.f === b.f && a.s
  * The result includes both ends; `[from]` when they are the same tile; `null` when either end is not walkable or no
  * route exists.
  */
-export function findPath(map: OfficeMap, from: Pt, to: Pt): Pt[] | null {
+export function findPath(map: Grid, from: Pt, to: Pt): Pt[] | null {
   if (!walkable(map, from) || !walkable(map, to)) return null;
   const key = (p: Pt): number => p.y * map.width + p.x;
   if (key(from) === key(to)) return [from];
