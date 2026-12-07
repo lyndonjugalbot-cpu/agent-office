@@ -25,7 +25,7 @@ export function Screens({ screens, visuals }: {
 }): JSX.Element {
   const models = useOfficeModels();
   const { screen, desk } = models.furniture;
-  // `models` is a new object each render; the panel depends only on these two (cached) models.
+  // The panel depends only on these two (cached) models.
   const panel = useMemo(() => screenPanel(models), [screen, desk]);
   const geometry = useMemo(() => new PlaneGeometry(panel.w, panel.h), [panel]);
   useEffect(() => () => geometry.dispose(), [geometry]);
