@@ -1,7 +1,7 @@
 /**
  * One floor of the building, from floorParts: far walls high, the two near walls at the staged height, and the
  * furniture (with whatever is mounted as children: agents, screens) fading with the staged `contents`.
- * Also the pieces the old Building shares until it goes. Suspends while the models load.
+ * Also the pieces the Tower shares (setOpacity, WALL_COLOUR). Suspends while the models load.
  */
 import { Merged } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
@@ -16,7 +16,7 @@ import {
   type Prepared,
 } from '../models';
 import type { Staging } from '../transition';
-import type { FloorParts, Placed } from './parts';
+import type { FloorParts, Lintel as LintelPiece, Placed } from './parts';
 
 export const WALL_COLOUR = '#ece8e1';
 const COUNTER_COLOUR = '#f3f4f6';
@@ -119,6 +119,16 @@ export function Coffee({ model, at, top }: { model: Prepared; at: Placed; top: n
   );
 }
 
+/** The wall piece closing the gap between the lift door's frame and the top of the back wall. */
+function Lintel({ rect, bottom, top }: LintelPiece): JSX.Element {
+  return (
+    <mesh position={[rect.x + rect.w / 2, (bottom + top) / 2, rect.y + rect.h / 2]} castShadow receiveShadow>
+      <boxGeometry args={[rect.w, top - bottom, rect.h]} />
+      <meshStandardMaterial color={WALL_COLOUR} />
+    </mesh>
+  );
+}
+
 const originals = new WeakMap<Material, { opacity: number; transparent: boolean }>();
 
 /**
@@ -194,6 +204,7 @@ export const Floor = memo(function Floor({ parts, stagingRef, children }: FloorP
       </group>
       <Repeated model={kit.windowWall} at={windows} />
       {parts.lift && <LiftDoor {...parts.lift} />}
+      {parts.liftLintel && <Lintel {...parts.liftLintel} />}
       <group ref={contents}>
         <Repeated model={kit.desk} at={parts.desks} />
         <Repeated model={kit.screen} at={parts.screens} lift={kit.top} />

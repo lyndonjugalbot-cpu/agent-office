@@ -1,7 +1,10 @@
+import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { toScreen } from '../src/office/camera';
 import { FIGURE_H } from '../src/office/iso';
-import { COMPACT_BELOW, createLabelRegistry, positionLabels } from '../src/office/Labels';
+import { COMPACT_BELOW, createLabelRegistry, floorSigns, positionLabels } from '../src/office/Labels';
+import { layoutBuilding, LOBBY_COLOUR } from '../src/office/layout';
+import { signAnchor } from '../src/office/tower';
 
 /** A stand-in for an anchor element: only `style` is touched. */
 const fakeEl = () => ({ style: {} as Record<string, string> }) as unknown as HTMLElement;
@@ -46,5 +49,35 @@ describe('positionLabels', () => {
     const s = toScreen(cam, view, at);
     expect(el.style.transform).toBe(`translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`);
     expect(el.style.zIndex).toBe('900');
+  });
+});
+
+const agent = (id: number): HiredAgent => ({
+  id, rosterSlug: `slug-${id}`, division: 'engineering', nickname: `A${id}`, emoji: '🤖', color: '#888888',
+  model: 'claude-haiku-5-5', personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: '2026-01-01T00:00:00Z',
+  firedAt: null, personaUpdateAvailable: false,
+});
+const eng: Department = { division: 'engineering', label: 'Engineering', color: '#123456', order: 0, agentIds: [1, 2] };
+
+describe('floorSigns (the building-mode labels)', () => {
+  it('one sign per floor, lobby first, with its label, colour, window state and anchor, and nothing else', () => {
+    const floors = layoutBuilding([eng], [agent(1), agent(2)]);
+    const signs = floorSigns(floors, ['working', 'waiting']);
+    expect(signs).toEqual([
+      { id: 'lobby', label: 'Lobby', color: LOBBY_COLOUR, windows: 'working', at: signAnchor(0) },
+      { id: 'engineering', label: 'Engineering', color: '#123456', windows: 'waiting', at: signAnchor(1) },
+    ]);
+    // Only signs: no agent tags in the building view.
+    expect(signs.map((s) => s.id)).not.toContain('agent:1');
+  });
+
+  it('an overflow floor gets its numbered label', () => {
+    const ids = Array.from({ length: 13 }, (_, i) => i + 1);
+    const floors = layoutBuilding([{ ...eng, agentIds: ids }], ids.map(agent));
+    const signs = floorSigns(floors, floors.map(() => 'idle' as const));
+    expect(signs.map((s) => [s.id, s.label])).toEqual([
+      ['lobby', 'Lobby'], ['engineering', 'Engineering'], ['engineering:2', 'Engineering 2'],
+    ]);
+    expect(signs[2].at).toEqual(signAnchor(2));
   });
 });

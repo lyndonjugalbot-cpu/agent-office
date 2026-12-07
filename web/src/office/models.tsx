@@ -12,7 +12,7 @@ import {
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { CHARACTERS, CLIPS, CLOTHES_MATERIAL, FURNITURE, SCREEN_FACE, type FurnitureName } from './art';
 import { FIGURE_H } from './iso';
-import type { Placed } from './scene/parts';
+import { LIFT_DOOR_H, type Placed } from './scene/parts';
 
 /** One uniform scale for every furniture model: a desk top stands about 0.5 high, about 55 % of FIGURE_H. */
 export const FURNITURE_SIZE = 1.3;
@@ -195,7 +195,7 @@ export function WaterCooler({ x, y, yaw }: Placed): JSX.Element {
 
 /** A closed lift door, facing +z at yaw 0 with its back at z = 0: a frame, two panels and a lit call button beside it. */
 export function LiftDoor({ x, y, yaw }: Placed): JSX.Element {
-  const frame = { w: 1.0, h: 2.1, d: 0.12 }, panel = { w: 0.45, h: 2.0, d: 0.02 }, call = { w: 0.12, h: 0.2, d: 0.02 };
+  const frame = { w: 1.0, h: LIFT_DOOR_H, d: 0.12 }, panel = { w: 0.45, h: 2.0, d: 0.02 }, call = { w: 0.12, h: 0.2, d: 0.02 };
   const front = frame.d + panel.d / 2;
   return (
     <group position={[x, 0, y]} rotation={[0, yaw, 0]}>

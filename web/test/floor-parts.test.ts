@@ -1,6 +1,6 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { facingYaw, nearSides, type Side } from '../src/office/iso';
+import { facingYaw, nearSides, WALL_HIGH, type Side } from '../src/office/iso';
 import { layoutBuilding, type FloorMap } from '../src/office/layout';
 import { floorParts, FLOOR_COLOUR, mix, type FloorParts } from '../src/office/scene/parts';
 
@@ -56,6 +56,14 @@ describe('floorParts', () => {
     expect(floorParts(floor, { sitting: true, turn: 1 }).lift).toBeNull();
     expect(floorParts(floor, { sitting: true, turn: 2 }).lift).toBeNull();
     expect(floorParts(floor, { sitting: true, turn: 3 }).lift).toEqual({ x: 17.5, y: 1, yaw: 0 });
+  });
+
+  it('closes the gap above the lift door with a lintel only while the lift is drawn', () => {
+    for (const turn of [0, 3]) {
+      expect(floorParts(floor, { sitting: true, turn }).liftLintel).toEqual({ rect: { x: 17, y: 0, w: 1, h: 1 }, bottom: 2.1, top: WALL_HIGH });
+    }
+    for (const turn of [1, 2]) expect(floorParts(floor, { sitting: true, turn }).liftLintel).toBeNull();
+    expect(floorParts(lobby, { sitting: true, turn: 0 }).liftLintel?.rect).toEqual({ x: 17, y: 0, w: 1, h: 1 });
   });
 
   it('leaves door tiles without walls', () => {

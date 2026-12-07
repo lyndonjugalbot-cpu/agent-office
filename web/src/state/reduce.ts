@@ -9,7 +9,6 @@ export interface OfficeState {
   events: Record<number, TaskEvent[]>;
   selectedAgentId: number | null;
   selectedProjectId: number | null;
-  focusedDivision: string | null;
   screen: Screen;
 }
 
@@ -19,7 +18,6 @@ export const initialState: OfficeState = {
   events: {},
   selectedAgentId: null,
   selectedProjectId: null,
-  focusedDivision: null,
   screen: 'office',
 };
 

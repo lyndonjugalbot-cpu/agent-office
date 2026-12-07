@@ -17,8 +17,7 @@ interface OfficeActions {
   addEvents(taskId: number, events: TaskEvent[]): void;
   selectAgent(id: number | null): void;
   selectProject(id: number | null): void;
-  focusDivision(division: string | null): void;
-  /** Overview: no room focused, and the camera flies back to the overview framing (no turn, no zoom). */
+  /** Overview: back to the building view, and the camera glides back to the building framing. */
   resetCamera(): void;
   setScreen(screen: Screen): void;
   /** From the building: turn 0; from another floor: keeps the turn. */
@@ -36,7 +35,7 @@ interface ClientState {
   loadFailed: boolean;
   /** Kept in localStorage (when the browser allows it) so markers stay cleared across reloads. */
   seenAlerts: SeenAlerts;
-  /** Bumped by resetCamera; the camera reframes on every change, even with no room focused. */
+  /** Bumped by resetCamera; the camera reframes on every change, even when it is already in the building view. */
   cameraReset: number;
   place: Place;
   /** Bumped by showAgent, even for the same agent twice. */
@@ -57,8 +56,7 @@ export const useOffice = create<OfficeState & OfficeActions & ClientState>((set)
   addEvents: (taskId, events) => set((s) => ({ events: { ...s.events, [taskId]: mergeEvents(s.events[taskId], events) } })),
   selectAgent: (selectedAgentId) => set({ selectedAgentId }),
   selectProject: (selectedProjectId) => set({ selectedProjectId }),
-  focusDivision: (focusedDivision) => set({ focusedDivision }),
-  resetCamera: () => set((s) => ({ focusedDivision: null, place: { kind: 'building' }, cameraReset: s.cameraReset + 1 })),
+  resetCamera: () => set((s) => ({ place: { kind: 'building' }, cameraReset: s.cameraReset + 1 })),
   setScreen: (screen) => set({ screen }),
   enterFloor: (floorId) => set((s) => ({ place: { kind: 'floor', floorId, turn: s.place.kind === 'floor' ? s.place.turn : 0 } })),
   leaveFloor: () => set({ place: { kind: 'building' } }),

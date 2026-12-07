@@ -100,6 +100,11 @@ export function buildingParts(map: OfficeMap, opts: { sitting: boolean }): Build
   };
 }
 
+/** The lift door's frame height (models.tsx LiftDoor). */
+export const LIFT_DOOR_H = 2.1;
+/** A wall piece over a tile from height `bottom` to `top`. */
+export interface Lintel { rect: TileRect; bottom: number; top: number }
+
 /** A wall tile of a floor: drawn WALL_LOW when near (on the camera's side), else WALL_HIGH. */
 export interface WallBlock { rect: TileRect; near: boolean }
 export interface FloorParts {
@@ -109,6 +114,8 @@ export interface FloorParts {
   windows: Placed[];
   /** Null while the north wall is near. */
   lift: Placed | null;
+  /** The wall over the lift door, from the door's top to the wall's; null with the lift. */
+  liftLintel: Lintel | null;
   desks: Array<Placed & { agentId: number }>;
   screens: Array<Placed & { agentId: number }>;
   keyboards: Placed[];
@@ -155,6 +162,7 @@ export function floorParts(floor: FloorMap, opts: { sitting: boolean; turn: numb
     // On the back wall's south face (y = 1).
     windows: northFar ? floor.windows.map((w) => ({ x: w.x + 0.5, y: 1, yaw: 0 })) : [],
     lift: northFar ? { x: floor.lift.x + 0.5, y: 1, yaw: 0 } : null,
+    liftLintel: northFar ? { rect: { x: floor.lift.x, y: floor.lift.y, w: 1, h: 1 }, bottom: LIFT_DOOR_H, top: WALL_HIGH } : null,
     ...deskParts(floor.desks, opts.sitting),
     plants: floor.plants.map((p) => tileCentre(p)),
     sofas: floor.sofas.map((s) => centreOf(s, facingYaw('up'))),

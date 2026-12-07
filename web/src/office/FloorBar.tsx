@@ -12,9 +12,14 @@ function isTextField(target: unknown): boolean {
   return typeof tagName === 'string' && ['INPUT', 'TEXTAREA', 'SELECT'].includes(tagName.toUpperCase());
 }
 
-/** q/Q → turnLeft, e/E → turnRight, Escape → leave; null when defaultPrevented, or the target is an input, textarea, select or contenteditable. */
-export function keyAction(e: { key: string; defaultPrevented: boolean; target: EventTarget | null }): KeyAction {
-  if (e.defaultPrevented || isTextField(e.target)) return null;
+/**
+ * q/Q → turnLeft, e/E → turnRight, Escape → leave; null when defaultPrevented, when Ctrl, Cmd or Alt is held (browser
+ * shortcuts), or when the target is an input, textarea, select or contenteditable.
+ */
+export function keyAction(e: {
+  key: string; defaultPrevented: boolean; target: EventTarget | null; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean;
+}): KeyAction {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTextField(e.target)) return null;
   if (e.key === 'q' || e.key === 'Q') return 'turnLeft';
   if (e.key === 'e' || e.key === 'E') return 'turnRight';
   if (e.key === 'Escape') return 'leave';
@@ -52,7 +57,7 @@ export function FloorBar({ floor, isTop, onBuilding, onTurn, onFloor }: {
   }, [screen, onBuilding, onTurn]);
 
   return (
-    <div data-testid="floor-bar" className="absolute left-3 top-3 flex items-center gap-2 rounded bg-slate-900/90 px-2 py-1 text-sm">
+    <div data-testid="floor-bar" className="absolute left-3 top-3 z-[100000] flex items-center gap-2 rounded bg-slate-900/90 px-2 py-1 text-sm">
       <button data-testid="floor-building" className={btn} onClick={onBuilding}>Building</button>
       <span className="px-1 font-medium">{floorTitle(floor)}</span>
       <button data-testid="floor-rotate-left" aria-label="Rotate left" className={btn} onClick={() => onTurn(-1)}>⟲</button>

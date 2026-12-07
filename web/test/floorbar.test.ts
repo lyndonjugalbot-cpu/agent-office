@@ -27,6 +27,18 @@ describe('keyAction', () => {
   });
 });
 
+describe('keyAction with modifiers', () => {
+  it('leaves Ctrl, Cmd and Alt shortcuts to the browser', () => {
+    const base = { key: 'e', defaultPrevented: false, target: div };
+    expect(keyAction({ ...base, ctrlKey: true })).toBeNull();
+    expect(keyAction({ ...base, metaKey: true })).toBeNull();
+    expect(keyAction({ ...base, altKey: true })).toBeNull();
+    expect(keyAction({ ...base, key: 'Escape', metaKey: true })).toBeNull();
+    expect(keyAction({ ...base, shiftKey: true, key: 'E' } as Parameters<typeof keyAction>[0])).toBe('turnRight');
+    expect(keyAction({ ...base, ctrlKey: false, metaKey: false, altKey: false })).toBe('turnRight');
+  });
+});
+
 describe('floorTitle', () => {
   it('titles floors', () => {
     expect(floorTitle({ number: 3, label: 'Engineering' } as FloorMap)).toBe('3 · Engineering');
