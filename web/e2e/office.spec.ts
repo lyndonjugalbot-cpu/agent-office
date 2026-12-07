@@ -800,6 +800,9 @@ test('a street model that fails to load leaves the office working', async ({ pag
   await page.keyboard.press('Escape');
   await expect(office).toHaveAttribute('data-place', 'building');
   await waitUntilStill(page);
+  // Back in the building view the street is drawn: its people (Mini Characters, not blocked) walk, but no car does.
+  await expect.poll(async () => (await street(page)).people).toBeGreaterThanOrEqual(1);
+  expect((await street(page)).cars).toBe(0);
   const nickname = `Street ${Date.now()}`;
   const id = await hireNamed(page, nickname);
   const floor = await floorOf(page, id);
@@ -807,10 +810,6 @@ test('a street model that fails to load leaves the office working', async ({ pag
   await expect(office).toHaveAttribute('data-place', `floor:${floor}:0`);
   await waitUntilStill(page);
   await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
-  // Nothing of the street was drawn.
-  const s = await street(page);
-  expect(s.cars).toBe(0);
-  expect(s.people).toBe(0);
 });
 
 test.describe('the street, with motion', () => {
