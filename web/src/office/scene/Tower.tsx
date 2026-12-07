@@ -10,7 +10,8 @@ import { FALLBACK_COLOUR, normaliseColour } from '../colour';
 import type { FloorMap } from '../layout';
 import { prefersReducedMotion } from '../motion';
 import {
-  BAND_H, ROOF_H, STOREY_H, storeyBase, TOWER_RECT, towerWindows, WINDOW_COLOURS, WINDOW_H, WINDOW_SILL, WINDOW_W,
+  BAND_H, EDGE_H, EDGE_T, ROOF_H, STOREY_H, storeyBase, TOWER_RECT, towerWindows, WINDOW_COLOURS, WINDOW_H, WINDOW_SILL,
+  WINDOW_W,
   type TowerWindow, type WindowState,
 } from '../tower';
 import type { Staging } from '../transition';
@@ -22,7 +23,6 @@ const HOVER_LIGHTEN = 0.35;
 /** How far the band and the windows stand out from the storey's faces. */
 const PROUD = 0.01;
 const PLOT = 60, PLOT_COLOUR = '#cbd5e1';
-const EDGE_H = 0.3, EDGE_T = 0.2;
 
 const R = TOWER_RECT;
 const CX = R.x + R.w / 2, CZ = R.y + R.h / 2;

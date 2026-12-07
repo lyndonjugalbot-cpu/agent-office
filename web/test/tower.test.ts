@@ -1,6 +1,8 @@
 import type { Task } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { floorWindows, signAnchor, storeyBase, towerHeight, towerWindows } from '../src/office/tower';
+import {
+  EDGE_H, floorWindows, ROOF_H, signAnchor, STOREY_H, storeyBase, towerHeight, towerWindows,
+} from '../src/office/tower';
 
 const T0 = Date.parse('2026-01-01T00:00:00Z');
 const iso = (ms: number): string => new Date(T0 + ms).toISOString();
@@ -10,9 +12,11 @@ const task = (id: number, agentId: number, status: Task['status'], over: Partial
 });
 
 describe('tower geometry', () => {
-  it('stacks storeys 3 units apart under a roof', () => {
+  it('stacks storeys 3 units apart under a roof and its rim', () => {
     expect(storeyBase(2)).toBe(6);
-    expect(towerHeight(6)).toBeCloseTo(18.4);
+    // 6 storeys of 3, the 0.4 roof and the 0.3 rim standing on it.
+    expect(towerHeight(6)).toBeCloseTo(18.7);
+    expect(towerHeight(1)).toBeCloseTo(STOREY_H + ROOF_H + EDGE_H);
   });
   it('hangs the sign on the front face', () => {
     expect(signAnchor(1)).toEqual({ x: 11, h: 5.4, y: 15 });

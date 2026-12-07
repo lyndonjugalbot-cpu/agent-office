@@ -5,9 +5,12 @@ import { FLOOR_D, FLOOR_W, type TileRect } from './tiles';
 import { agentVisual } from './visual';
 
 export const STOREY_H = 3, ROOF_H = 0.4, BAND_H = 0.4;
+/** The rim round the roof's edge: EDGE_H tall (standing on the roof), EDGE_T thick. */
+export const EDGE_H = 0.3, EDGE_T = 0.2;
 export const TOWER_RECT: TileRect = { x: 0, y: 0, w: FLOOR_W, h: FLOOR_D };
 export const storeyBase = (i: number): number => i * STOREY_H;
-export const towerHeight = (count: number): number => count * STOREY_H + ROOF_H;
+/** The top of the building: the storeys, the roof and the rim on it (the framing and the top storey's hit box use it). */
+export const towerHeight = (count: number): number => count * STOREY_H + ROOF_H + EDGE_H;
 
 /** Where a storey's sign hangs: the middle of its front (south) face, 2.4 up. */
 export function signAnchor(i: number): WorldPt {
