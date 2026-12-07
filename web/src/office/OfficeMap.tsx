@@ -20,6 +20,8 @@ import { Floor } from './scene/Floor';
 import { Lights } from './scene/Lights';
 import { floorParts } from './scene/parts';
 import { Screens } from './scene/Screens';
+import { Street, type StreetState } from './scene/Street';
+import { SHADOW_BOX } from './street';
 import { Tower } from './scene/Tower';
 import { FLOOR_D, FLOOR_W } from './tiles';
 import { floorWindows, towerHeight } from './tower';
@@ -149,6 +151,8 @@ export function OfficeView() {
   /** This frame's walkers (the frame sets them, Agents and the labels read them) and reduced-motion setting. */
   const walkersRef = useRef<readonly Walker[]>([]);
   const reducedRef = useRef(prefersReducedMotion());
+  /** What the street drew last frame (Street writes it; the dev hook reads it). */
+  const streetState = useRef<StreetState>({ opacity: 0, cars: 0, people: 0, frozen: false, t: 0 });
 
   // One frame, run by Driver (the Canvas only runs frames while the office is the screen showing): the glide, the
   // move's staging, the wander engine, this frame's walkers, the labels and the fps counter. Returns the camera to draw.
@@ -282,8 +286,9 @@ export function OfficeView() {
       const s = toScreen(cam.current, view.current, { x: walker.x + 0.5, h: FIGURE_H / 2, y: walker.y + 0.5 });
       return { x: r.left + s.x, y: r.top + s.y };
     };
+    w.__agentOfficeStreet = () => ({ ...streetState.current });
     return () => {
-      delete w.__agentOfficeCamera; delete w.__agentOfficeWalkers; delete w.__agentOfficeFloorOf; delete w.__agentOfficeScreenPoint;
+      delete w.__agentOfficeStreet; delete w.__agentOfficeCamera; delete w.__agentOfficeWalkers; delete w.__agentOfficeFloorOf; delete w.__agentOfficeScreenPoint;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -319,7 +324,8 @@ export function OfficeView() {
                 <Driver step={step} />
                 <SceneBoundary onError={onError}>
                   <Suspense fallback={null}>
-                    <Lights width={FLOOR_W} depth={FLOOR_D} height={towerShown ? towerHeight(floors.length) : WALL_HIGH} />
+                    <Lights width={towerShown ? SHADOW_BOX.w : FLOOR_W} depth={towerShown ? SHADOW_BOX.d : FLOOR_D}
+                      height={towerShown ? towerHeight(floors.length) : WALL_HIGH} />
                     <Tower floors={floors} windows={windows} stagingRef={stagingRef} hoveredRef={hoveredRef}
                       target={stage?.storey ?? null} />
                     <Floor parts={parts} stagingRef={stagingRef}>
@@ -329,6 +335,7 @@ export function OfficeView() {
                     <Ready onReady={onReady} />
                   </Suspense>
                 </SceneBoundary>
+                <Street stagingRef={stagingRef} stateRef={streetState} />
               </Canvas>
             </SceneBoundary>
           </div>

@@ -8,10 +8,12 @@ import { WALL_HIGH } from './iso';
 import { emptyFloor, type FloorMap } from './layout';
 import { prefersReducedMotion } from './motion';
 import { FLOOR_D, FLOOR_W } from './tiles';
+import { GROUND, STREET_FRAME } from './street';
 import { towerHeight } from './tower';
 import { landTurn, MOVE_MS, pressTurn, stagingAt, type Move, type Staging, type TurnQueue } from './transition';
 
-const towerSize = (count: number): MapSize => ({ w: FLOOR_W, h: FLOOR_D, top: towerHeight(count) });
+/** The building view's map: the whole ground (the street included), as tall as the tower. */
+const towerSize = (count: number): MapSize => ({ ...GROUND, top: towerHeight(count) });
 const FLOOR_SIZE: MapSize = { w: FLOOR_W, h: FLOOR_D, top: WALL_HIGH };
 
 export const floorIndexOf = (floors: readonly FloorMap[], agentId: number): number =>
@@ -122,7 +124,7 @@ export function useOfficeMoves(input: OfficeMovesInput): OfficeMoves {
   /** The screen width the agent panel covers now, for the clamp and the framing. */
   const covered = (): number => coveredWidth(view.current.width, live.current.panelOpen);
   const buildingCam = (): Cam =>
-    framedBeside(view.current, covered(), (v) => overview(towerSize(live.current.floors.length), v));
+    framedBeside(view.current, covered(), (v) => overview(towerSize(live.current.floors.length), v, STREET_FRAME));
   // Every floor has the same inner rect.
   const floorCam = (turn: number): Cam =>
     framedBeside(view.current, covered(), (v) => frameRect(live.current.floors[0].inner, v, FLOOR_SIZE, turn));
