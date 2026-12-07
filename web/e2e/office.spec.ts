@@ -595,15 +595,16 @@ test.describe('camera, with motion', () => {
     const nickname = `Queued ${Date.now()}`;
     const id = await hireNamed(page, nickname);
     const floor = await floorOf(page, id);
-    // Both clicks inside the page, so the Team click lands inside the enter move. Two frames later React has handled it
-    // (the panel is open) and the move still runs: the jump to the agent's floor waits, so the office is still headed
-    // for the lobby.
+    // Both clicks inside the page, so the Team click lands inside the enter move. A microtask later React has handled
+    // it (the panel is open, its effects have run) and no frame has run, so the move cannot have landed: the jump to
+    // the agent's floor waits, and the office is still headed for the lobby. (Frames are no clock here: the first
+    // frame inside a floor can take most of the move.)
     const during = await page.evaluate(async (agentId) => {
       const cam = (window as unknown as { __agentOfficeCamera: () => { moving: boolean; place: string } }).__agentOfficeCamera;
       (document.querySelector('[data-testid="floor-sign-lobby"]') as HTMLElement).click();
       const before = cam().moving;
       (document.querySelector(`[data-testid="team-row-${agentId}"]`) as HTMLElement).click();
-      for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+      await Promise.resolve();
       const panel = document.querySelector('[data-testid="agent-panel"]') !== null;
       return { before, after: cam().moving, panel, place: cam().place };
     }, id);
@@ -630,10 +631,12 @@ test.describe('camera, with motion', () => {
   test('the floor labels fade in with the floor and take no clicks until it lands', async ({ page }) => {
     await setup(page);
     await officeReady(page);
-    // Inside the page, so the layer is read a couple of frames into the 600 ms move.
+    // Inside the page, so the layer is read right after the move's first frame (the office's frame callback runs
+    // before this one, which was asked for later). One frame only: the first frame inside a floor can take most of
+    // the 600 ms move.
     const during = await page.evaluate(async () => {
       (document.querySelector('[data-testid="floor-sign-lobby"]') as HTMLElement).click();
-      for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+      await new Promise((r) => requestAnimationFrame(r));
       const layer = document.querySelector('[data-testid="office-labels"]') as HTMLElement;
       const moving = (window as unknown as { __agentOfficeCamera: () => { moving: boolean } }).__agentOfficeCamera().moving;
       return { moving, mode: layer.dataset.mode, inert: layer.inert, opacity: layer.style.opacity };
