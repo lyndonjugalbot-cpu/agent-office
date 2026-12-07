@@ -397,11 +397,13 @@ export function OfficeView() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(syncPanel, [panelOpen]);
 
-  // The Team list asked for an agent: go to their floor now, or when the move or turn running lands.
+  // The Team list asked for an agent: go to their floor now, or when the move or turn running lands. With no office
+  // drawn there is nowhere to go: the panel opens and the place stays the building (so Overview stays).
   const handledShow = useRef(agentShown);
   useEffect(() => {
     if (!agentShown || agentShown === handledShow.current) return;
     handledShow.current = agentShown;
+    if (unavailable) return;
     if (busy()) { pendingAgent.current = agentShown.id; return; }
     goToAgent(agentShown.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps

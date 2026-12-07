@@ -717,6 +717,9 @@ test("office shows a message when it can't be drawn", async ({ page }) => {
   await expect(page.getByTestId('team-list').getByTestId(`team-row-${id}`)).toBeVisible();
   await page.getByTestId(`team-row-${id}`).click();
   await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
+  // With no office to go into, the Team click stays in the building view and Overview stays.
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+  await expect(page.getByTestId('overview-button')).toBeVisible();
   // Hiring still works while the office is unavailable.
   await page.getByTestId('open-hiring').click();
   await expect(page.getByTestId('roster-search')).toBeVisible();
