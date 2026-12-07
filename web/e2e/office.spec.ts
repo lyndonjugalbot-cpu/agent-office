@@ -616,6 +616,27 @@ test.describe('camera, with motion', () => {
     expect(after.cx).toBeCloseTo(before.cx, 6);
     expect(after.cy).toBeCloseTo(before.cy, 6);
   });
+
+  test('a drag that starts just before a turn does not freeze the floor', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await enterFloor(page, 'lobby');
+    await settledCamera(page);
+    const at = await canvasCorner(page);
+    // The button goes down before the turn and the pointer moves while it runs.
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.keyboard.press('e');
+    await page.mouse.move(at.x + 30, at.y, { steps: 3 });
+    await page.mouse.up();
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'floor:lobby:1');
+    await waitUntilStill(page);
+    expect((await settledCamera(page)).turn).toBe(1);
+    // Still answers: Escape leaves.
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+    await waitUntilStill(page);
+  });
 });
 
 test('the lobby hiring desk and project board open their screens', async ({ page }) => {

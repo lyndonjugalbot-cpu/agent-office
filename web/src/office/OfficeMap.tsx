@@ -184,6 +184,8 @@ export function OfficeView() {
   const turnQ = useRef<TurnQueue>({ running: false, queued: null });
   /** A showAgent that came during a move or a turn: acted on when it lands (the latest wins). */
   const pendingAgent = useRef<number | null>(null);
+  /** The pointer held down on the map: a click until it moves DRAG_SLOP, then a pan. A move or a turn cancels it. */
+  const drag = useRef<{ id: number; sx: number; sy: number; lx: number; ly: number; moved: boolean } | null>(null);
   // What the frame and the input handlers read, so they never go stale.
   const live = useRef({ floors, displayed, panelOpen });
   live.current = { floors, displayed, panelOpen };
@@ -231,6 +233,7 @@ export function OfficeView() {
   };
 
   const startMove = (m: Move, storey: number | null): void => {
+    drag.current = null;
     move.current = m;
     setStage({ kind: m.kind, storey });
   };
@@ -309,6 +312,8 @@ export function OfficeView() {
   };
 
   const startTurn = (dir: 1 | -1): void => {
+    // A drag pending from before the turn would land the turn's glide (landGlide) and leave the turn running for good.
+    drag.current = null;
     const base = glide.current ? glide.current.to : cam.current;
     const turn = Math.round(cam.current.turn) + dir;
     useOffice.getState().setTurn(normaliseTurn(turn));
@@ -425,6 +430,9 @@ export function OfficeView() {
         cam.current = { ...g.cam, turn: normaliseTurn(g.cam.turn) };
         if (turnQ.current.running) turnLanded();
       }
+    } else if (turnQ.current.running) {
+      // A turn's glide ended without landing (nothing should do that now): land the turn so the office never stays busy.
+      turnLanded();
     }
 
     const m = move.current;
@@ -492,7 +500,6 @@ export function OfficeView() {
   }, []);
 
   // Drag to pan, click to select or enter. A window pointermove with no button down ends a drag whose pointerup was missed.
-  const drag = useRef<{ id: number; sx: number; sy: number; lx: number; ly: number; moved: boolean } | null>(null);
   useEffect(() => {
     const onMove = (e: PointerEvent): void => { if (e.buttons === 0) drag.current = null; };
     window.addEventListener('pointermove', onMove);
@@ -521,6 +528,7 @@ export function OfficeView() {
       return;
     }
     if (d.id !== e.pointerId) return;
+    if (busy()) { drag.current = null; return; }
     const p = local(e);
     if (!d.moved && Math.hypot(p.x - d.sx, p.y - d.sy) < DRAG_SLOP) return;
     if (!d.moved) { landGlide(); framed.current = false; clearHover(); }
