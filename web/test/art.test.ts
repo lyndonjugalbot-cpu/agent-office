@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { CHARACTERS, CLIPS, CLOTHES_MATERIAL, FURNITURE } from '../src/office/art';
+import { CAR_FORWARD_YAW, CAR_MODELS, CHARACTERS, CLIPS, CLOTHES_MATERIAL, FURNITURE, STREET_PROPS } from '../src/office/art';
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const file = (url: string): string => join(PUBLIC, url);
@@ -21,7 +21,8 @@ function readGlb(path: string): Gltf {
   return JSON.parse(b.toString('utf8', 20, 20 + len)) as Gltf;
 }
 
-const ALL = [...Object.values(FURNITURE), ...CHARACTERS];
+const STREET = [...CAR_MODELS, ...Object.values(STREET_PROPS).filter((u): u is string => u !== null)];
+const ALL = [...Object.values(FURNITURE), ...CHARACTERS, ...STREET];
 
 describe('art index', () => {
   it('every model path exists under web/public', () => {
@@ -58,5 +59,18 @@ describe('art index', () => {
       const names = (readGlb(file(c)).materials ?? []).map((m) => m.name);
       expect(names, c).toContain(CLOTHES_MATERIAL);
     }
+  });
+
+  it('every street model path exists under web/public', () => {
+    for (const url of STREET) expect(existsSync(file(url)), url).toBe(true);
+  });
+
+  it('there are at least 6 different car models', () => {
+    expect(new Set(CAR_MODELS).size).toBeGreaterThanOrEqual(6);
+  });
+
+  it('has all street props, and a finite car yaw', () => {
+    for (const k of ['lamp', 'trafficLight', 'treeA', 'treeB', 'treeC'] as const) expect(k in STREET_PROPS, k).toBe(true);
+    expect(Number.isFinite(CAR_FORWARD_YAW)).toBe(true);
   });
 });

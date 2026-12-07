@@ -67,4 +67,4 @@ table is in section 8 of the
 Agent roster from [agency-agents](https://github.com/msitarzewski/agency-agents) by
 msitarzewski, MIT licensed.
 
-3D models by Kenney ([kenney.nl](https://kenney.nl)), CC0.
+3D models by Kenney ([kenney.nl](https://kenney.nl)), CC0: Furniture Kit, Mini Characters, Car Kit, City Kit (Roads), Nature Kit.
