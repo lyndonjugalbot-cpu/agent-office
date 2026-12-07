@@ -21,7 +21,7 @@ import {
 } from '../street';
 import type { TileRect } from '../tiles';
 import type { Staging } from '../transition';
-import { setOpacity } from './Floor';
+import { pristineClone, setOpacity } from './Floor';
 
 const GRASS_COLOUR = '#a9c8a0';
 const ASPHALT_COLOUR = '#5b6370';
@@ -334,15 +334,21 @@ function TrafficLightShapes({ lampsAt }: { lampsAt: LampsAt }): JSX.Element {
   );
 }
 
-/** Gives every mesh under `root` its own copy of its material(s), so one mover fades alone. Returns the copies. */
+/**
+ * Gives every mesh under `root` its own copy of its material(s), so one mover fades alone. The copies start from the
+ * material's unfaded state (the office's floor fades the same character materials). Returns the copies.
+ */
 function ownMaterials(root: Object3D, skip?: Object3D | null): Material[] {
   const owned: Material[] = [];
+  const own = (x: Material): Material => {
+    const c = pristineClone(x);
+    owned.push(c);
+    return c;
+  };
   root.traverse((o) => {
     const m = o as Mesh;
     if (!m.isMesh || o === skip) return;
-    m.material = Array.isArray(m.material)
-      ? m.material.map((x) => { const c = x.clone(); owned.push(c); return c; })
-      : (() => { const c = m.material.clone(); owned.push(c); return c; })();
+    m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
   });
   return owned;
 }
@@ -480,7 +486,8 @@ export function Street({ stagingRef, stateRef }: {
   const live = useRef({ cars: false, people: false });
   const shown = useRef(1);
 
-  // After the Driver (also -1, mounted earlier) has set this frame's staging; before the kinds read the frame (0).
+  // Priority -1, like the Driver: equal priorities run in mount order, so Street must be mounted after <Driver> (as a
+  // later sibling) to read this frame's staging. The kinds (priority 0) then read the frame worked out here.
   useFrame(() => {
     const g = root.current, flat = statics.current;
     if (!g || !flat) return;

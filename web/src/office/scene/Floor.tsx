@@ -132,6 +132,20 @@ function Lintel({ rect, bottom, top }: LintelPiece): JSX.Element {
 const originals = new WeakMap<Material, { opacity: number; transparent: boolean }>();
 
 /**
+ * A copy of `material` as it was before any setOpacity fade: a shared model material may be left part-faded by a floor
+ * that faded out, and a plain clone would take that fade as its own base.
+ */
+export function pristineClone<M extends Material>(material: M): M {
+  const copy = material.clone() as M;
+  const base = originals.get(material);
+  if (base) {
+    copy.opacity = base.opacity;
+    copy.transparent = base.transparent;
+  }
+  return copy;
+}
+
+/**
  * Every material under `root` at `alpha` times its own opacity; alpha 1 puts each back as it was. Materials may be
  * shared (the loaded models'), which is fine while only one floor is drawn.
  */
