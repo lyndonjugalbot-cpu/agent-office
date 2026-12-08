@@ -338,7 +338,7 @@ export function OfficeView() {
                     <Ready onReady={onReady} />
                   </Suspense>
                 </SceneBoundary>
-                <Street stagingRef={stagingRef} stateRef={streetState} />
+                <Street stagingRef={stagingRef} stateRef={streetState} lookRef={lookRef} />
               </Canvas>
             </SceneBoundary>
           </div>
