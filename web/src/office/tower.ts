@@ -97,6 +97,11 @@ export function windowLook(state: WindowState): WindowLook {
   }
 }
 
+/** A storey band's colour and emissive colour: its wash while the floor is waiting or alert, else the department's. */
+export function bandColour(state: WindowState, departmentColour: string): string {
+  return windowLook(state).wash ?? departmentColour;
+}
+
 /** Band emissive while hovered. */
 export const BAND_HOVER = 1.5;
 /** Band emissive: waiting and alert pulse 1.0 to 2.2 over 2 s (steady 1.6 under Reduce Motion); others stay at 1. */

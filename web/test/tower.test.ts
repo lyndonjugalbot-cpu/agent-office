@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LOOK } from '../src/office/art';
 import {
-  bandGlow, bayPicture, floorWindows, signAnchor, STOREY_H, storeyBase, towerHeight, towerWindows, windowLook,
+  bandColour, bandGlow, bayPicture, floorWindows, signAnchor, STOREY_H, storeyBase, towerHeight, towerWindows, windowLook,
   ROOF_MODULE_H,
 } from '../src/office/tower';
 
@@ -66,6 +66,12 @@ describe('look', () => {
     expect(bandGlow('waiting', 0, false)).toBeCloseTo(1); expect(bandGlow('waiting', 1000, false)).toBeCloseTo(2.2);
     expect(bandGlow('alert', 2000, false)).toBeCloseTo(1);
     for (const t of [0, 300, 1000, 1700]) { expect(bandGlow('waiting', t, true)).toBe(1.6); expect(bandGlow('alert', t, true)).toBe(1.6); }
+  });
+  it('bandColour is the wash while waiting or alert, else the department colour', () => {
+    expect(bandColour('waiting', '#06b6d4')).toBe('#f59e0b');
+    expect(bandColour('alert', '#06b6d4')).toBe('#ef4444');
+    expect(bandColour('working', '#06b6d4')).toBe('#06b6d4');
+    expect(bandColour('idle', '#06b6d4')).toBe('#06b6d4');
   });
   it('every LOOK file exists', () => Object.values(LOOK).forEach((url) => expect(existsSync(`public${url}`)).toBe(true)));
 });

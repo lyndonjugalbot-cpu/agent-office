@@ -3,13 +3,13 @@
  * Staging (drop, lift, opacities) and the hovered storey are read every frame, without re-rendering.
  *
  * The look (LookTower) is built from the Blender modules: the lobby, then a storey per department, then the roof, with a
- * lit-office picture behind each south and east bay and a glowing band in the department's colour. While the modules
- * load, and if they fail, today's drawing (PlainTower) stands in: a closed block per storey with its colour band and
- * lit windows, and a flat roof.
+ * lit-office picture behind each south and east bay and a glowing band in the department's colour (amber or red while
+ * the floor waits or alerts). While the modules load, and if they fail, today's drawing (PlainTower) stands in: a
+ * closed block per storey with its colour band and lit windows, and a flat roof.
  */
 import { useGLTF, useTexture } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type JSX } from 'react';
 import {
   BoxGeometry, Color, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace,
   type Group, type Material, type Mesh, type Object3D, type Texture,
@@ -21,8 +21,8 @@ import type { FloorMap } from '../layout';
 import type { LookState } from '../lookState';
 import { prefersReducedMotion } from '../motion';
 import {
-  BAND_H, BAND_HOVER, bandGlow, BAY, bayPicture, EDGE_H, EDGE_T, ROOF_H, STOREY_H, storeyBase, TOWER_RECT, towerBays,
-  towerWindows, WINDOW_COLOURS, WINDOW_H, WINDOW_SILL, WINDOW_W, windowLook,
+  BAND_H, BAND_HOVER, bandColour, bandGlow, BAY, bayPicture, EDGE_H, EDGE_T, ROOF_H, STOREY_H, storeyBase, TOWER_RECT,
+  towerBays, towerWindows, WINDOW_COLOURS, WINDOW_H, WINDOW_SILL, WINDOW_W, windowLook,
   type Bay, type Picture, type TowerWindow, type WindowState,
 } from '../tower';
 import type { Staging } from '../transition';
@@ -70,16 +70,19 @@ function stageTower(g: Group, roof: Group, count: number, target: number | null,
   stage(roof, storeyBase(count) + raised(count, target, s), s.others, roofShown);
 }
 
-/** A colour that follows a window state, fading over WINDOW_FADE_MS at each change (at once under Reduce Motion). */
-interface Fade { state: WindowState; start: number; from: Color; to: Color; now: Color }
+/**
+ * A colour that follows `key` (a window state, or a band's colour), fading over WINDOW_FADE_MS at each change (at once
+ * under Reduce Motion).
+ */
+interface Fade { key: string; start: number; from: Color; to: Color; now: Color }
 
-function follow(fade: { current: Fade | null }, state: WindowState, want: Color, now: number): Color {
+function follow(fade: { current: Fade | null }, key: string, want: Color, now: number): Color {
   let f = fade.current;
-  if (!f) f = fade.current = { state, start: -Infinity, from: want.clone(), to: want.clone(), now: want.clone() };
-  if (f.state !== state) {
+  if (!f) f = fade.current = { key, start: -Infinity, from: want.clone(), to: want.clone(), now: want.clone() };
+  if (f.key !== key) {
     f.from.copy(f.now);
     f.to.copy(want);
-    f.state = state;
+    f.key = key;
     f.start = now;
   }
   const t = prefersReducedMotion() ? 1 : Math.min(1, (now - f.start) / WINDOW_FADE_MS);
@@ -336,18 +339,24 @@ function LookStorey({ index, module, colour, state, panes, onWindows, lookRef, s
 }): JSX.Element {
   const group = useRef<Group>(null);
   const own = useOwnModule(module.scene);
-  useLayoutEffect(() => {
-    own.band?.color.set(colour);
-    own.band?.emissive.set(colour);
-  }, [own, colour]);
+  // The band's colour and emissive colour: the wash while the floor is waiting or alert, else the department's.
+  const bandKey = bandColour(state, colour);
+  const bandWant = useMemo(() => new Color(bandKey), [bandKey]);
+  const bandFade = useRef<Fade | null>(null);
   const shown = useRef(1);
 
   useFrame(() => {
     const g = group.current;
     if (!g) return;
     stageStorey(g, index, target, stagingRef.current, shown);
-    const glow = bandGlow(state, performance.now(), prefersReducedMotion()) * (hoveredRef.current === index ? BAND_HOVER : 1);
-    if (own.band) own.band.emissiveIntensity = glow;
+    const now = performance.now();
+    const glow = bandGlow(state, now, prefersReducedMotion()) * (hoveredRef.current === index ? BAND_HOVER : 1);
+    if (own.band) {
+      const c = follow(bandFade, bandKey, bandWant, now);
+      own.band.color.copy(c);
+      own.band.emissive.copy(c);
+      own.band.emissiveIntensity = glow;
+    }
     lookRef.current.bands[index] = glow;
   });
 
