@@ -39,6 +39,18 @@ describe('bloom governor', () => {
     expect(g.on).toBe(true);
     expect(g.start).toBeNull();
   });
+  it('a long wall-clock gap with a small delta discards the window', () => {
+    // A panel sets the frameloop to 'never'; on return R3F restarts its clock, so the first delta is small.
+    let [g, t] = run(newGovernor(), 60, 5000, 0);
+    t += 4000;
+    g = tickGovernor(g, t, 16, false);
+    [g, t] = run(g, 60, 1500, t);
+    t += 4000;
+    g = tickGovernor(g, t, 16, false);
+    [g] = run(g, 60, 1000, t);
+    expect(g.on).toBe(true);
+    expect(g.low).toBe(0);
+  });
   it('never turns back on', () => {
     let [g, t] = run(newGovernor(), 30, 4300, 0);
     [g] = run(g, 120, 10000, t);
