@@ -170,7 +170,7 @@ export function setOpacity(root: Object3D, alpha: number): void {
   });
 }
 
-const GLOW_H = 0.08, GLOW_OUT = 0.05, POOL_SIZE = 2.5, POOL_LIFT = 0.01, POOL_OPACITY = 0.55;
+const GLOW_H = 0.08, GLOW_OUT = 0.05, POOL_SIZE = 2.5, POOL_LIFT = 0.01, POOL_OPACITY = 0.22;
 
 /** Four strips of `accent` light along the base of the floor's outer walls, just outside them. */
 function EdgeGlow({ accent }: { accent: string }): JSX.Element {
