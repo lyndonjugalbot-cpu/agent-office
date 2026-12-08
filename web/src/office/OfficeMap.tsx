@@ -13,6 +13,7 @@ import { FIGURE_H, WALL_HIGH } from './iso';
 import { createLabelRegistry, Labels, positionLabels, stageLabels } from './Labels';
 import { layoutBuilding } from './layout';
 import { lookFor } from './look';
+import { newLookState, type LookState } from './lookState';
 import { prefersReducedMotion } from './motion';
 import { Agents } from './scene/Agents';
 import { Driver, Ready, SceneBoundary, webglAvailable } from './scene/Driver';
@@ -153,6 +154,8 @@ export function OfficeView() {
   const reducedRef = useRef(prefersReducedMotion());
   /** What the street drew last frame (Street writes it; the dev hook reads it). */
   const streetState = useRef<StreetState>({ opacity: 0, cars: 0, people: 0, frozen: false, t: 0 });
+  /** What the office look has loaded, its storeys and their band glow (the tower writes it). */
+  const lookRef = useRef<LookState>(newLookState());
 
   // One frame, run by Driver (the Canvas only runs frames while the office is the screen showing): the glide, the
   // move's staging, the wander engine, this frame's walkers, the labels and the fps counter. Returns the camera to draw.
@@ -327,7 +330,7 @@ export function OfficeView() {
                     <Lights width={towerShown ? SHADOW_BOX.w : FLOOR_W} depth={towerShown ? SHADOW_BOX.d : FLOOR_D}
                       height={towerShown ? towerHeight(floors.length) : WALL_HIGH} />
                     <Tower floors={floors} windows={windows} stagingRef={stagingRef} hoveredRef={hoveredRef}
-                      target={stage?.storey ?? null} />
+                      target={stage?.storey ?? null} lookRef={lookRef} />
                     <Floor parts={parts} stagingRef={stagingRef}>
                       <Agents walkersRef={walkersRef} looks={looks} colours={colors} visuals={visuals} reducedRef={reducedRef} />
                       <Screens screens={parts.screens} visuals={visuals} />
