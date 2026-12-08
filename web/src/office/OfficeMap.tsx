@@ -16,6 +16,7 @@ import { lookFor } from './look';
 import { newLookState, type LookState } from './lookState';
 import { prefersReducedMotion } from './motion';
 import { Agents } from './scene/Agents';
+import { Effects } from './scene/Effects';
 import { Driver, Ready, SceneBoundary, webglAvailable } from './scene/Driver';
 import { Floor } from './scene/Floor';
 import { Backdrop } from './scene/Backdrop';
@@ -157,6 +158,8 @@ export function OfficeView() {
   const streetState = useRef<StreetState>({ opacity: 0, cars: 0, people: 0, frozen: false, t: 0 });
   /** What the office look has loaded, its storeys and their band glow (the tower writes it). */
   const lookRef = useRef<LookState>(newLookState());
+  /** Whether the camera is moving (a glide or a turn): the same flag the dev hook reports; bloom's governor skips it. */
+  const movingRef = useRef(false);
 
   // One frame, run by Driver (the Canvas only runs frames while the office is the screen showing): the glide, the
   // move's staging, the wander engine, this frame's walkers, the labels and the fps counter. Returns the camera to draw.
@@ -166,6 +169,7 @@ export function OfficeView() {
     reducedRef.current = reducedMotion;
 
     advance(ts);
+    movingRef.current = busy();
     // The floor's labels follow its contents (none once a leave has landed); nothing on them takes a click mid-move.
     stageLabels(labels, shownRef.current === null ? 0 : stagingRef.current.contents, busy());
 
@@ -342,6 +346,7 @@ export function OfficeView() {
                   </Suspense>
                 </SceneBoundary>
                 <Street stagingRef={stagingRef} stateRef={streetState} lookRef={lookRef} />
+                <Effects lookRef={lookRef} movingRef={movingRef} />
               </Canvas>
             </SceneBoundary>
           </div>

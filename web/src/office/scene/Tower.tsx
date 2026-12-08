@@ -203,6 +203,9 @@ function PlainTower({ floors, windows, stagingRef, hoveredRef, target }: PlainTo
 // ---------------------------------------------------------------------------------------------------------------------
 // The look: the Blender modules and the window pictures.
 
+/** The roof's skylight glass material: one of the glowing parts, so bloom picks it up (not in LOOK_PARTS). */
+const SKYLIGHT = 'skylight_glass';
+
 /** A module as loaded (the scene of a .glb). */
 interface Module { scene: Object3D }
 
@@ -225,7 +228,7 @@ function ownModule(scene: Object3D): OwnModule {
       c = band = new MeshStandardMaterial({ name: m.name, roughness: src.roughness, metalness: src.metalness, toneMapped: false });
     } else {
       c = pristineClone(m);
-      if (m.name === LOOK_PARTS.glowWarm || m.name === LOOK_PARTS.glowEdge) c.toneMapped = false;
+      if (m.name === LOOK_PARTS.glowWarm || m.name === LOOK_PARTS.glowEdge || m.name === SKYLIGHT) c.toneMapped = false;
     }
     copies.set(m, c);
     return c;
