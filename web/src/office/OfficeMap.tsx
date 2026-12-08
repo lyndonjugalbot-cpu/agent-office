@@ -335,8 +335,7 @@ export function OfficeView() {
                 <SceneBoundary onError={onError}>
                   <Suspense fallback={null}>
                     <Lights width={towerShown ? SHADOW_BOX.w : FLOOR_W} depth={towerShown ? SHADOW_BOX.d : FLOOR_D}
-                      height={towerShown ? towerHeight(floors.length) : WALL_HIGH}
-                      mode={towerShown ? 'building' : 'floor'} />
+                      height={towerShown ? towerHeight(floors.length) : WALL_HIGH} stagingRef={stagingRef} />
                     <Tower floors={floors} windows={windows} stagingRef={stagingRef} hoveredRef={hoveredRef}
                       target={stage?.storey ?? null} lookRef={lookRef} />
                     <Floor parts={parts} stagingRef={stagingRef}>
