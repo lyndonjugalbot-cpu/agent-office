@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import {
   CAR_GAP, CAR_LEN, CAR_SPEED, CROSSROADS, FADE_TILES, FRONT_ROAD, FROZEN_T, GROUND, LANE_LOOP, PAVEMENTS,
   PERSON_GAP_S, PERSON_ROUTES, personDistance, SHADOW_BOX, SIDE_ROAD, STREET_FRAME, TREE_CLUSTERS, carsAt, lightAt, peopleAt,
-  streetProps, streetTime, type Mover,
+  streetProps, streetTime, lookProps, type LookProp, type Mover,
 } from '../src/office/street';
 import { CAR_MODELS, CHARACTERS } from '../src/office/art';
 import type { TileRect } from '../src/office/tiles';
@@ -297,6 +298,80 @@ describe('props', () => {
     }
     const all = streetProps();
     for (const c of TREE_CLUSTERS) expect(all.some((p) => p.kind === 'tree' && p.x === c.x && p.y === c.y)).toBe(true);
+  });
+});
+
+const BASE = JSON.parse(readFileSync(new URL('../../art/blender/dimensions.json', import.meta.url), 'utf8')).base as
+  { x: number; y: number; w: number; h: number; r: number };
+
+/** The base's rounded rectangle, pulled in by `margin` (the corner radius is respected). */
+function insideBase(p: { x: number; y: number }, margin: number): boolean {
+  const x0 = BASE.x + margin, y0 = BASE.y + margin, x1 = BASE.x + BASE.w - margin, y1 = BASE.y + BASE.h - margin;
+  if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) return false;
+  const r = Math.max(BASE.r - margin, 0);
+  const cx = Math.min(Math.max(p.x, x0 + r), x1 - r), cy = Math.min(Math.max(p.y, y0 + r), y1 - r);
+  return Math.hypot(p.x - cx, p.y - cy) <= r + 1e-9;
+}
+const distToRect = (p: { x: number; y: number }, r: TileRect): number => dist(p.x, p.y, r);
+function minDistToRoutes(p: { x: number; y: number }): number {
+  let best = Infinity;
+  for (const route of PERSON_ROUTES) {
+    for (let i = 0; i + 1 < route.points.length; i++) {
+      const a = route.points[i], b = route.points[i + 1];
+      const len2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+      const t = Math.min(1, Math.max(0, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / len2));
+      best = Math.min(best, Math.hypot(p.x - (a.x + t * (b.x - a.x)), p.y - (a.y + t * (b.y - a.y))));
+    }
+  }
+  return best;
+}
+
+describe('look props', () => {
+  const props = lookProps();
+  const LAND = ['bench', 'flowerBedRound', 'flowerBedLong', 'hedge', 'rockA', 'rockB'];
+  const land = props.filter((p) => LAND.includes(p.kind));
+  const group = (p: LookProp): string => (p.kind === 'rockA' || p.kind === 'rockB' ? 'rock' : p.kind);
+
+  test('the table is complete', () => {
+    const count = (k: string): number => props.filter((p) => p.kind === k).length;
+    expect([count('bench'), count('flowerBedRound'), count('flowerBedLong'), count('hedge'), count('rockA'), count('rockB'),
+      count('bollard'), count('crossing')]).toEqual([6, 3, 3, 13, 3, 3, 12, 4]);
+  });
+
+  test('land props keep 2+ tiles from roads and pavements, 1.5+ from trees, and out of the tower', () => {
+    for (const p of land) {
+      expect(Math.min(...[FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS].map((r) => distToRect(p, r))), JSON.stringify(p)).toBeGreaterThanOrEqual(2);
+      expect(Math.min(...TREE_CLUSTERS.map((t) => Math.hypot(p.x - t.x, p.y - t.y))), JSON.stringify(p)).toBeGreaterThanOrEqual(1.5);
+      expect(p.x >= -1 && p.x <= 23 && p.y >= -1 && p.y <= 16, JSON.stringify(p)).toBe(false);
+      expect(insideBase(p, 1), JSON.stringify(p)).toBe(true);
+    }
+  });
+
+  test('land props of different groups keep 1.5 apart', () => {
+    for (const a of land) for (const b of land) {
+      if (group(a) === group(b)) continue;
+      expect(Math.hypot(a.x - b.x, a.y - b.y), `${JSON.stringify(a)} ${JSON.stringify(b)}`).toBeGreaterThanOrEqual(1.5);
+    }
+  });
+
+  test('bollards stand on a pavement, clear of the doorway, routes and other street furniture', () => {
+    for (const b of props.filter((p) => p.kind === 'bollard')) {
+      expect(PAVEMENTS.some((r) => distToRect(b, r) === 0), JSON.stringify(b)).toBe(true);
+      expect(b.y > 15 && b.y < 17 && b.x >= 10 && b.x <= 13, JSON.stringify(b)).toBe(false);
+      expect(minDistToRoutes(b), JSON.stringify(b)).toBeGreaterThanOrEqual(0.8);
+      expect(Math.min(...streetProps().map((s) => Math.hypot(b.x - s.x, b.y - s.y))), JSON.stringify(b)).toBeGreaterThanOrEqual(0.8);
+    }
+  });
+
+  test('crossings lie on road just outside the crossroads, one per arm', () => {
+    const crossings = props.filter((p) => p.kind === 'crossing');
+    expect(crossings).toHaveLength(4);
+    for (const c of crossings) {
+      expect(inside(c.x, c.y, FRONT_ROAD) || inside(c.x, c.y, SIDE_ROAD), JSON.stringify(c)).toBe(true);
+      expect(inside(c.x, c.y, CROSSROADS), JSON.stringify(c)).toBe(false);
+    }
+    // each crossing sits on a different arm (north, south, west, east of the crossroads' centre)
+    expect(new Set(crossings.map((c) => `${Math.sign(c.x - 27)}${Math.sign(c.y - 20)}`)).size).toBe(4);
   });
 });
 
