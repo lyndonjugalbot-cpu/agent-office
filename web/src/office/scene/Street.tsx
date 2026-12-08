@@ -286,12 +286,7 @@ function useBakedLook(model: Model): Prepared {
 function Base(): JSX.Element {
   const model = useGLTF(LOOK.base) as unknown as Model;
   const base = useBakedLook(model);
-  const root = useMemo(() => {
-    const g = new Group();
-    for (const m of base.meshes) g.add(m);
-    return g;
-  }, [base]);
-  return <primitive object={root} position-y={GRASS_Y} />;
+  return <group position-y={GRASS_Y}>{base.meshes.map((m) => <primitive key={m.uuid} object={m} />)}</group>;
 }
 
 /** The look's prop kinds: the model's file stem, and the height its spots stand at. */
