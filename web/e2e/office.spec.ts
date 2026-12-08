@@ -901,8 +901,7 @@ test.describe('the office look', () => {
     expect(reading.fallback).toBe(false);
     expect(typeof reading.bloom).toBe('boolean');
     await expect(page.getByTestId('floor-sign-lobby')).toBeVisible();
-    const signs = await page.locator('[data-testid^="floor-sign-"]').count();
-    expect(reading.storeys).toBe(signs);
+    await expect.poll(async () => (await look(page)).storeys).toBe(await page.locator('[data-testid^="floor-sign-"]').count());
   });
 
   test.describe('with motion', () => {
@@ -947,6 +946,7 @@ test.describe('the office look', () => {
     await setup(page);
     await officeReady(page);
     await expect.poll(async () => (await look(page)).fallback).toBe(true);
+    await expect.poll(async () => (await look(page)).loaded).toBe(true);
     await expect(page.getByTestId('office-unavailable')).toHaveCount(0);
     await expect(page.getByTestId('floor-sign-lobby')).toBeVisible();
     // A floor can be entered and left.
@@ -969,7 +969,7 @@ test.describe('the office look', () => {
     await setup(page);
     await officeReady(page);
     await expect.poll(async () => (await look(page)).fallback).toBe(true);
-    expect((await look(page)).loaded).toBe(true);
+    await expect.poll(async () => (await look(page)).loaded).toBe(true);
     await expect(page.getByTestId('floor-sign-lobby')).toHaveAttribute('data-windows', 'working');
     const id = await hire(page, SLUG);
     const floor = await floorOf(page, id);
