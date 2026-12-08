@@ -97,3 +97,19 @@ export async function enterFloorOf(page: Page, agentId: number): Promise<string>
   await enterFloor(page, floor);
   return floor;
 }
+
+export interface StreetReading { opacity: number; cars: number; people: number; frozen: boolean; t: number }
+
+/** The street's live state from the dev hook (polls until the office is up). Counts are 0 while models still load. */
+export async function street(page: Page): Promise<StreetReading> {
+  let reading: StreetReading | null = null;
+  await expect
+    .poll(async () => {
+      reading = await page.evaluate(
+        () => (window as unknown as { __agentOfficeStreet?: () => StreetReading }).__agentOfficeStreet?.() ?? null,
+      );
+      return reading;
+    }, { message: 'the street hook exists' })
+    .not.toBeNull();
+  return reading!;
+}

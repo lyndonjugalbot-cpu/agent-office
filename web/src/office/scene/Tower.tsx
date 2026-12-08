@@ -1,10 +1,11 @@
 /**
- * The outside of the building: a closed block per storey with its colour band and lit windows, a roof, and the plot it
- * stands on. Staging (drop, lift, opacities) and the hovered storey are read every frame, without re-rendering.
+ * The outside of the building: a closed block per storey with its colour band and lit windows, and a roof. The ground it
+ * stands on is the street (Street.tsx). Staging (drop, lift, opacities) and the hovered storey are read every frame,
+ * without re-rendering.
  */
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, type JSX } from 'react';
-import { BoxGeometry, Color, MeshStandardMaterial, PlaneGeometry, type Group, type Mesh } from 'three';
+import { BoxGeometry, Color, MeshStandardMaterial, PlaneGeometry, type Group } from 'three';
 import { ease } from '../camera';
 import { FALLBACK_COLOUR, normaliseColour } from '../colour';
 import type { FloorMap } from '../layout';
@@ -22,7 +23,6 @@ export const WINDOW_FADE_MS = 300;
 const HOVER_LIGHTEN = 0.35;
 /** How far the band and the windows stand out from the storey's faces. */
 const PROUD = 0.01;
-const PLOT = 60, PLOT_COLOUR = '#cbd5e1';
 
 const R = TOWER_RECT;
 const CX = R.x + R.w / 2, CZ = R.y + R.h / 2;
@@ -117,11 +117,9 @@ export function Tower({ floors, windows, stagingRef, hoveredRef, target }: Tower
   const root = useRef<Group>(null);
   const roof = useRef<Group>(null);
   const roofShown = useRef(1);
-  const plot = useRef<Mesh>(null);
-  const plotShown = useRef(1);
   useFrame(() => {
-    const g = root.current, r = roof.current, ground = plot.current;
-    if (!g || !r || !ground) return;
+    const g = root.current, r = roof.current;
+    if (!g || !r) return;
     const s = stagingRef.current;
     g.visible = s.tower;
     g.position.y = s.drop;
@@ -131,12 +129,6 @@ export function Tower({ floors, windows, stagingRef, hoveredRef, target }: Tower
     if (s.others > 0 && s.others !== roofShown.current) {
       setOpacity(r, s.others);
       roofShown.current = s.others;
-    }
-    // The plot (and the shadows on it) fades with them too, so the backdrop goes as the floor comes.
-    ground.visible = s.others > 0;
-    if (s.others > 0 && s.others !== plotShown.current) {
-      setOpacity(ground, s.others);
-      plotShown.current = s.others;
     }
   });
 
@@ -149,10 +141,6 @@ export function Tower({ floors, windows, stagingRef, hoveredRef, target }: Tower
 
   return (
     <group ref={root}>
-      <mesh ref={plot} position={[CX, -0.01, CZ]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[PLOT, PLOT]} />
-        <meshStandardMaterial color={PLOT_COLOUR} />
-      </mesh>
       {floors.map((f, i) => (
         <Storey key={f.id} index={i} colour={normaliseColour(f.color, FALLBACK_COLOUR)} state={windows[i] ?? 'idle'}
           windows={byStorey[i]} box={box} pane={pane} stagingRef={stagingRef} hoveredRef={hoveredRef} target={target} />

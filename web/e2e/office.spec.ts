@@ -1,6 +1,6 @@
 import type { Approval, StateSnapshot, Task } from '@agent-office/shared';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { createProject, enterFloor, enterFloorOf, floorOf, hire, setup, stopOwnTasks, waitUntilStill } from './helpers';
+import { createProject, enterFloor, enterFloorOf, floorOf, hire, setup, stopOwnTasks, street, waitUntilStill } from './helpers';
 
 const SLUG = 'engineering-frontend-developer';
 const HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
@@ -751,4 +751,109 @@ test('no WebGL shows the message', async ({ page }) => {
   await expect(page.getByTestId('office-unavailable')).toHaveText(UNAVAILABLE);
   await expect(page.getByTestId('office-map').locator('canvas')).toHaveCount(0);
   await expect(page.getByTestId('team-list')).toBeVisible();
+});
+
+test('the building view shows the street', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  await expect.poll(async () => (await street(page)).opacity).toBe(1);
+  await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+  await expect.poll(async () => (await street(page)).people).toBeGreaterThanOrEqual(1);
+});
+
+test('entering a floor hides the street and leaving shows it again', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+  await enterFloor(page, 'lobby');
+  await expect.poll(() => street(page)).toMatchObject({ opacity: 0, cars: 0, people: 0 });
+  await page.getByTestId('floor-building').click();
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+  await waitUntilStill(page);
+  await expect.poll(async () => (await street(page)).opacity).toBe(1);
+  await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+});
+
+test('with reduced motion the street stands still', async ({ page }) => {
+  await setup(page);
+  await officeReady(page);
+  const first = await street(page);
+  expect(first.frozen).toBe(true);
+  // One second of page time (not a sleep on the test side): rAF frames keep running while t must not advance.
+  await page.evaluate(() => new Promise<void>((done) => {
+    const start = performance.now();
+    const tick = (): void => (performance.now() - start >= 1000 ? done() : void requestAnimationFrame(tick));
+    requestAnimationFrame(tick);
+  }));
+  const second = await street(page);
+  expect(second.frozen).toBe(true);
+  expect(second.t).toBe(first.t);
+});
+
+test('a street model that fails to load leaves the office working', async ({ page }) => {
+  await page.route(/\/assets\/kenney\/(car-kit|city-kit-roads|nature-kit)\//, (r) => r.abort());
+  await setup(page);
+  await officeReady(page);
+  await expect(page.getByTestId('office-unavailable')).toHaveCount(0);
+  const office = page.getByTestId('office-map');
+  await enterFloor(page, 'lobby');
+  await page.keyboard.press('Escape');
+  await expect(office).toHaveAttribute('data-place', 'building');
+  await waitUntilStill(page);
+  // Back in the building view the street is drawn: its people (Mini Characters, not blocked) walk, but no car does.
+  await expect.poll(async () => (await street(page)).people).toBeGreaterThanOrEqual(1);
+  expect((await street(page)).cars).toBe(0);
+  const nickname = `Street ${Date.now()}`;
+  const id = await hireNamed(page, nickname);
+  const floor = await floorOf(page, id);
+  await page.getByTestId(`team-row-${id}`).click();
+  await expect(office).toHaveAttribute('data-place', `floor:${floor}:0`);
+  await waitUntilStill(page);
+  await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
+});
+
+test.describe('the street, with motion', () => {
+  test.use({ reducedMotion: 'no-preference' });
+
+  test('the street moves', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await street(page)).opacity).toBe(1);
+    const first = await street(page);
+    expect(first.frozen).toBe(false);
+    await expect.poll(async () => (await street(page)).t - first.t).toBeGreaterThan(0.8);
+    expect((await street(page)).frozen).toBe(false);
+  });
+
+  test('the street fades during an enter', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await street(page)).opacity).toBe(1);
+    // Sample every frame from before the click until the street is gone (or a safety bound of 10 s).
+    const sampled = page.evaluate(() => new Promise<{ mid: boolean; ended: number }>((done) => {
+      const read = (): { opacity: number } => (window as unknown as { __agentOfficeStreet: () => { opacity: number } }).__agentOfficeStreet();
+      const start = performance.now();
+      let mid = false;
+      const tick = (): void => {
+        const { opacity } = read();
+        if (opacity > 0 && opacity < 1) mid = true;
+        if ((mid && opacity === 0) || performance.now() - start > 10_000) return done({ mid, ended: opacity });
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }));
+    await page.getByTestId('floor-sign-lobby').click();
+    const result = await sampled;
+    expect(result.mid).toBe(true);
+    expect(result.ended).toBe(0);
+  });
+
+  test('switching reduced motion on freezes the street at once', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await street(page)).frozen).toBe(false);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect.poll(async () => (await street(page)).frozen).toBe(true);
+    expect((await street(page)).t).toBe(2);
+  });
 });

@@ -29,12 +29,17 @@ export interface OfficeModels { furniture: Record<FurnitureName, Model>; charact
 const FURNITURE_NAMES = Object.keys(FURNITURE) as FurnitureName[];
 const PATHS = [...FURNITURE_NAMES.map((n) => FURNITURE[n]), ...CHARACTERS];
 
-/** Every furniture and character model; suspends while they load. */
+/**
+ * Every furniture and character model; suspends while they load. The same object on every render (useGLTF returns its
+ * cached array), so it is safe as an effect or memo dependency.
+ */
 export function useOfficeModels(): OfficeModels {
   const loaded: Model[] = useGLTF(PATHS);
-  const furniture = Object.fromEntries(FURNITURE_NAMES.map((n, i) => [n, loaded[i]])) as Record<FurnitureName, Model>;
-  const characters = new Map(CHARACTERS.map((p, i) => [p, loaded[FURNITURE_NAMES.length + i]]));
-  return { furniture, characters };
+  return useMemo(() => {
+    const furniture = Object.fromEntries(FURNITURE_NAMES.map((n, i) => [n, loaded[i]])) as Record<FurnitureName, Model>;
+    const characters = new Map(CHARACTERS.map((p, i) => [p, loaded[FURNITURE_NAMES.length + i]]));
+    return { furniture, characters };
+  }, [loaded]);
 }
 
 const boxes = new WeakMap<Object3D, Box3>();

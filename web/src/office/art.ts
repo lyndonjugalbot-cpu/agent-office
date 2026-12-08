@@ -39,3 +39,29 @@ export const CLOTHES_MATERIAL: string | null = null;
 // Screen panel of computerScreen.glb (model origin at its left-front-bottom corner, faces +z):
 // a 0.379 x 0.271 panel centred 0.153 above the origin, 0.063 behind it (z -0.063); its x centre is 0.197.
 export const SCREEN_FACE = { w: 0.379, h: 0.271, x: 0.197, y: 0.153, z: -0.063 };
+
+// Street: Kenney Car Kit, City Kit (Roads), Nature Kit (CC0). Every model is placed by its bounding box.
+// Units are the kits' own: a road tile is 1 wide, cars are ~1.5 x 2.6-3.3 (w x length), the lamp is
+// 0.6 tall, the traffic light 0.5 tall, trees 1.2-1.7 tall. Cars share Textures/colormap.png beside them.
+const CK = '/assets/kenney/car-kit';
+const RK = '/assets/kenney/city-kit-roads';
+const NK = '/assets/kenney/nature-kit';
+
+/** Car models: saloon, taxi, van, SUV, delivery van, small truck, hatchback. */
+export const CAR_MODELS: readonly string[] = [
+  'sedan', 'taxi', 'van', 'suv', 'delivery', 'truck', 'hatchback-sports',
+].map((n) => `${CK}/${n}.glb`);
+
+export type StreetPropName = 'lamp' | 'trafficLight' | 'treeA' | 'treeB' | 'treeC';
+
+/** null means "built from simple shapes". */
+export const STREET_PROPS: Record<StreetPropName, string | null> = {
+  lamp: `${RK}/light-square.glb`,
+  trafficLight: `${RK}/traffic-light.glb`,
+  treeA: `${NK}/tree_default.glb`, // round crown, 1.7 tall
+  treeB: `${NK}/tree_cone.glb`, // cone, 1.4 tall
+  treeC: `${NK}/tree_oak.glb`, // wide low crown, 1.2 tall
+};
+
+/** The kit's cars already face +z (hood toward +z, cabin toward -z), so no turn is needed. */
+export const CAR_FORWARD_YAW = 0;
