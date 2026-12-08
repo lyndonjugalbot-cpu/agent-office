@@ -32,6 +32,13 @@ describe('bloom governor', () => {
     [g] = run(g, 60, 4200, t + 30000);
     expect(g.on).toBe(true);
   });
+  it('a hidden-tab gap after a low window does not switch bloom off', () => {
+    let [g, t] = run(newGovernor(), 40, 2100, 0);
+    expect(g.low).toBe(1);
+    g = tickGovernor(g, t + 30000, 30000, false);
+    expect(g.on).toBe(true);
+    expect(g.start).toBeNull();
+  });
   it('never turns back on', () => {
     let [g, t] = run(newGovernor(), 30, 4300, 0);
     [g] = run(g, 120, 10000, t);
