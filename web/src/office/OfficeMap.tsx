@@ -13,7 +13,7 @@ import { FIGURE_H, WALL_HIGH } from './iso';
 import { createLabelRegistry, Labels, positionLabels, stageLabels } from './Labels';
 import { layoutBuilding } from './layout';
 import { lookFor } from './look';
-import { newLookState, type LookState } from './lookState';
+import { lookReading, newLookState, type LookState } from './lookState';
 import { prefersReducedMotion } from './motion';
 import { Agents } from './scene/Agents';
 import { Effects } from './scene/Effects';
@@ -295,8 +295,9 @@ export function OfficeView() {
       return { x: r.left + s.x, y: r.top + s.y };
     };
     w.__agentOfficeStreet = () => ({ ...streetState.current });
+    w.__agentOfficeLook = () => lookReading(lookRef.current);
     return () => {
-      delete w.__agentOfficeStreet; delete w.__agentOfficeCamera; delete w.__agentOfficeWalkers; delete w.__agentOfficeFloorOf; delete w.__agentOfficeScreenPoint;
+      delete w.__agentOfficeStreet; delete w.__agentOfficeCamera; delete w.__agentOfficeWalkers; delete w.__agentOfficeFloorOf; delete w.__agentOfficeScreenPoint; delete w.__agentOfficeLook;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

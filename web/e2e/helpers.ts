@@ -113,3 +113,19 @@ export async function street(page: Page): Promise<StreetReading> {
     .not.toBeNull();
   return reading!;
 }
+
+export interface LookReading { loaded: boolean; fallback: boolean; bloom: boolean; storeys: number; bands: number[] }
+
+/** The office look's state from the dev hook (polls until the office is up). */
+export async function look(page: Page): Promise<LookReading> {
+  let reading: LookReading | null = null;
+  await expect
+    .poll(async () => {
+      reading = await page.evaluate(
+        () => (window as unknown as { __agentOfficeLook?: () => LookReading }).__agentOfficeLook?.() ?? null,
+      );
+      return reading;
+    }, { message: 'the look hook exists' })
+    .not.toBeNull();
+  return reading!;
+}
