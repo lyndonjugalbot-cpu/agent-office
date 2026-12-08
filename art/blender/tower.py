@@ -13,7 +13,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import (  # noqa: E402
-    DIMS, beam, box, cut, cylinder, export, material, out_dir, pyramid, quad, reset, rounded_box, rounded_ring, sphere,
+    DIMS, beam, box, cut, cylinder, export, glow_warm, material, out_dir, pyramid, quad, reset, rounded_box,
+    rounded_ring, sphere,
 )
 
 W, H, D = DIMS["storey"]["w"], DIMS["storey"]["h"], DIMS["storey"]["d"]
@@ -52,10 +53,6 @@ def frame():
 
 def recess():
     return material("recess", "#1a1830", roughness=0.9)
-
-
-def glow_warm():
-    return material("glow_warm", "#ffc27a", emission="#ffc27a", strength=4)
 
 
 def rooftop():

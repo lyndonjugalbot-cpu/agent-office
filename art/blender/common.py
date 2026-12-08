@@ -47,7 +47,7 @@ def tile(x, y, h=0.0):
     return Vector((x, -y, h))
 
 
-def _linear(hex_colour):
+def linear(hex_colour):
     """'#rrggbb' (sRGB) to linear RGB, which is what Blender and glTF colour factors hold."""
     h = hex_colour.lstrip("#")
     out = []
@@ -65,11 +65,11 @@ def material(name, colour, emission=None, strength=0, alpha=1, roughness=0.6, me
     mat = bpy.data.materials.new(name)
     mat.use_backface_culling = True  # exported as single-sided: every part is a closed solid or an outward-facing pane
     bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-    bsdf.inputs["Base Color"].default_value = (*_linear(colour), 1)
+    bsdf.inputs["Base Color"].default_value = (*linear(colour), 1)
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
     if emission:
-        bsdf.inputs["Emission Color"].default_value = (*_linear(emission), 1)
+        bsdf.inputs["Emission Color"].default_value = (*linear(emission), 1)
         bsdf.inputs["Emission Strength"].default_value = strength
     if alpha < 1:
         bsdf.inputs["Alpha"].default_value = alpha
@@ -77,7 +77,12 @@ def material(name, colour, emission=None, strength=0, alpha=1, roughness=0.6, me
     return mat
 
 
-def _object(name, bm, mat):
+def glow_warm():
+    """The warm light of lamps, wall lights and bollards. The app finds glowing parts by this name."""
+    return material("glow_warm", "#ffc27a", emission="#ffc27a", strength=4)
+
+
+def mesh_object(name, bm, mat):
     """Links a new object holding `bm`, with `mat` as its only material."""
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
@@ -88,7 +93,7 @@ def _object(name, bm, mat):
     return obj
 
 
-def _smooth_by_angle(bm):
+def smooth_by_angle(bm):
     """Smooth shading, with the edges where faces meet at more than SMOOTH_ANGLE kept sharp."""
     for f in bm.faces:
         f.smooth = True
@@ -109,13 +114,13 @@ def box(name, x0, y0, h0, x1, y1, h1, mat):
     """An axis-aligned box in app coordinates."""
     bm = bmesh.new()
     _cuboid(bm, x0, y0, h0, x1, y1, h1)
-    return _object(name, bm, mat)
+    return mesh_object(name, bm, mat)
 
 
-def rounded_box(name, x0, y0, h0, x1, y1, h1, r, mat):
+def rounded_box(name, x0, y0, h0, x1, y1, h1, r, mat, segments=4):
     """
-    A box whose four vertical edges are rounded with radius `r`: a 4-segment bevel modifier on those edges only. The
-    corners shade smooth; hardened normals keep the flat faces either side of them evenly lit.
+    A box whose four vertical edges are rounded with radius `r`: a bevel modifier of `segments` segments on those edges
+    only. The corners shade smooth; hardened normals keep the flat faces either side of them evenly lit.
     """
     bm = bmesh.new()
     _cuboid(bm, x0, y0, h0, x1, y1, h1)
@@ -127,21 +132,22 @@ def rounded_box(name, x0, y0, h0, x1, y1, h1, r, mat):
         a, b = e.verts
         if abs(a.co.x - b.co.x) < 1e-6 and abs(a.co.y - b.co.y) < 1e-6:
             e[weight] = 1.0
-    obj = _object(name, bm, mat)
+    obj = mesh_object(name, bm, mat)
     bevel = obj.modifiers.new("round", "BEVEL")
     bevel.width = r
-    bevel.segments = 4
+    bevel.segments = segments
     bevel.limit_method = "WEIGHT"
     bevel.affect = "EDGES"
     bevel.harden_normals = True
     return obj
 
 
-def rounded_ring(name, x0, y0, h0, x1, y1, h1, r, thickness, mat):
+def rounded_ring(name, x0, y0, h0, x1, y1, h1, r, thickness, mat, segments=4):
     """A wall `thickness` thick round the inside of a rounded footprint, like a roof's rim."""
-    ring = rounded_box(name, x0, y0, h0, x1, y1, h1, r, mat)
+    ring = rounded_box(name, x0, y0, h0, x1, y1, h1, r, mat, segments)
     t = thickness
-    hole = rounded_box(name + "_hole", x0 + t, y0 + t, h0 - 0.1, x1 - t, y1 - t, h1 + 0.1, max(r - t, 0.01), mat)
+    hole = rounded_box(name + "_hole", x0 + t, y0 + t, h0 - 0.1, x1 - t, y1 - t, h1 + 0.1, max(r - t, 0.01), mat,
+                       segments)
     cut([ring], [hole])
     return ring
 
@@ -180,7 +186,7 @@ def quad(name, corners, outward, mat):
     bm.normal_update()
     if face.normal.dot(tile(*outward)) < 0:
         face.normal_flip()
-    return _object(name, bm, mat)
+    return mesh_object(name, bm, mat)
 
 
 def cylinder(name, x, y, h0, h1, radius, mat, segments=16):
@@ -188,8 +194,8 @@ def cylinder(name, x, y, h0, h1, radius, mat, segments=16):
     bm = bmesh.new()
     bmesh.ops.create_cone(bm, cap_ends=True, segments=segments, radius1=radius, radius2=radius, depth=h1 - h0)
     bmesh.ops.translate(bm, verts=bm.verts, vec=tile(x, y, (h0 + h1) / 2))
-    _smooth_by_angle(bm)
-    return _object(name, bm, mat)
+    smooth_by_angle(bm)
+    return mesh_object(name, bm, mat)
 
 
 def sphere(name, x, y, h, radius, mat, squash=1.0):
@@ -198,8 +204,8 @@ def sphere(name, x, y, h, radius, mat, squash=1.0):
     bmesh.ops.create_icosphere(bm, subdivisions=2, radius=radius)
     for v in bm.verts:
         v.co = tile(x, y, h) + Vector((v.co.x, v.co.y, v.co.z * squash))
-    _smooth_by_angle(bm)
-    return _object(name, bm, mat)
+    smooth_by_angle(bm)
+    return mesh_object(name, bm, mat)
 
 
 def pyramid(name, x0, y0, x1, y1, h0, h1, mat):
@@ -211,7 +217,7 @@ def pyramid(name, x0, y0, x1, y1, h0, h1, mat):
         bm.faces.new((base[i], base[(i + 1) % 4], apex))
     bm.faces.new(base)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return _object(name, bm, mat)
+    return mesh_object(name, bm, mat)
 
 
 def beam(name, a, b, size, mat):
@@ -223,7 +229,7 @@ def beam(name, a, b, size, mat):
     turn = Vector((0, 0, 1)).rotation_difference(axis.normalized())
     for v in verts:
         v.co = turn @ Vector((v.co.x * size, v.co.y * size, v.co.z * axis.length)) + (pa + pb) / 2
-    return _object(name, bm, mat)
+    return mesh_object(name, bm, mat)
 
 
 def export(path):
@@ -235,7 +241,8 @@ def export(path):
         o.select_set(o in objs)
     bpy.context.view_layer.objects.active = objs[0]
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    bpy.ops.object.join()
+    if len(objs) > 1:
+        bpy.ops.object.join()
     obj = bpy.context.view_layer.objects.active
     obj.name = obj.data.name = os.path.splitext(os.path.basename(path))[0]
     bpy.ops.export_scene.gltf(
