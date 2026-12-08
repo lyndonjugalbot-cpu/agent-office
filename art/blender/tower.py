@@ -30,7 +30,7 @@ FRAME_IN, FRAME_OUT = 0.08, 0.02  # how far the frame reaches into the bay and s
 GLASS_PROUD = 0.005  # north and west glass sits just off the wall, which has no recess behind it
 DOOR_H, DOOR_SILL = 2.4, 0.02
 CANOPY_T = 0.15
-WALL_LIGHTS_X, WALL_LIGHT_H = (9.4, 12.6), 2.0
+WALL_LIGHTS_X, WALL_LIGHT_H = (9.55, 12.45), 2.0  # on the wall strips either side of the doors
 PLANTER_H = 0.5
 SLAB_H, RIM_H, RIM_T = 0.4, 0.3, 0.2
 
