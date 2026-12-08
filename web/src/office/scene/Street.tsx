@@ -572,7 +572,10 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
     setBaseLoaded(outcome === 'loaded');
   }, [lookRef]);
   const onProps = useCallback((outcome: Outcome) => { lookRef.current.settled.props = outcome; }, [lookRef]);
-  const onLamps = useCallback((outcome: Outcome) => setLampsFailed(outcome === 'failed'), []);
+  const onLamps = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.lamps = outcome;
+    setLampsFailed(outcome === 'failed');
+  }, [lookRef]);
 
   // Priority -0.5: after the Driver's -1 (which sets this frame's staging), whatever the mount order, and before the
   // kinds' 0, which read the frame worked out here. Negative, so R3F still renders on its own.

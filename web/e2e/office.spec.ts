@@ -1,6 +1,8 @@
 import type { Approval, StateSnapshot, Task } from '@agent-office/shared';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { createProject, enterFloor, enterFloorOf, floorOf, hire, look, setup, stopOwnTasks, street, waitUntilStill } from './helpers';
+import {
+  createProject, enterFloor, enterFloorOf, floorOf, hire, look, setup, stopOwnTasks, street, waitUntilStill, type LookReading,
+} from './helpers';
 
 const SLUG = 'engineering-frontend-developer';
 const HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
@@ -926,6 +928,42 @@ test.describe('the office look', () => {
         await approve();
       }
     });
+
+    test('entering a floor fades the street and the other storeys away', async ({ page }) => {
+      await setup(page);
+      await officeReady(page);
+      const id = await hire(page, SLUG);
+      const floor = await floorOf(page, id);
+      await expect(page.getByTestId(`floor-sign-${floor}`)).toBeVisible();
+      await expect.poll(async () => (await street(page)).opacity).toBe(1);
+      const target = await storeyOf(page, floor);
+      // Clicked inside the page, and read after every frame while the move runs. Each frame's staging comes from the
+      // time read at its start, so every frame between the click and the landing draws the other storeys strictly
+      // between 0 and 1. That holds for the first frame too, however long it stalls (the time is read before the
+      // render), so at least one reading falls inside, whatever the frame rate. Two polls a set time apart would not be
+      // sure to land inside the 600 ms move: the first frame inside a floor can take most of it.
+      const during = await page.evaluate(async (f) => {
+        const w = window as unknown as { __agentOfficeCamera: () => { moving: boolean }; __agentOfficeLook: () => LookReading };
+        (document.querySelector(`[data-testid="floor-sign-${f}"]`) as HTMLElement).click();
+        const readings: number[][] = [];
+        for (let i = 0; i < 1000; i++) {
+          await new Promise((r) => requestAnimationFrame(r));
+          if (!w.__agentOfficeCamera().moving) break;
+          readings.push([...w.__agentOfficeLook().shown]);
+        }
+        return readings;
+      }, floor);
+      expect(during.length).toBeGreaterThan(0);
+      expect(during.some((shown) => shown.some((alpha, i) => i !== target && alpha > 0 && alpha < 1))).toBe(true);
+      await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floor}:0`);
+      await waitUntilStill(page);
+      // Inside the floor the whole tower is hidden: at rest the staging draws every storey at 0, the one entered too
+      // (once landed it is no longer the move's target).
+      const storeys = (await look(page)).storeys;
+      await expect.poll(async () => (await look(page)).shown).toEqual(Array(storeys).fill(0));
+      // The street fades with the other storeys (the same staging drives both).
+      await expect.poll(async () => (await street(page)).opacity).toBe(0);
+    });
   });
 
   test('under Reduce Motion a waiting band holds at 1.6', async ({ page }) => {
@@ -947,6 +985,7 @@ test.describe('the office look', () => {
     await officeReady(page);
     await expect.poll(async () => (await look(page)).fallback).toBe(true);
     await expect.poll(async () => (await look(page)).loaded).toBe(true);
+    await expect.poll(async () => (await look(page)).settled.tower).toBe('failed');
     await expect(page.getByTestId('office-unavailable')).toHaveCount(0);
     await expect(page.getByTestId('floor-sign-lobby')).toBeVisible();
     // A floor can be entered and left.
@@ -970,6 +1009,8 @@ test.describe('the office look', () => {
     await officeReady(page);
     await expect.poll(async () => (await look(page)).fallback).toBe(true);
     await expect.poll(async () => (await look(page)).loaded).toBe(true);
+    await expect.poll(async () => (await look(page)).settled.windows).toBe('failed');
+    await expect.poll(async () => (await look(page)).settled.tower).toBe('loaded');
     await expect(page.getByTestId('floor-sign-lobby')).toHaveAttribute('data-windows', 'working');
     const id = await hire(page, SLUG);
     const floor = await floorOf(page, id);
@@ -991,18 +1032,6 @@ test.describe('the office look', () => {
     expect((await page.request.delete(`/api/team/${id}`, { headers: HEADERS })).ok()).toBeTruthy();
     await expect(page.getByTestId('floor-sign-game-development')).toHaveCount(0);
     await expect.poll(async () => (await look(page)).storeys).toBe(before);
-  });
-
-  test('entering a floor fades the street and the other storeys away', async ({ page }) => {
-    await setup(page);
-    await officeReady(page);
-    const id = await hire(page, SLUG);
-    await expect.poll(async () => (await street(page)).opacity).toBe(1);
-    // The street fades with the tower's other storeys (the same staging drives both), so its opacity stands for them.
-    await enterFloorOf(page, id);
-    await expect.poll(async () => (await street(page)).opacity).toBe(0);
-    expect(await camera(page)).toMatchObject({ moving: false, gliding: false });
-    expect((await street(page)).opacity).toBe(0);
   });
 
   test("the top bar's controls keep their accessible names", async ({ page }) => {

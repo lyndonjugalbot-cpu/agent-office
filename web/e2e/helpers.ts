@@ -114,7 +114,13 @@ export async function street(page: Page): Promise<StreetReading> {
   return reading!;
 }
 
-export interface LookReading { loaded: boolean; fallback: boolean; bloom: boolean; storeys: number; bands: number[] }
+export type LookKind = 'tower' | 'windows' | 'base' | 'props' | 'lamps';
+export interface LookReading {
+  loaded: boolean; fallback: boolean; bloom: boolean; storeys: number; bands: number[];
+  /** Each storey's drawn alpha. */
+  shown: number[];
+  settled: Record<LookKind, 'loading' | 'loaded' | 'failed'>;
+}
 
 /** The office look's state from the dev hook (polls until the office is up). */
 export async function look(page: Page): Promise<LookReading> {

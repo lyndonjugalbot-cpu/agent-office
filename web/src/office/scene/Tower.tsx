@@ -42,6 +42,8 @@ interface Shared {
   stagingRef: { current: Staging };
   hoveredRef: { current: number | null };
   target: number | null;
+  /** What the look has loaded, and each storey's drawn alpha and band glow, for the dev hook. */
+  lookRef: { current: LookState };
 }
 
 /** Storeys above the target rise by the staged `lift`. */
@@ -57,9 +59,14 @@ function stage(g: Group, y: number, alpha: number, shown: { current: number }): 
   }
 }
 
-/** This frame's staging for a storey: raised above the target, faded with the target or with the others. */
-function stageStorey(g: Group, index: number, target: number | null, s: Staging, shown: { current: number }): void {
-  stage(g, storeyBase(index) + raised(index, target, s), index === target ? s.target : s.others, shown);
+/**
+ * This frame's staging for a storey: raised above the target, faded with the target or with the others. Returns the
+ * alpha it is drawn at.
+ */
+function stageStorey(g: Group, index: number, target: number | null, s: Staging, shown: { current: number }): number {
+  const alpha = index === target ? s.target : s.others;
+  stage(g, storeyBase(index) + raised(index, target, s), alpha, shown);
+  return alpha;
 }
 
 /** This frame's staging for the whole tower: shown or not, dropped; and its roof, which sits on the top storey. */
@@ -110,7 +117,7 @@ const PICTURE_TINTS = byState((s) => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Today's drawing: the fallback.
 
-function Storey({ index, colour, state, windows, box, pane, stagingRef, hoveredRef, target }: Shared & {
+function Storey({ index, colour, state, windows, box, pane, stagingRef, hoveredRef, target, lookRef }: Shared & {
   index: number; colour: string; state: WindowState; windows: readonly TowerWindow[]; box: BoxGeometry; pane: PlaneGeometry;
 }): JSX.Element {
   const group = useRef<Group>(null);
@@ -125,7 +132,7 @@ function Storey({ index, colour, state, windows, box, pane, stagingRef, hoveredR
   useFrame(() => {
     const g = group.current;
     if (!g) return;
-    stageStorey(g, index, target, stagingRef.current, shown);
+    lookRef.current.shown[index] = stageStorey(g, index, target, stagingRef.current, shown);
     band.current?.color.set(hoveredRef.current === index ? bright : colour);
     const c = follow(fade, state, PANE_COLOURS[state], performance.now());
     glass.color.copy(c);
@@ -150,13 +157,13 @@ function Storey({ index, colour, state, windows, box, pane, stagingRef, hoveredR
   );
 }
 
-type PlainTowerProps = Shared & {
+export type TowerProps = Shared & {
   floors: readonly FloorMap[];
   /** One per floor. */
   windows: readonly WindowState[];
 };
 
-function PlainTower({ floors, windows, stagingRef, hoveredRef, target }: PlainTowerProps): JSX.Element {
+function PlainTower({ floors, windows, stagingRef, hoveredRef, target, lookRef }: TowerProps): JSX.Element {
   const box = useMemo(() => new BoxGeometry(1, 1, 1).translate(0, 0.5, 0), []);
   const pane = useMemo(() => new PlaneGeometry(WINDOW_W, WINDOW_H), []);
   useEffect(() => () => { box.dispose(); pane.dispose(); }, [box, pane]);
@@ -187,7 +194,8 @@ function PlainTower({ floors, windows, stagingRef, hoveredRef, target }: PlainTo
     <group ref={root}>
       {floors.map((f, i) => (
         <Storey key={f.id} index={i} colour={normaliseColour(f.color, FALLBACK_COLOUR)} state={windows[i] ?? 'idle'}
-          windows={byStorey[i]} box={box} pane={pane} stagingRef={stagingRef} hoveredRef={hoveredRef} target={target} />
+          windows={byStorey[i]} box={box} pane={pane} stagingRef={stagingRef} hoveredRef={hoveredRef} target={target}
+          lookRef={lookRef} />
       ))}
       <group ref={roof}>
         <mesh geometry={box} position={[CX, 0, CZ]} scale={[R.w, ROOF_H, R.h]} castShadow receiveShadow>
@@ -334,8 +342,7 @@ function FlatWindows({ storey, state, panes }: { storey: number; state: WindowSt
 }
 
 function LookStorey({ index, module, colour, state, panes, onWindows, lookRef, stagingRef, hoveredRef, target }: Shared & {
-  index: number; module: Module; colour: string; state: WindowState; panes: Panes;
-  onWindows: (outcome: Outcome) => void; lookRef: { current: LookState };
+  index: number; module: Module; colour: string; state: WindowState; panes: Panes; onWindows: (outcome: Outcome) => void;
 }): JSX.Element {
   const group = useRef<Group>(null);
   const own = useOwnModule(module.scene);
@@ -348,7 +355,7 @@ function LookStorey({ index, module, colour, state, panes, onWindows, lookRef, s
   useFrame(() => {
     const g = group.current;
     if (!g) return;
-    stageStorey(g, index, target, stagingRef.current, shown);
+    lookRef.current.shown[index] = stageStorey(g, index, target, stagingRef.current, shown);
     const now = performance.now();
     const glow = bandGlow(state, now, prefersReducedMotion()) * (hoveredRef.current === index ? BAND_HOVER : 1);
     if (own.band) {
@@ -406,17 +413,13 @@ function LookTower({ floors, windows, stagingRef, hoveredRef, target, lookRef }:
   );
 }
 
-export interface TowerProps extends PlainTowerProps {
-  /** What the look has loaded, and each storey's band glow, for the dev hook. */
-  lookRef: { current: LookState };
-}
-
 /** The look, with today's drawing while it loads and if it fails. */
 export function Tower(props: TowerProps): JSX.Element {
   const { floors, windows, stagingRef, hoveredRef, target, lookRef } = props;
   const look = lookRef.current;
   look.storeys = floors.length;
   if (look.bands.length > floors.length) look.bands.length = floors.length;
+  if (look.shown.length > floors.length) look.shown.length = floors.length;
   const onTower = useCallback((outcome: Outcome) => {
     const s = lookRef.current.settled;
     s.tower = outcome;
@@ -426,7 +429,8 @@ export function Tower(props: TowerProps): JSX.Element {
 
   return (
     <Kind name="tower" warning="The tower's modules failed to load; today's tower stands in:" onSettle={onTower}
-      fallback={<PlainTower floors={floors} windows={windows} stagingRef={stagingRef} hoveredRef={hoveredRef} target={target} />}>
+      fallback={<PlainTower floors={floors} windows={windows} stagingRef={stagingRef} hoveredRef={hoveredRef} target={target}
+        lookRef={lookRef} />}>
       <LookTower {...props} />
     </Kind>
   );
