@@ -11,7 +11,8 @@ export function TopBar() {
   const inFloor = useOffice((s) => s.place.kind === 'floor');
   const resetCamera = useOffice((s) => s.resetCamera);
   const working = snapshot.tasks.filter((t) => ACTIVE_STATUSES.includes(t.status)).length;
-  const pill = 'flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm backdrop-blur-md';
+  const base = 'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm backdrop-blur-md';
+  const pill = `${base} border-line bg-surface`;
   const btn = `${pill} hover:border-accent`;
   const icon = { size: 16, 'aria-hidden': true } as const;
 
@@ -20,7 +21,7 @@ export function TopBar() {
       {!inFloor && (
         <button
           data-testid="overview-button"
-          className={`${pill} border-accent bg-accent-strong shadow-[0_0_16px_rgba(139,92,246,0.55)]`}
+          className={`${base} border-accent bg-accent-strong shadow-[0_0_16px_rgba(139,92,246,0.55)]`}
           onClick={() => {
             setScreen('office');
             resetCamera();
@@ -37,7 +38,7 @@ export function TopBar() {
         aria-label="Project"
         value={selectedProjectId ?? ''}
         onChange={(e) => selectProject(e.target.value === '' ? null : Number(e.target.value))}
-        className="bg-transparent text-ink outline-none"
+        className="bg-transparent text-ink outline-none [color-scheme:dark] [&>option]:bg-night"
       >
         <option value="">No project</option>
         {snapshot.projects.map((p) => (
