@@ -6,7 +6,7 @@
  */
 import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
-import { Component, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, type JSX } from 'react';
 import {
   BoxGeometry, Color, Group, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3,
   type InstancedMesh, type Material,
@@ -22,6 +22,7 @@ import {
 import type { TileRect } from '../tiles';
 import type { Staging } from '../transition';
 import { pristineClone, setOpacity } from './Floor';
+import { Kind } from './Kind';
 
 const GRASS_COLOUR = '#a9c8a0';
 const ASPHALT_COLOUR = '#5b6370';
@@ -67,24 +68,6 @@ interface Frame { alpha: number; t: number; frozen: boolean; cars: readonly Move
 type FrameRef = { current: Frame };
 /** Whether each kind of mover is drawn (loaded and mounted), so the counts say what was drawn. */
 type LiveRef = { current: { cars: boolean; people: boolean } };
-
-/** Catches one kind's load failure: one warning, and that kind is left out. Never reports to the scene. */
-class Boundary extends Component<{ kind: string; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
-  }
-  componentDidCatch(error: unknown): void {
-    console.warn(`The street's ${this.props.kind} failed to load and are left out:`, error);
-  }
-  render(): ReactNode {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
-function Kind({ name, children }: { name: string; children: ReactNode }): JSX.Element {
-  return <Boundary kind={name}><Suspense fallback={null}>{children}</Suspense></Boundary>;
-}
 
 const inside = (r: TileRect, x: number, y: number): boolean => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 /** A prop stands on the pavement if it's on one, else on the grass. */
