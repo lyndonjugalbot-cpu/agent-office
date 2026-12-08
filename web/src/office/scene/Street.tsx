@@ -236,7 +236,7 @@ function LampModel({ path }: { path: string }): JSX.Element {
 // front toward +z (heading 0), so they are placed as they are, without the kit models' scaling.
 
 /** The meshes of a loaded look model, each with its place in the model baked into a copy of its geometry and its own materials. */
-function bakeLook(model: Model): Prepared {
+function bakeLook(model: Model, castShadow: boolean): Prepared {
   const root = model.scene;
   root.updateMatrixWorld(true);
   const rootInverse = root.matrixWorld.clone().invert();
@@ -246,7 +246,7 @@ function bakeLook(model: Model): Prepared {
     if (!m.isMesh) return;
     const geometry = m.geometry.clone().applyMatrix4(rootInverse.clone().multiply(m.matrixWorld));
     const copy = new Mesh(geometry, m.material);
-    copy.castShadow = true;
+    copy.castShadow = castShadow;
     copy.receiveShadow = true;
     meshes.push(copy);
   });
@@ -269,8 +269,8 @@ function ownLook(meshes: readonly Mesh[]): void {
   for (const m of meshes) m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
 }
 
-function useBakedLook(model: Model): Prepared {
-  const prepared = useMemo(() => bakeLook(model), [model]);
+function useBakedLook(model: Model, castShadow = true): Prepared {
+  const prepared = useMemo(() => bakeLook(model, castShadow), [model, castShadow]);
   useEffect(() => () => {
     const mats = new Set<Material>();
     for (const m of prepared.meshes) {
@@ -285,7 +285,8 @@ function useBakedLook(model: Model): Prepared {
 /** The base stands with its top at the grass, under the roads and their markings (its own top is the grass). */
 function Base(): JSX.Element {
   const model = useGLTF(LOOK.base) as unknown as Model;
-  const base = useBakedLook(model);
+  // The ground under the roads receives shadows but casts none: a 70 x 70 caster just under the road layers risks acne.
+  const base = useBakedLook(model, false);
   return <group position-y={GRASS_Y}>{base.meshes.map((m) => <primitive key={m.uuid} object={m} />)}</group>;
 }
 

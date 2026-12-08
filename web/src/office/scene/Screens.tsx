@@ -14,7 +14,7 @@ function Panel({ at, offset, geometry, visual }: {
   return (
     <group position={[at.x, 0, at.y]} rotation={[0, at.yaw, 0]}>
       <mesh position={offset} geometry={geometry}>
-        <meshStandardMaterial color={colour} emissive={colour} emissiveIntensity={state === 'on' ? 1 : 0.4} />
+        <meshStandardMaterial color={colour} emissive={colour} emissiveIntensity={state === 'on' ? 1 : 0.4} toneMapped={false} />
       </mesh>
     </group>
   );

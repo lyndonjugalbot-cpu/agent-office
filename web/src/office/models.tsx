@@ -6,6 +6,7 @@ import { useGLTF } from '@react-three/drei';
 import { useEffect, useMemo, type JSX } from 'react';
 import {
   AnimationClip, AnimationMixer, Box3, Group, Matrix4, Mesh, MeshBasicMaterial, RingGeometry, Vector3,
+  type MeshStandardMaterial,
   type Skeleton, type SkinnedMesh,
   type AnimationAction, type BufferGeometry, type Material, type Object3D,
 } from 'three';
@@ -122,6 +123,7 @@ export function cloneCharacter(models: OfficeModels, path: string, colour: strin
   body.scale.setScalar(height > 0 ? FIGURE_H / height : 1);
   const owned: Array<Material | BufferGeometry> = [];
   const tinted = new Map<Material, Material>();
+  let clothes = 0;
   const skeletons: Skeleton[] = [];
   body.traverse((o) => {
     if ((o as SkinnedMesh).isSkinnedMesh) skeletons.push((o as SkinnedMesh).skeleton);
@@ -129,13 +131,21 @@ export function cloneCharacter(models: OfficeModels, path: string, colour: strin
     if (!m.isMesh) return;
     m.castShadow = true;
     m.frustumCulled = false; // animated: the bind-pose bounds don't follow the clip
-    if (!CLOTHES_MATERIAL) return;
+    // Each material is this rig's own copy: lightly self-lit by its own texture, so figures read at dusk.
     const tint = (mat: Material): Material => {
-      if (mat.name !== CLOTHES_MATERIAL || !('color' in mat)) return mat;
       let t = tinted.get(mat);
       if (!t) {
         t = mat.clone();
-        (t as Material & { color: { set: (c: string) => void } }).color.set(colour);
+        if (CLOTHES_MATERIAL && mat.name === CLOTHES_MATERIAL && 'color' in t) {
+          (t as Material & { color: { set: (c: string) => void } }).color.set(colour);
+          clothes++;
+        }
+        const lit = t as MeshStandardMaterial;
+        if (lit.isMeshStandardMaterial) {
+          lit.emissiveMap = lit.map;
+          lit.emissive.set('#ffffff');
+          lit.emissiveIntensity = 0.15;
+        }
         tinted.set(mat, t);
         owned.push(t);
       }
@@ -147,7 +157,7 @@ export function cloneCharacter(models: OfficeModels, path: string, colour: strin
   const root = new Group();
   root.add(body);
   let ring: Mesh | null = null;
-  if (tinted.size === 0) {
+  if (clothes === 0) {
     const geometry = new RingGeometry(RING_INNER, RING_OUTER, 32).rotateX(-Math.PI / 2);
     const material = new MeshBasicMaterial({ color: colour });
     ring = new Mesh(geometry, material);

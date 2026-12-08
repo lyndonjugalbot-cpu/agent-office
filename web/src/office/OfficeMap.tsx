@@ -18,6 +18,7 @@ import { prefersReducedMotion } from './motion';
 import { Agents } from './scene/Agents';
 import { Driver, Ready, SceneBoundary, webglAvailable } from './scene/Driver';
 import { Floor } from './scene/Floor';
+import { Backdrop } from './scene/Backdrop';
 import { Lights } from './scene/Lights';
 import { floorParts } from './scene/parts';
 import { Screens } from './scene/Screens';
@@ -324,11 +325,13 @@ export function OfficeView() {
           <div className="absolute inset-0">
             <SceneBoundary onError={onError}>
               <Canvas orthographic dpr={[1, 2]} shadows="percentage" frameloop={visible ? 'always' : 'never'} camera={{ near: 1, far: 1000 }}>
+                <Backdrop />
                 <Driver step={step} />
                 <SceneBoundary onError={onError}>
                   <Suspense fallback={null}>
                     <Lights width={towerShown ? SHADOW_BOX.w : FLOOR_W} depth={towerShown ? SHADOW_BOX.d : FLOOR_D}
-                      height={towerShown ? towerHeight(floors.length) : WALL_HIGH} />
+                      height={towerShown ? towerHeight(floors.length) : WALL_HIGH}
+                      mode={towerShown ? 'building' : 'floor'} />
                     <Tower floors={floors} windows={windows} stagingRef={stagingRef} hoveredRef={hoveredRef}
                       target={stage?.storey ?? null} lookRef={lookRef} />
                     <Floor parts={parts} stagingRef={stagingRef}>
