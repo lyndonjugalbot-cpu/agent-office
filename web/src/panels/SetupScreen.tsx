@@ -31,9 +31,9 @@ export function SetupScreen() {
 
   return (
     <main className="flex h-full items-center justify-center p-6">
-      <form onSubmit={save} className="w-full max-w-md space-y-4 rounded-lg bg-slate-800 p-6 shadow-lg">
+      <form onSubmit={save} className="w-full max-w-md space-y-4 rounded-xl border border-line bg-surface p-6 shadow-lg backdrop-blur-md">
         <h1 className="text-xl font-semibold">{rejected ? 'API key needed' : 'Welcome to Agent Office'}</h1>
-        <p data-testid="setup-message" className="text-sm text-slate-300">
+        <p data-testid="setup-message" className="text-sm text-ink">
           {rejected
             ? 'Your API key was rejected. Enter a new one to continue.'
             : 'Paste your Anthropic API key to get started. It is stored on this computer only and is never shown again.'}
@@ -45,14 +45,14 @@ export function SetupScreen() {
           value={key}
           onChange={(e) => setKey(e.target.value)}
           placeholder="API key"
-          className="w-full rounded bg-slate-900 px-3 py-2 text-sm outline-none ring-1 ring-slate-600 focus:ring-sky-500"
+          className="w-full rounded-lg bg-night-2 px-3 py-2 text-sm outline-none ring-1 ring-line focus-visible:ring-2 focus-visible:ring-accent"
         />
-        {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <button
           data-testid="setup-save"
           type="submit"
           disabled={saving || key.trim() === ''}
-          className="rounded bg-sky-600 px-4 py-2 text-sm font-medium disabled:opacity-50"
+          className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 text-sm font-medium disabled:opacity-50"
         >
           Save
         </button>

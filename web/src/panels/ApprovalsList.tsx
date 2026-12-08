@@ -24,16 +24,16 @@ export function ApprovalsList() {
       <div className="mx-auto max-w-xl space-y-3 text-sm">
         <div className="flex items-center">
           <h1 className="text-lg font-semibold">Waiting for you</h1>
-          <button className="ml-auto text-slate-400 hover:text-white" onClick={() => setScreen('office')}>Close</button>
+          <button className="ml-auto text-muted hover:text-ink" onClick={() => setScreen('office')}>Close</button>
         </div>
         <div data-testid="approvals-list" className="space-y-3">
-          {cards.length === 0 && <p className="text-slate-400">Nothing is waiting for you.</p>}
+          {cards.length === 0 && <p className="text-muted">Nothing is waiting for you.</p>}
           {cards.map(({ approval: a, decided }) => {
             const task = snapshot.tasks.find((t) => t.id === a.taskId);
             const agent = task && snapshot.team.find((m) => m.id === task.agentId);
             return (
               <div key={a.id} className="space-y-1">
-                <p className="text-xs text-slate-400">{agent ? `${agent.emoji} ${agent.nickname}` : 'An agent'}{task ? ` · ${task.instructions.slice(0, 60)}` : ''}</p>
+                <p className="text-xs text-muted">{agent ? `${agent.emoji} ${agent.nickname}` : 'An agent'}{task ? ` · ${task.instructions.slice(0, 60)}` : ''}</p>
                 <ApprovalCard approval={a} decided={decided} />
               </div>
             );

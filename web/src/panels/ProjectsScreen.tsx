@@ -7,7 +7,7 @@ import { FolderBrowser } from './FolderBrowser';
 import { editProjectBody } from './projectBody';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
-const field = 'mt-1 w-full rounded bg-slate-800 px-2 py-1';
+const field = 'mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1';
 
 /** Create (no `project`) or edit a project: name, brief and folder (chosen with the folder browser). */
 function ProjectForm({ project, onDone }: { project?: Project; onDone: () => void }) {
@@ -34,7 +34,7 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
   };
 
   return (
-    <form data-testid={project ? `project-edit-form-${project.id}` : 'project-form'} onSubmit={save} className="space-y-3 rounded border border-slate-700 p-3">
+    <form data-testid={project ? `project-edit-form-${project.id}` : 'project-form'} onSubmit={save} className="space-y-3 rounded-xl border border-line p-3 backdrop-blur-md">
       <label className="block">Name
         <input data-testid="project-name" required value={name} onChange={(e) => setName(e.target.value)} className={field} />
       </label>
@@ -44,18 +44,18 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
       <div>
         <p>Folder</p>
         {folder ? (
-          <p data-testid="folder-chosen" className="break-all text-slate-300">
-            {folder} <button type="button" data-testid="folder-change" className="ml-2 text-xs text-sky-400" onClick={() => setFolder(null)}>Change</button>
+          <p data-testid="folder-chosen" className="break-all text-ink">
+            {folder} <button type="button" data-testid="folder-change" className="ml-2 text-xs text-accent" onClick={() => setFolder(null)}>Change</button>
           </p>
         ) : (
           <FolderBrowser onChoose={setFolder} />
         )}
       </div>
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-danger">{error}</p>}
       <div className="flex gap-2">
         <button data-testid="project-save" type="submit" disabled={busy || !folder || !name.trim()}
-          className="rounded bg-sky-600 px-4 py-2 font-medium disabled:opacity-50">Save</button>
-        <button type="button" className="rounded bg-slate-700 px-4 py-2" onClick={onDone}>Cancel</button>
+          className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium disabled:opacity-50">Save</button>
+        <button type="button" className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2" onClick={onDone}>Cancel</button>
       </div>
     </form>
   );
@@ -78,23 +78,23 @@ function ProjectRow({ project }: { project: Project }) {
   };
   if (editing) return <li><ProjectForm project={project} onDone={() => setEditing(false)} /></li>;
   return (
-    <li data-testid={`project-row-${project.id}`} className="space-y-1 rounded bg-slate-900 p-3">
+    <li data-testid={`project-row-${project.id}`} className="space-y-1 rounded-xl border border-line bg-night-2 p-3 backdrop-blur-md">
       <div className="flex items-center">
         <p className="flex-1 font-medium">{project.name}</p>
-        <button data-testid={`project-edit-${project.id}`} className="rounded bg-slate-700 px-2 py-1 text-xs hover:bg-slate-600"
+        <button data-testid={`project-edit-${project.id}`} className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs hover:border-accent"
           onClick={() => setEditing(true)}>{project.folderExists ? 'Edit' : 'Relink folder'}</button>
       </div>
-      <p className="break-all text-xs text-slate-400">{project.folderPath}</p>
-      {project.brief && <p className="text-xs text-slate-300">{project.brief}</p>}
-      {!project.folderExists && <p data-testid="folder-missing" className="text-xs text-red-400">Folder not found. Relink it to keep working here.</p>}
+      <p className="break-all text-xs text-muted">{project.folderPath}</p>
+      {project.brief && <p className="text-xs text-ink">{project.brief}</p>}
+      {!project.folderExists && <p data-testid="folder-missing" className="text-xs text-danger">Folder not found. Relink it to keep working here.</p>}
       {project.folderExists && !project.hasGit && (
-        <div className="flex items-center gap-2 text-xs text-amber-400">
+        <div className="flex items-center gap-2 text-xs text-warn">
           <span data-testid="git-warning">Agents' changes can't be undone.</span>
-          <button data-testid="git-init" disabled={busy} className="rounded bg-slate-700 px-2 py-1 disabled:opacity-50"
+          <button data-testid="git-init" disabled={busy} className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 disabled:opacity-50"
             onClick={() => void gitInit()}>Set up git</button>
         </div>
       )}
-      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     </li>
   );
 }
@@ -111,14 +111,14 @@ export function ProjectsScreen() {
       <div className="mx-auto max-w-xl space-y-4 text-sm">
         <div className="flex items-center">
           <h1 className="text-lg font-semibold">Projects</h1>
-          <button className="ml-auto text-slate-400 hover:text-white" onClick={() => setScreen('office')}>Close</button>
+          <button className="ml-auto text-muted hover:text-ink" onClick={() => setScreen('office')}>Close</button>
         </div>
-        {snapshot.projects.length === 0 && !adding && <p className="text-slate-400">No projects yet. A project is a folder your team works in.</p>}
+        {snapshot.projects.length === 0 && !adding && <p className="text-muted">No projects yet. A project is a folder your team works in.</p>}
         <ul className="space-y-2">{snapshot.projects.map((p) => <ProjectRow key={p.id} project={p} />)}</ul>
         {adding ? (
           <ProjectForm onDone={() => setAdding(false)} />
         ) : (
-          <button data-testid="project-new" className="rounded bg-sky-600 px-4 py-2 font-medium" onClick={() => setAdding(true)}>New project</button>
+          <button data-testid="project-new" className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium" onClick={() => setAdding(true)}>New project</button>
         )}
       </div>
     </div>

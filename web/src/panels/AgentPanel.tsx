@@ -34,19 +34,19 @@ function Panel({ agentId }: { agentId: number }) {
   };
 
   return (
-    <section data-testid="agent-panel" className="flex w-full max-w-md flex-col self-stretch overflow-hidden border-l border-slate-800 bg-slate-950 md:ml-auto">
+    <section data-testid="agent-panel" className="flex w-full max-w-md flex-col self-stretch overflow-hidden border-l border-line bg-night-2 backdrop-blur-md md:ml-auto">
       <header className="flex items-center gap-2 p-3">
         <span style={{ color: agent.color }}>{agent.emoji}</span>
         <h2 className="min-w-0 flex-1 truncate font-semibold">{agent.nickname}</h2>
-        <button aria-label="Close panel" className="text-slate-400 hover:text-white" onClick={() => selectAgent(null)}>✕</button>
+        <button aria-label="Close panel" className="text-muted hover:text-ink" onClick={() => selectAgent(null)}>✕</button>
       </header>
       <nav className="flex gap-1 px-3">
         {TABS.map(([t, label]) => (
           <button key={t} data-testid={`tab-${t}`} aria-pressed={tab === t} onClick={() => setTab(t)}
-            className={`rounded-t px-3 py-1 text-sm ${tab === t ? 'bg-slate-800' : 'text-slate-400 hover:text-white'}`}>{label}</button>
+            className={`rounded-t-lg px-3 py-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent ${tab === t ? 'bg-surface' : 'text-muted hover:text-ink'}`}>{label}</button>
         ))}
       </nav>
-      <div className="flex-1 overflow-y-auto bg-slate-800/40 p-3">
+      <div className="flex-1 overflow-y-auto bg-surface p-3">
         {tab === 'task' && <TaskTab agent={agent} onCreated={open} />}
         {tab === 'activity' && <ActivityTab taskId={taskId} />}
         {tab === 'history' && <HistoryTab agentId={agentId} onPick={open} />}

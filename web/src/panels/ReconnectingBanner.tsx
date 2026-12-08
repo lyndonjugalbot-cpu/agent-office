@@ -8,7 +8,7 @@ export function ReconnectingBanner() {
     <div
       data-testid="reconnecting-banner"
       role="status"
-      className="fixed inset-x-0 top-0 z-50 bg-amber-500 px-4 py-1 text-center text-sm font-medium text-black"
+      className="fixed inset-x-0 top-0 z-50 bg-warn px-4 py-1 text-center text-sm font-medium text-night"
     >
       Reconnecting…
     </div>

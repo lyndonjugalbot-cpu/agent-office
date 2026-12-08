@@ -46,13 +46,13 @@ export function SettingsPanel() {
     }
   };
 
-  const field = 'mt-1 w-full rounded bg-slate-800 px-2 py-1';
+  const field = 'mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1';
   return (
     <div className="flex-1 overflow-y-auto p-4">
       <div className="mx-auto max-w-md space-y-6 text-sm">
         <div className="flex items-center">
           <h1 className="text-lg font-semibold">Settings</h1>
-          <button className="ml-auto text-slate-400 hover:text-white" onClick={() => setScreen('office')}>Close</button>
+          <button className="ml-auto text-muted hover:text-ink" onClick={() => setScreen('office')}>Close</button>
         </div>
         <form onSubmit={save} className="space-y-3">
           <label className="block">Replace API key
@@ -70,18 +70,18 @@ export function SettingsPanel() {
               ))}
             </select>
           </label>
-          {error && <p role="alert" className="text-red-400">{error}</p>}
-          {saved && <p data-testid="settings-saved" className="text-emerald-400">Saved</p>}
-          <button data-testid="settings-save" type="submit" className="rounded bg-sky-600 px-4 py-2 font-medium">Save</button>
+          {error && <p role="alert" className="text-danger">{error}</p>}
+          {saved && <p data-testid="settings-saved" className="text-money">Saved</p>}
+          <button data-testid="settings-save" type="submit" className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium">Save</button>
         </form>
-        <div className="space-y-2 border-t border-slate-700 pt-4">
+        <div className="space-y-2 border-t border-line pt-4">
           <button data-testid="roster-update" disabled={rosterBusy} onClick={() => void updateRoster()}
-            className="rounded bg-slate-700 px-4 py-2 disabled:opacity-50">
+            className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50">
             {rosterBusy ? 'Updating…' : 'Update roster'}
           </button>
-          {rosterError && <p role="alert" className="text-red-400">{rosterError}</p>}
+          {rosterError && <p role="alert" className="text-danger">{rosterError}</p>}
           {rosterResult && (
-            <p data-testid="roster-status" className="text-slate-300">
+            <p data-testid="roster-status" className="text-ink">
               {rosterResult.available ? 'Roster is available' : 'Roster is unavailable'}
               {rosterResult.updatedAt ? `, updated ${rosterResult.updatedAt}` : ''}
               {rosterResult.error ? `: ${rosterResult.error}` : ''}

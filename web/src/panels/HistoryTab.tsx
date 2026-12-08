@@ -35,16 +35,16 @@ export function HistoryTab({ agentId, onPick }: { agentId: number; onPick: (task
     return [...byId.values()].sort((a, b) => b.id - a.id);
   }, [fetched, live, agentId]);
 
-  if (error && mine.length === 0) return <p role="alert" className="text-sm text-red-400">{error}</p>;
-  if (mine.length === 0) return <p className="text-sm text-slate-400">No tasks yet.</p>;
+  if (error && mine.length === 0) return <p role="alert" className="text-sm text-danger">{error}</p>;
+  if (mine.length === 0) return <p className="text-sm text-muted">No tasks yet.</p>;
   return (
     <ul className="space-y-1 text-sm">
       {mine.map((t) => (
         <li key={t.id}>
-          <button data-testid={`history-task-${t.id}`} className="flex w-full items-center gap-2 rounded bg-slate-900 px-2 py-1 text-left hover:bg-slate-800"
+          <button data-testid={`history-task-${t.id}`} className="flex w-full items-center gap-2 rounded-lg bg-night-2 px-2 py-1 text-left hover:bg-surface"
             onClick={() => onPick(t.id)}>
             <span className="min-w-0 flex-1 truncate">{t.instructions}</span>
-            <span className="text-xs text-slate-400">{statusLabel(t.status)} · ${t.costUsd.toFixed(2)}</span>
+            <span className="text-xs text-muted">{statusLabel(t.status)} · ${t.costUsd.toFixed(2)}</span>
           </button>
         </li>
       ))}
