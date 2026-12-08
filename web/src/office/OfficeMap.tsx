@@ -329,7 +329,7 @@ export function OfficeView() {
         <>
           <div className="absolute inset-0">
             <SceneBoundary onError={onError}>
-              <Canvas orthographic dpr={[1, 2]} shadows="percentage" frameloop={visible ? 'always' : 'never'} camera={{ near: 1, far: 1000 }}>
+              <Canvas orthographic flat dpr={[1, 2]} shadows="percentage" frameloop={visible ? 'always' : 'never'} camera={{ near: 1, far: 1000 }}>
                 <Backdrop />
                 <Driver step={step} />
                 <SceneBoundary onError={onError}>
