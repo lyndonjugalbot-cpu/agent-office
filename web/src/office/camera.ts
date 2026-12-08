@@ -122,6 +122,7 @@ export function zoomAt(cam: Cam, view: View, at: ScreenPt, dir: 1 | -1, size: Ma
 
 /** `dx`, `dy` are a screen drag delta: dragging the content right moves the centre left. */
 export function panBy(cam: Cam, dx: number, dy: number, _view: View, size: MapSize, covered = 0): Cam {
+  if (dx === 0 && dy === 0) return clampCam(cam, size, covered); // no round trip, so no float noise
   const c = centreOf(cam);
   return clampCam(camAt({ x: c.x - dx / cam.zoom, y: c.y - dy / cam.zoom }, cam.zoom, cam.turn), size, covered);
 }
