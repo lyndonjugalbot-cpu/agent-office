@@ -31,7 +31,7 @@ export function TopBar() {
           Overview
         </button>
       )}
-      <span className={`${pill} relative`}>
+      <span className={`${pill} relative focus-within:ring-2 focus-within:ring-accent`}>
       <Layers {...icon} />
       <select
         data-testid="topbar-project"
