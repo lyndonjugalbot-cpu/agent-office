@@ -1,5 +1,6 @@
-/** Test helpers that read a binary glTF (.glb) file's JSON chunk. */
-import { readFileSync } from 'node:fs';
+/** Test helpers that read a binary glTF (.glb) file's JSON chunk, a PNG's size and a folder's size. */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 
 export interface GltfJson {
   accessors?: { min?: number[]; max?: number[] }[];
@@ -36,4 +37,19 @@ export function boundsOf(json: GltfJson): { min: [number, number, number]; max: 
 
 export function materialNames(json: GltfJson): string[] {
   return (json.materials ?? []).map((m) => m.name ?? '');
+}
+
+/** A PNG's width and height: the IHDR chunk, which a PNG always holds first, has them at bytes 16-23. */
+export function pngSize(path: string): { w: number; h: number } {
+  const b = readFileSync(path);
+  if (b.toString('ascii', 12, 16) !== 'IHDR') throw new Error(`${path} is not a PNG`);
+  return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+}
+
+/** The total size in bytes of every file in a folder and its subfolders. */
+export function folderBytes(dir: string): number {
+  return readdirSync(dir, { withFileTypes: true }).reduce((sum, e) => {
+    const p = join(dir, e.name);
+    return sum + (e.isDirectory() ? folderBytes(p) : statSync(p).size);
+  }, 0);
 }

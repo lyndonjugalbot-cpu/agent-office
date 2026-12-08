@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { boundsOf, materialNames, readGlb } from './glb';
+import { boundsOf, folderBytes, materialNames, pngSize, readGlb } from './glb';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const LOOK = (f: string): string => join(WEB, 'public', 'assets', 'office-look', f);
@@ -31,8 +31,29 @@ describe('the tower modules', () => {
     ['lobby.glb', ['wall', 'band', 'glass', 'frame', 'recess', 'glow_warm']],
     ['roof.glb', ['rooftop', 'glow_warm', 'skylight_glass']],
   ])('%s names its parts', (f, names) => expect(materialNames(readGlb(LOOK(f)))).toEqual(expect.arrayContaining(names)));
-  // The bounds above are only the model's true extent if no node moves, turns or scales its mesh.
-  it.each(['storey.glb', 'lobby.glb', 'roof.glb'])('%s has every transform applied', (f) => {
+});
+
+describe('the base, street props and window pictures', () => {
+  it('base.glb is the rounded ground slab', () => { const b = boundsOf(readGlb(LOOK('base.glb')));
+    expect(near(b.min, [-24, -1.2, -24])).toBe(true); expect(near(b.max, [46, 0, 46])).toBe(true);
+    expect(materialNames(readGlb(LOOK('base.glb')))).toEqual(expect.arrayContaining(['grass', 'base_side', 'glow_edge'])); });
+  it.each([['bench.glb', 0.8], ['bollard.glb', 0.7], ['lamp.glb', 2.6], ['hedge.glb', 0.7], ['flower-bed-round.glb', 0.5],
+           ['flower-bed-long.glb', 0.5], ['rock-a.glb', 0.6], ['rock-b.glb', 0.6]])('%s stands on the ground, %d tall', (f, h) => {
+    const b = boundsOf(readGlb(LOOK(f))); expect(b.min[1]).toBeCloseTo(0, 2); expect(b.max[1]).toBeCloseTo(h, 1); });
+  it('crossing.glb is flat paint 6 x 2', () => { const b = boundsOf(readGlb(LOOK('crossing.glb')));
+    expect(b.max[1]).toBeLessThanOrEqual(0.01); expect(near([b.min[0], b.max[0], b.min[2], b.max[2]], [-3, 3, -1, 1])).toBe(true); });
+  it('lamp and bollard glow', () => ['lamp.glb', 'bollard.glb'].forEach((f) => expect(materialNames(readGlb(LOOK(f)))).toContain('glow_warm')));
+  it.each(['office-a', 'office-b', 'office-c', 'office-d', 'reception-a', 'reception-b'])('%s.png is 512 x 384', (n) =>
+    expect(pngSize(LOOK(`${n}.png`))).toEqual({ w: 512, h: 384 }));
+  it('the folder is at most 3 MB', () => expect(folderBytes(LOOK(''))).toBeLessThanOrEqual(3 * 1024 * 1024));
+});
+
+describe('every model', () => {
+  // The bounds above are only a model's true extent if no node moves, turns or scales its mesh.
+  it.each([
+    'storey.glb', 'lobby.glb', 'roof.glb', 'base.glb', 'bench.glb', 'bollard.glb', 'flower-bed-round.glb', 'flower-bed-long.glb',
+    'hedge.glb', 'rock-a.glb', 'rock-b.glb', 'lamp.glb', 'crossing.glb',
+  ])('%s has every transform applied', (f) => {
     for (const n of readGlb(LOOK(f)).nodes ?? []) {
       expect(n.translation ?? [0, 0, 0], n.name).toEqual([0, 0, 0]);
       expect(n.rotation ?? [0, 0, 0, 1], n.name).toEqual([0, 0, 0, 1]);
