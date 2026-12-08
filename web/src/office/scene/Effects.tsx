@@ -22,7 +22,9 @@ function Governed({ lookRef, movingRef, onOff }: {
     if (!governor.current.on) onOff();
   });
   return (
-    <EffectComposer>
+    // No MSAA on the composer's target (its default is 8 samples): at half resolution the glow needs none, and it
+    // made the first frame inside a floor stall much longer.
+    <EffectComposer multisampling={0}>
       <Bloom luminanceThreshold={BLOOM.threshold} intensity={BLOOM.intensity} mipmapBlur resolutionScale={0.5} />
     </EffectComposer>
   );
