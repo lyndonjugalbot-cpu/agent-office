@@ -42,7 +42,7 @@ export function App() {
     <>
       <ReconnectingBanner />
       {!snapshot ? (
-        <p className="p-6 text-slate-400">
+        <p className="p-6 text-muted">
           {loadFailed ? "Can't reach Agent Office. Is the server running?" : 'Loading…'}
         </p>
       ) : !snapshot.settings.apiKeySet ? (
@@ -60,7 +60,7 @@ export function App() {
                   <AgentPanel />
                 </div>
               ) : (
-                <div className="absolute inset-0 z-10 flex bg-[#0f1115]">
+                <div className="absolute inset-0 z-10 flex bg-night">
                   {screen === 'hiring' ? (
                     <HiringScreen />
                   ) : screen === 'projects' ? (

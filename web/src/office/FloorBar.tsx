@@ -1,3 +1,4 @@
+import { Building2, ChevronDown, ChevronUp, RotateCcw, RotateCw } from 'lucide-react';
 import { useEffect } from 'react';
 import { useOffice } from '../state/store';
 import type { FloorMap } from './layout';
@@ -31,7 +32,8 @@ export function floorTitle(floor: FloorMap): string {
   return `${floor.number === 0 ? 'G' : floor.number} · ${floor.label}`;
 }
 
-const btn = 'rounded bg-slate-700 px-2 py-1 text-sm hover:bg-slate-600 disabled:opacity-40 disabled:hover:bg-slate-700';
+const btn = 'flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm backdrop-blur-md hover:border-accent disabled:opacity-40 disabled:hover:border-line';
+const icon = { size: 16, 'aria-hidden': true } as const;
 
 /** Over the map, top left: where you are, back to the building, rotate, and floor up/down (Q, E and Escape work too). */
 export function FloorBar({ floor, isTop, onBuilding, onTurn, onFloor }: {
@@ -57,13 +59,13 @@ export function FloorBar({ floor, isTop, onBuilding, onTurn, onFloor }: {
   }, [screen, onBuilding, onTurn]);
 
   return (
-    <div data-testid="floor-bar" className="absolute left-3 top-3 z-[100000] flex items-center gap-2 rounded bg-slate-900/90 px-2 py-1 text-sm">
-      <button data-testid="floor-building" className={btn} onClick={onBuilding}>Building</button>
-      <span className="px-1 font-medium">{floorTitle(floor)}</span>
-      <button data-testid="floor-rotate-left" aria-label="Rotate left" className={btn} onClick={() => onTurn(-1)}>⟲</button>
-      <button data-testid="floor-rotate-right" aria-label="Rotate right" className={btn} onClick={() => onTurn(1)}>⟳</button>
-      <button data-testid="floor-up" aria-label="Floor up" className={btn} disabled={isTop} onClick={() => onFloor(1)}>▲</button>
-      <button data-testid="floor-down" aria-label="Floor down" className={btn} disabled={floor.kind === 'lobby'} onClick={() => onFloor(-1)}>▼</button>
+    <div data-testid="floor-bar" className="absolute left-3 top-3 z-[100000] flex items-center gap-2 text-sm">
+      <button data-testid="floor-building" className={btn} onClick={onBuilding}><Building2 {...icon} />Building</button>
+      <span className="rounded-full border border-line bg-surface px-3 py-1.5 font-medium backdrop-blur-md">{floorTitle(floor)}</span>
+      <button data-testid="floor-rotate-left" aria-label="Rotate left" className={btn} onClick={() => onTurn(-1)}><RotateCcw {...icon} /></button>
+      <button data-testid="floor-rotate-right" aria-label="Rotate right" className={btn} onClick={() => onTurn(1)}><RotateCw {...icon} /></button>
+      <button data-testid="floor-up" aria-label="Floor up" className={btn} disabled={isTop} onClick={() => onFloor(1)}><ChevronUp {...icon} /></button>
+      <button data-testid="floor-down" aria-label="Floor down" className={btn} disabled={floor.kind === 'lobby'} onClick={() => onFloor(-1)}><ChevronDown {...icon} /></button>
     </div>
   );
 }

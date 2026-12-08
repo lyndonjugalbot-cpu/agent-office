@@ -1,5 +1,5 @@
 import type { HiredAgent } from '@agent-office/shared';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { AgentStatus } from '../panels/status';
 import { useOffice } from '../state/store';
 import { toScreen, type Cam, type View } from './camera';
@@ -163,8 +163,9 @@ const SignLabel = memo(function SignLabel({ sign, index, hovered, registry, onFl
   return (
     <LabelAnchor registry={registry} id={`floor:${sign.id}`} at={sign.at} align="center">
       <button data-testid={`floor-sign-${sign.id}`} data-windows={sign.windows} data-hover={hovered ? 'true' : undefined}
-        onClick={() => onFloor(index)} style={{ borderColor: sign.color }}
-        className={`${button} border-2 data-[hover=true]:bg-slate-800`}>
+        onClick={() => onFloor(index)}
+        style={{ borderColor: sign.color, '--glow': sign.color } as CSSProperties}
+        className="pointer-events-auto whitespace-nowrap rounded-full border-2 bg-sign px-3 py-0.5 text-[11px] font-semibold text-white shadow-[0_0_12px_var(--glow)] hover:shadow-[0_0_20px_var(--glow)] data-[hover=true]:shadow-[0_0_20px_var(--glow)]">
         {sign.label}
       </button>
     </LabelAnchor>
