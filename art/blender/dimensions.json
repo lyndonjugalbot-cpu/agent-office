@@ -1,0 +1,7 @@
+{ "storey": { "w": 22, "h": 3, "d": 15 }, "bandH": 0.4, "bandProud": 0.05, "cornerR": 0.6,
+  "bay": { "w": 2.6, "h": 2.0, "sill": 0.55, "setback": 0.35,
+           "southNorth": { "count": 7, "pitch": 2.9, "first": 2.3 }, "eastWest": { "count": 5, "pitch": 2.7, "first": 2.1 } },
+  "lobby": { "doorBay": 3, "canopy": { "w": 3.6, "out": 1.2, "h": 2.6 },
+             "planters": [{ "x0": 8.6, "x1": 9.6 }, { "x0": 13.4, "x1": 14.4 }], "planterDepth": 0.6 },
+  "roofModuleH": 1.5,
+  "base": { "x": -24, "y": -24, "w": 70, "h": 70, "r": 3, "depth": 1.2 } }
