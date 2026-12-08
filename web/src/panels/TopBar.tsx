@@ -47,7 +47,7 @@ export function TopBar() {
       </select>
       </span>
       <span data-testid="topbar-working" className={pill}><Users {...icon} />{working} working</span>
-      <button data-testid="topbar-approvals" title="Pending approvals" className={btn} onClick={() => setScreen('approvals')}>
+      <button data-testid="topbar-approvals" title="Pending approvals" aria-label={`⚑ ${snapshot.approvals.length}`} className={btn} onClick={() => setScreen('approvals')}>
         <Flag {...icon} /> {snapshot.approvals.length}
       </button>
       <span data-testid="topbar-spend" className="rounded-full bg-money-bg px-3 py-1.5 text-sm font-medium text-money">${snapshot.todaySpendUsd.toFixed(2)}</span>

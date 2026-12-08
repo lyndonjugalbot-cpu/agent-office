@@ -1010,9 +1010,9 @@ test.describe('the office look', () => {
     const bar = page.getByRole('banner');
     await expect(bar.getByRole('button', { name: 'Overview', exact: true })).toBeVisible();
     await expect(bar.getByRole('combobox', { name: 'Project' })).toBeVisible();
-    // The approvals button is named by its count. Before the icons its name began with a flag glyph ("⚑ 0"); the glyph
-    // is now an aria-hidden icon, so only the count remains in the name.
-    await expect(bar.getByTestId('topbar-approvals')).toHaveAccessibleName(/^\d+$/);
+    // The approvals button keeps its name from before the icons: a flag glyph, a space and the count.
+    const count = (await bar.getByTestId('topbar-approvals').innerText()).trim();
+    await expect(bar.getByRole('button', { name: `⚑ ${count}`, exact: true })).toBeVisible();
     for (const name of ['Projects', 'Hire', 'Settings']) {
       await expect(bar.getByRole('button', { name, exact: true })).toBeVisible();
     }
