@@ -45,7 +45,7 @@ function ProjectForm({ project, onDone }: { project?: Project; onDone: () => voi
         <p>Folder</p>
         {folder ? (
           <p data-testid="folder-chosen" className="break-all text-ink">
-            {folder} <button type="button" data-testid="folder-change" className="ml-2 text-xs text-accent" onClick={() => setFolder(null)}>Change</button>
+            {folder} <button type="button" data-testid="folder-change" className="ml-2 text-xs text-ink underline hover:text-muted" onClick={() => setFolder(null)}>Change</button>
           </p>
         ) : (
           <FolderBrowser onChoose={setFolder} />

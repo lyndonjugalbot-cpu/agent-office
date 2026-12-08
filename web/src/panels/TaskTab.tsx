@@ -36,7 +36,7 @@ export function TaskTab({ agent, onCreated }: { agent: HiredAgent; onCreated: (t
     return (
       <p className="text-sm text-muted">
         Create a project first, so {agent.nickname} knows which folder to work in.{' '}
-        <button className="text-accent" onClick={() => setScreen('projects')}>Open projects</button>
+        <button className="text-ink underline hover:text-muted" onClick={() => setScreen('projects')}>Open projects</button>
       </p>
     );
   }

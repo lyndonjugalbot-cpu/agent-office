@@ -5,7 +5,7 @@ export function RosterCardView({ card, selected, onSelect }: { card: RosterCard;
     <button
       data-testid={`roster-card-${card.slug}`}
       onClick={onSelect}
-      className={`rounded-xl border border-line bg-surface p-3 text-left backdrop-blur-md hover:border-accent outline-none focus-visible:ring-2 ${selected ? 'ring-2 ring-accent' : ''}`}
+      className={`rounded-xl border border-line bg-surface p-3 text-left backdrop-blur-md hover:border-accent outline-none focus-visible:ring-2 focus-visible:ring-accent ${selected ? 'ring-2 ring-accent' : ''}`}
     >
       <div className="flex items-center gap-2 font-medium">
         <span style={{ color: card.color }}>{card.emoji}</span>
