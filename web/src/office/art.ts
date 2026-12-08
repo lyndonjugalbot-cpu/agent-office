@@ -65,3 +65,22 @@ export const STREET_PROPS: Record<StreetPropName, string | null> = {
 
 /** The kit's cars already face +z (hood toward +z, cabin toward -z), so no turn is needed. */
 export const CAR_FORWARD_YAW = 0;
+
+// Office look: Blender-made models and window pictures (made by the scripts in art/blender/).
+const OL = '/assets/office-look';
+const OL_FILES = [
+  'base.glb', 'bench.glb', 'bollard.glb', 'crossing.glb', 'flower-bed-long.glb', 'flower-bed-round.glb', 'hedge.glb',
+  'lamp.glb', 'lobby.glb', 'rock-a.glb', 'rock-b.glb', 'roof.glb', 'storey.glb',
+  'office-a.png', 'office-b.png', 'office-c.png', 'office-d.png', 'reception-a.png', 'reception-b.png',
+] as const;
+
+/** File stem to URL. */
+export const LOOK: Record<string, string> = Object.fromEntries(
+  OL_FILES.map((f) => [f.replace(/\.[^.]+$/, ''), `${OL}/${f}`]),
+);
+
+/** Material names inside the office-look models. */
+export const LOOK_PARTS = {
+  wall: 'wall', band: 'band', glass: 'glass', frame: 'frame', recess: 'recess',
+  glowWarm: 'glow_warm', glowEdge: 'glow_edge', grass: 'grass',
+} as const;
