@@ -12,7 +12,7 @@ if [ ! -x "$BLENDER" ]; then
 fi
 
 OUT=web/public/assets/office-look
-for s in tower.py base.py props.py windows.py trees.py; do
+for s in tower.py base.py props.py windows.py trees.py cars.py; do
   s="art/blender/$s"
   [ -f "$s" ] || continue
   # --python-exit-code makes a Python error in the script fail the build instead of being printed and ignored.

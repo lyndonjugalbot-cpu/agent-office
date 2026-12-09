@@ -232,13 +232,18 @@ def beam(name, a, b, size, mat):
     return mesh_object(name, bm, mat)
 
 
-def _write(path, draco, textures, colours):
-    """Writes the scene to a GLB. The defaults write no UVs, colours or attributes, and no compression."""
+def _write(path, draco, textures, colours, lossless=False):
+    """
+    Writes the scene to a GLB. The defaults write no UVs, colours or attributes, and no compression. Textures are
+    WebP, lossy unless `lossless` (quality 100, which Blender writes as lossless WebP).
+    """
     options = {}
     if draco:
         options.update(export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6)
     if textures:
         options.update(export_texcoords=True, export_image_format="WEBP")
+        if lossless:
+            options.update(export_image_quality=100)
     if colours:
         options.update(export_vertex_color="ACTIVE")
     bpy.ops.export_scene.gltf(
@@ -282,7 +287,7 @@ def export(path, draco=False, textures=False, colours=False):
     _write(path, draco, textures, colours)
 
 
-def export_parts(path, keep, draco=True, textures=True, colours=False):
+def export_parts(path, keep, draco=True, textures=True, colours=False, lossless=False):
     """Joins every mesh object except those named in `keep` into one object named after the file, and writes a GLB.
     The kept objects stay separate nodes: they keep their location but have rotation and scale applied."""
     objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
@@ -304,4 +309,4 @@ def export_parts(path, keep, draco=True, textures=True, colours=False):
             bpy.ops.object.join()
         obj = bpy.context.view_layer.objects.active
         obj.name = obj.data.name = os.path.splitext(os.path.basename(path))[0]
-    _write(path, draco, textures, colours)
+    _write(path, draco, textures, colours, lossless)

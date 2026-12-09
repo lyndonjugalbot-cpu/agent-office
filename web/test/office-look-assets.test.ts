@@ -2,19 +2,36 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { boundsOf, dracoAttributes, folderBytes, materialNames, pngSize, readGlb, triangles } from './glb';
+import { boundsOf, dracoAttributes, folderBytes, type GltfJson, materialNames, meshBoundsByNode, pngSize, readGlb, triangles } from './glb';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const LOOK = (f: string): string => join(WEB, 'public', 'assets', 'office-look', f);
 const dims = JSON.parse(readFileSync(join(WEB, '..', 'art', 'blender', 'dimensions.json'), 'utf8')) as {
   roofModuleH: number;
   trees: Record<string, { h: number; crown: number; crownBase: number }>;
+  cars: { wheelR: number } & Record<string, unknown>;
 };
 
 const SPECIES = ['plane', 'oak', 'birch', 'pine', 'maple'] as const;
 const TREE_FILES = SPECIES.flatMap((s) => [`tree-${s}-a.glb`, `tree-${s}-b.glb`]);
 
 const near = (a: number[], b: number[], tol = 0.06) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+
+/** A car's bounds: each node's mesh bounds moved by the node's translation (the axles carry theirs), unioned. */
+function carBounds(json: GltfJson): { min: number[]; max: number[] } {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const n of json.nodes ?? []) {
+    if (n.mesh === undefined || n.name === undefined) continue;
+    const b = meshBoundsByNode(json, n.name);
+    const t = n.translation ?? [0, 0, 0];
+    for (let i = 0; i < 3; i++) {
+      min[i] = Math.min(min[i], b.min[i] + t[i]);
+      max[i] = Math.max(max[i], b.max[i] + t[i]);
+    }
+  }
+  return { min, max };
+}
 
 describe('the tower modules', () => {
   it('storey.glb fills the storey box', () => {
@@ -76,6 +93,26 @@ describe('the trees', () => {
     expect(leaves?.alphaCutoff ?? 0.5).toBe(0.5);
     expect(leaves?.doubleSided).toBe(true);
   });
+});
+
+const KINDS = ['hatchback', 'saloon', 'taxi', 'suv', 'pickup', 'van'] as const;
+describe('the cars', () => {
+  it.each(KINDS)('car-%s.glb is its true size, under budget, Draco, with turning axles', (k) => {
+    const c = dims.cars[k] as { l: number; h: number; w: number; front: number; rear: number };
+    const json = readGlb(LOOK(`car-${k}.glb`));
+    // bounds come from every node: the body's own, the axles' meshes moved by their translations
+    const b = carBounds(json);
+    expect(b.min[1]).toBeCloseTo(0, 1);
+    for (const [got, want] of [[b.max[2] - b.min[2], c.l], [b.max[1], c.h], [b.max[0] - b.min[0], c.w]]) expect(Math.abs(got - want) / want).toBeLessThanOrEqual(0.05);
+    expect(triangles(json)).toBeLessThanOrEqual(20000);
+    expect(materialNames(json)).toEqual(expect.arrayContaining(['paint', 'glass', 'trim', 'lights', 'wheel']));
+    expect(json.extensionsRequired).toContain('KHR_draco_mesh_compression');
+    const axle = (n: string) => json.nodes!.find((x) => x.name === n)!;
+    expect(axle('axle_front').translation).toEqual([0, dims.cars.wheelR, c.front].map((v) => expect.closeTo(v, 2)));
+    expect(axle('axle_rear').translation).toEqual([0, dims.cars.wheelR, c.rear].map((v) => expect.closeTo(v, 2)));
+    for (const n of json.nodes!) { expect(n.rotation ?? [0, 0, 0, 1]).toEqual([0, 0, 0, 1]); expect(n.scale ?? [1, 1, 1]).toEqual([1, 1, 1]); }
+  });
+  it('paint has a clear coat', () => KINDS.forEach((k) => expect(JSON.stringify(readGlb(LOOK(`car-${k}.glb`)).materials)).toContain('KHR_materials_clearcoat')));
 });
 
 describe('every model', () => {
