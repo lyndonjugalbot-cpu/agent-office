@@ -413,6 +413,15 @@ describe('tree spots', () => {
     }
     expect(lamps).toHaveLength(20); // the lamps don't move
   });
+  test('people pass 0.45 or more from every avenue trunk', () => {
+    // A figure's head reaches 0.3 to its side, and a plane trunk is up to about 0.15 round at head height. Every route
+    // takes at most 97 s to come round, so 100 s sees each person pass each tree on their way.
+    let least = Infinity;
+    for (let t = 0; t <= 100; t += DT) {
+      for (const p of peopleAt(t)) if (p.opacity > 0) for (const s of avenue) least = Math.min(least, Math.hypot(p.x - s.x, p.y - s.y));
+    }
+    expect(least).toBeGreaterThanOrEqual(0.45);
+  });
   test('grove trunks keep the spacing rules', () => {
     const land = lookProps().filter((p) => ['bench', 'flowerBedRound', 'flowerBedLong', 'hedge', 'rockA', 'rockB'].includes(p.kind));
     for (const s of groves) {
