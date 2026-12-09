@@ -44,6 +44,8 @@ export class TaskScheduler {
   private ownerStops = new Set<number>();
   /** Running tasks stopped by a shutdown: they end `interrupted` (spec §12). */
   private interrupts = new Set<number>();
+  /** Running tasks stopped because another run went into paid extra usage: they wait for the plan (R21). */
+  private parks = new Set<number>();
   /** Fires at the plan's reset (`limitedUntil`) and starts the work again. At most one. */
   private resetTimer: NodeJS.Timeout | null = null;
 
@@ -154,6 +156,7 @@ export class TaskScheduler {
     return this.view(row.id);
   }
 
+  /** The owner's Stop. It wins over a shutdown's stop and over a stop for extra usage. */
   stop(taskId: number): Task {
     const row = this.get(taskId);
     // A task waiting for the plan has no run: like a queued one, it just never starts.
@@ -309,17 +312,36 @@ export class TaskScheduler {
     events.emit({ type: 'task.event', event });
   }
 
+  /**
+   * R21: paid extra usage has started, so the next request of every other run would be paid. Each one stops at once
+   * and waits for the plan like a limited run (`finish` turns its stop into waiting), to resume first after the reset.
+   */
+  private parkOthers(): void {
+    for (const taskId of this.active.keys()) {
+      this.parks.add(taskId);
+      this.d.runner.stop(taskId);
+    }
+  }
+
   private finish(taskId: number, run: RunOutcome): void {
     this.active.delete(taskId);
     const interrupted = this.interrupts.delete(taskId);
     const ownerStopped = this.ownerStops.delete(taskId);
+    const parked = this.parks.delete(taskId);
     // The owner's Stop wins over a limit reached while the run was closing; the limit still holds for everyone.
-    const settled: RunOutcome = run.status === 'waiting_for_plan' && ownerStopped ? { ...run, status: 'stopped' } : run;
+    let settled: RunOutcome = run.status === 'waiting_for_plan' && ownerStopped ? { ...run, status: 'stopped' } : run;
+    // A run stopped for another run's extra usage waits for the plan (not interrupted by a shutdown that came after),
+    // unless the owner pressed Stop.
+    if (parked && !ownerStopped && settled.status === 'stopped') settled = { ...settled, status: 'waiting_for_plan' };
     const outcome: Omit<RunOutcome, 'status'> & { status: RunOutcome['status'] | 'interrupted' } = interrupted && settled.status === 'stopped' ? { ...settled, status: 'interrupted' } : settled;
     try {
       const row = this.d.store.tasks.get(taskId);
+      const fallback = (): Date => new Date(this.now().getTime() + LIMIT_FALLBACK_MS);
       // A limit the run reached holds for every task, whatever this one ends as. The pump below arms its reset timer.
-      const until = run.status === 'waiting_for_plan' ? this.d.plan.limit(run.resetsAt ?? new Date(this.now().getTime() + LIMIT_FALLBACK_MS)) : null;
+      // A run stopped for extra usage waits for the limit already in force.
+      const until = run.status === 'waiting_for_plan'
+        ? this.d.plan.limit(run.resetsAt ?? fallback())
+        : outcome.status === 'waiting_for_plan' ? (this.d.plan.limitedUntil() ?? this.d.plan.limit(fallback())) : null;
       if (row && until && outcome.status === 'waiting_for_plan') {
         this.wait(row, outcome.costUsd, until);
       } else if (row) {
@@ -328,6 +350,7 @@ export class TaskScheduler {
         });
         this.changed(taskId);
       }
+      if (run.status === 'waiting_for_plan' && run.overage) this.parkOthers();
       if (outcome.error !== null && isSignInFailure(outcome.error)) this.d.onSignInFailed?.(outcome.error);
     } catch (err) {
       console.error('TaskScheduler: finishing a task failed:', err);

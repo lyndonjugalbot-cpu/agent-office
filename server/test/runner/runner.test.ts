@@ -609,12 +609,15 @@ describe("Runner: the plan's limit (spec §6.2, P16)", () => {
     expect(rateLimits).toEqual([{ kind: 'rate_limit', status: 'rejected', rateLimitType: 'five_hour', utilization: null, resetsAt: E, overage: false }]);
   });
 
-  it('extra usage in use waits too, even while still allowed (spec §4.6)', async () => {
+  it('extra usage in use waits too, even while still allowed, and says it was extra usage (spec §4.6, R21)', async () => {
     expect(await runFake([{ rateLimit: { status: 'allowed', isUsingOverage: true, resetsAt: E } }, { say: 'never' }])).toEqual({
-      status: 'waiting_for_plan', resetsAt: new Date(E * 1000), costUsd: 0, error: null,
+      status: 'waiting_for_plan', resetsAt: new Date(E * 1000), costUsd: 0, error: null, overage: true,
     });
     expect(await runFake([{ rateLimit: { status: 'allowed_warning', overageInUse: true } }, { say: 'never' }])).toEqual({
-      status: 'waiting_for_plan', resetsAt: FALLBACK, costUsd: 0, error: null,
+      status: 'waiting_for_plan', resetsAt: FALLBACK, costUsd: 0, error: null, overage: true,
+    });
+    expect(await runFake([{ rateLimit: { status: 'rejected', overageInUse: true, resetsAt: E } }, { say: 'never' }])).toEqual({
+      status: 'waiting_for_plan', resetsAt: new Date(E * 1000), costUsd: 0, error: null, overage: true,
     });
     expect(store.events.list(task.id).some((e) => e.kind === 'said')).toBe(false);
   });

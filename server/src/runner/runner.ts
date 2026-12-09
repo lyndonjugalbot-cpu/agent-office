@@ -27,13 +27,15 @@ export interface RunRequest {
 }
 /**
  * `costUsd` is what this run cost: the change in the session's cumulative total (Ruling R42). `resetsAt` comes with
- * `waiting_for_plan`: when the Claude plan's limit the run reached resets (spec §6.2).
+ * `waiting_for_plan`: when the Claude plan's limit the run reached resets (spec §6.2). `overage` is set with it when
+ * the limit was paid extra usage starting (spec §4.6): then every other run must stop too (R21).
  */
 export type RunOutcome = {
   status: 'done' | 'failed' | 'stopped' | 'budget_reached' | 'waiting_for_plan';
   costUsd: number;
   error: string | null;
   resetsAt?: Date;
+  overage?: true;
 };
 
 /** Below this much budget left a run cannot do anything useful, so it counts as no budget (USD). */
@@ -148,9 +150,13 @@ export class Runner {
     let sourceChecked = false;
     // Set when the run reached the Claude plan's limit (spec §6.2): it was aborted by us, and the task waits until then.
     let limitAt: Date | null = null;
+    // Set with it when that limit was paid extra usage starting (spec §4.6, R21).
+    let overage = false;
     const sdkError = (): string =>
       explainResultError({ code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype });
-    const waiting = (resetsAt: Date): RunOutcome => ({ status: 'waiting_for_plan', costUsd, error: null, resetsAt });
+    const waiting = (resetsAt: Date): RunOutcome => ({
+      status: 'waiting_for_plan', costUsd, error: null, resetsAt, ...(overage ? { overage: true as const } : {}),
+    });
     // A run that ends on one of Claude Code's limit messages waits instead of failing (P16: decided only at the end).
     // The run's error code counts too: a generic "usage limit" is a limit with a rate_limit code (R16).
     const failed = (text: string | undefined, error: string): RunOutcome =>
@@ -221,6 +227,7 @@ export class Runner {
             this.notifyRateLimit(m);
             // P16, spec §4.6: the plan's limit was reached, or extra usage (paid) has started. Stop at once and wait.
             if (m.status === 'rejected' || m.overage) {
+              overage = m.overage;
               limitAt = limitResetAt({ resetsAt: m.resetsAt }, this.now());
               controller.abort();
               break read;

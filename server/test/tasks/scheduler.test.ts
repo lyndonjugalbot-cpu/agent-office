@@ -685,6 +685,85 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     expect(store.events.list(a.id).some((e) => e.kind === 'waiting')).toBe(false);
   });
 
+  describe('extra usage stops every run (R21)', () => {
+    /** Extra usage starts (still allowed): the run stops and waits for the reset at E. */
+    const OVERAGE = (): FakeStep[] => [{ rateLimit: { status: 'allowed', isUsingOverage: true, resetsAt: E } }, { result: { costUsd: 0.01 } }];
+
+    it('a run that reaches extra usage stops the others at once; each waits for the plan and all resume after the reset, waiting first', async () => {
+      concurrency = 2;
+      build([OVERAGE(), HOLD, COST(0.02), COST(0.03), COST(0.04)]);
+      const a = sched.create(body(0));
+      const b = sched.create(body(1));
+      const c = sched.create(body(2));
+      expect([status(a.id), status(b.id), status(c.id)]).toEqual(['working', 'working', 'queued']);
+      await settle();
+      expect(store.tasks.get(a.id)).toMatchObject({ status: 'waiting_for_plan', finishedAt: null, nextPrompt: RESUME_PROMPT, sessionId: 'fake-session-1' });
+      expect(store.tasks.get(b.id)).toMatchObject({ status: 'waiting_for_plan', finishedAt: null, nextPrompt: RESUME_PROMPT, sessionId: 'fake-session-2' });
+      expect(store.events.list(b.id).at(-1)).toMatchObject({ kind: 'waiting', summary: waitingText(new Date(E * 1000)) });
+      expect(status(c.id)).toBe('queued');
+      expect(plan.limitedUntil()).toEqual(new Date(E * 1000));
+      expect(engine.calls).toHaveLength(2);
+      const starts: number[] = [];
+      bus.subscribe((e) => {
+        if (e.type === 'task.updated' && e.task.status === 'working') starts.push(e.task.id);
+      });
+      await clockTo(E * 1000);
+      await settle();
+      expect(starts).toEqual([a.id, b.id, c.id]);
+      expect(engine.calls.slice(2, 4)).toMatchObject([
+        { prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-1' },
+        { prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-2' },
+      ]);
+      expect([a.id, b.id, c.id].map(status)).toEqual(['done', 'done', 'done']);
+    });
+
+    it('a plain rejected limit leaves the other runs going (spec §6.2.3)', async () => {
+      concurrency = 2;
+      build([LIMIT_THEN(), HOLD]);
+      const a = sched.create(body(0));
+      const b = sched.create(body(1));
+      await vi.waitFor(() => expect(status(a.id)).toBe('waiting_for_plan'));
+      for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+      expect(status(b.id)).toBe('working');
+      expect(engine.calls[1]!.abortSignal.aborted).toBe(false);
+    });
+
+    it("an owner Stop still wins over the stop for extra usage", async () => {
+      concurrency = 2;
+      build([OVERAGE()]);
+      const realRun = runner.run.bind(runner);
+      let finishB!: (o: RunOutcome) => void;
+      vi.spyOn(runner, 'run')
+        .mockImplementationOnce(() => new Promise<RunOutcome>((r) => { finishB = r; }))
+        .mockImplementationOnce(realRun);
+      const b = sched.create(body(1));
+      const a = sched.create(body(0));
+      await vi.waitFor(() => expect(status(a.id)).toBe('waiting_for_plan'));
+      sched.stop(b.id);
+      finishB({ status: 'stopped', costUsd: 0.1, error: null });
+      await settle();
+      expect(sched.view(b.id)).toMatchObject({ status: 'stopped', costUsd: 0.1 });
+      expect(store.events.list(b.id).some((e) => e.kind === 'waiting')).toBe(false);
+    });
+
+    it('a shutdown while the others stop leaves them waiting for the plan, not interrupted', async () => {
+      concurrency = 2;
+      build([OVERAGE()]);
+      const realRun = runner.run.bind(runner);
+      let finishB!: (o: RunOutcome) => void;
+      vi.spyOn(runner, 'run')
+        .mockImplementationOnce(() => new Promise<RunOutcome>((r) => { finishB = r; }))
+        .mockImplementationOnce(realRun);
+      const b = sched.create(body(1));
+      const a = sched.create(body(0));
+      await vi.waitFor(() => expect(status(a.id)).toBe('waiting_for_plan'));
+      sched.stopAll();
+      finishB({ status: 'stopped', costUsd: 0, error: null });
+      await settle();
+      expect(status(b.id)).toBe('waiting_for_plan');
+    });
+  });
+
   it('a reset time already past waits 30 minutes, and nothing runs before then (Review Focus 1)', async () => {
     build([[{ limit: { resetsAt: Math.floor(nowDate.getTime() / 1000) - 60 } }, { result: { costUsd: 0.01 } }]]);
     const a = sched.create(body(0));
