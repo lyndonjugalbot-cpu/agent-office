@@ -13,8 +13,8 @@ Every model is one mesh with two materials:
   texture shows as it is.
 
 The second UV map, "sway" (TEXCOORD_1), is what the app's breeze reads. u is the sway weight: 0 up to the crown base,
-rising to 1 at the top with height. A twig and its leaves all take the weight of the twig's tip. v is a leaf card's
-flutter phase, 0 to 1, and 0 on wood.
+rising with height to exactly 1 at the tree's highest twig tip. A twig and its leaves all take the weight of the
+twig's tip. v is a leaf card's flutter phase, 0 to 1, and 0 on wood.
 
 The textures are rendered with EEVEE, as the window pictures are: procedural bark, and leaves cut out on a
 transparent film. They are saved as PNG to a temporary folder, and the exporter embeds them as WebP.
@@ -943,9 +943,9 @@ def leaf_cards(tree, rng, sp, size, crown, twigs, outer):
 
 def grow_pine(rng, sp, size):
     """
-    One straight trunk nearly to the top, with a whorl of 5 to 7 near-level branches every 0.45 from the crown base, drooping
-    10 degrees and turning up at their tips, shorter towards the top. Needle-tuft cards grow along each branch, face
-    out and up, and keep close to their whorl, so the tiers show; a tuft crowns the leader.
+    One straight trunk nearly to the top, with a whorl of 5 to 7 near-level branches every 0.45 from the crown base,
+    drooping 10 degrees and turning up at their tips, shorter towards the top. Needle-tuft cards grow along each
+    branch, face out and up, and keep close to their whorl, so the tiers show; a tuft crowns the leader.
     """
     h, cb, radius = size["h"], size["crownBase"], size["crown"] / 2
     tree = Tree()
@@ -991,7 +991,8 @@ def fit(tree, size):
     """
     Scales the tree to its species' size exactly: across, about the trunk, so its widest extent is the crown's width,
     and up, above the crown base only, so its top is the height. Then sets each vertex's sway weight from its anchor
-    height. Returns the two scales.
+    height: 0 at and below the crown base, rising to exactly 1 at the highest anchor (the highest twig tip), so every
+    tree sways its full amount at its crown top. Returns the two scales.
     """
     h, cb = size["h"], size["crownBase"]
     xs, ys, zs = [c.x for c in tree.co], [c.y for c in tree.co], [c.z for c in tree.co]
@@ -1003,7 +1004,8 @@ def fit(tree, size):
 
     for c in tree.co:
         c.x, c.y, c.z = c.x * across, c.y * across, lift(c.z)
-    tree.weights = [min(max((lift(a) - cb) / (h - cb), 0.0), 1.0) for a in tree.anchors]
+    highest = max(lift(a) for a in tree.anchors)
+    tree.weights = [min(max((lift(a) - cb) / (highest - cb), 0.0), 1.0) for a in tree.anchors]
     return across, up
 
 

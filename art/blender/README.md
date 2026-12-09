@@ -51,7 +51,8 @@ executable. It stops with an error if Blender is missing or a script fails. Comm
   and two-sided, and its texture is pale: each leaf card's vertex colour (COLOR_0) gives its green. The trees are
   Draco-compressed (three's decoder is served at `/draco/`).
 - **Sway.** A tree's second UV map (TEXCOORD_1) is for the app's breeze: u is the sway weight, 0 up to the crown base
-  and rising to 1 at the top; v is a leaf card's flutter phase, 0 to 1, and 0 on the wood.
+  and rising with height to exactly 1 at the tree's highest twig tip (a twig's leaves take its tip's weight); v is a
+  leaf card's flutter phase, 0 to 1, and 0 on the wood.
 - **Window pictures** are not in the models. The app hangs them behind the south and east glass, in front of the dark
   `recess`. Each is a small room seen through a frame of the bay's shape, furnished with the Kenney Furniture Kit models
   in `web/public/assets/kenney/furniture-kit/` (CC0), and lit by a warm ceiling light and glowing screens.
