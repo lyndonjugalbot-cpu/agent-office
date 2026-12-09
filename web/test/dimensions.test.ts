@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { GROUND } from '../src/office/street';
+import { CAR_KINDS, CAR_SIZES, GROUND, TREE_SPECIES, WHEEL_R, carKindOf } from '../src/office/street';
 import { FLOOR_D, FLOOR_W } from '../src/office/tiles';
 import { BAND_H, BAY, ROOF_MODULE_H, STOREY_H, towerBays } from '../src/office/tower';
 
@@ -11,6 +11,13 @@ describe('dimensions', () => {
     expect(dims.storey).toEqual({ w: FLOOR_W, h: STOREY_H, d: FLOOR_D }); expect(dims.bandH).toBe(BAND_H);
     expect(dims.roofModuleH).toBe(ROOF_MODULE_H); expect(dims.base).toMatchObject(GROUND);
     expect([dims.bay.w, dims.bay.h, dims.bay.sill, dims.bay.setback]).toEqual([BAY.w, BAY.h, BAY.sill, BAY.setback]);
+  });
+  it('the tree and car sizes match the app', () => {
+    expect(dims.trees).toEqual(TREE_SPECIES);
+    expect(dims.cars).toEqual({ wheelR: WHEEL_R, ...CAR_SIZES });
+    expect(Object.keys(CAR_SIZES)).toEqual([...CAR_KINDS]);
+    expect([0, 1, 2, 3, 4, 5, 6, 11].map(carKindOf)).toEqual(['hatchback', 'saloon', 'taxi', 'suv', 'pickup', 'van', 'hatchback', 'van']);
+    expect(TREE_SPECIES.plane.crown * 1.1).toBeLessThanOrEqual(3.2);
   });
   it('towerBays follows the dimensions and keeps clear of the corners', () => {
     const b = towerBays();

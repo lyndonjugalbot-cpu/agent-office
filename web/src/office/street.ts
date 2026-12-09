@@ -32,6 +32,30 @@ export const PERSON_GAP_S = 10;
 export const FADE_TILES = 2;
 export const FROZEN_T = 2;
 
+// Tree and car sizes in tiles. art/blender/dimensions.json holds the same numbers for the Blender scripts.
+export type TreeSpecies = 'plane' | 'oak' | 'birch' | 'pine' | 'maple';
+export const TREE_SPECIES: Record<TreeSpecies, { h: number; crown: number; crownBase: number }> = {
+  plane: { h: 5, crown: 2.8, crownBase: 2.4 },
+  oak: { h: 5.5, crown: 5.5, crownBase: 1.6 },
+  birch: { h: 5.5, crown: 2.8, crownBase: 1.8 },
+  pine: { h: 6.5, crown: 3.0, crownBase: 1.2 },
+  maple: { h: 4.8, crown: 4.0, crownBase: 1.6 },
+};
+
+export const CAR_KINDS = ['hatchback', 'saloon', 'taxi', 'suv', 'pickup', 'van'] as const;
+export type CarKind = (typeof CAR_KINDS)[number];
+export const carKindOf = (slot: number): CarKind => CAR_KINDS[slot % 6];
+/** front and rear are the axle lines' distances along the car from its centre: + is forward, - is back. */
+export const CAR_SIZES: Record<CarKind, { l: number; h: number; w: number; front: number; rear: number }> = {
+  hatchback: { l: 2.2, h: 0.8, w: 0.95, front: 0.7, rear: -0.68 },
+  saloon: { l: 2.5, h: 0.75, w: 0.95, front: 0.8, rear: -0.76 },
+  taxi: { l: 2.5, h: 0.88, w: 0.95, front: 0.8, rear: -0.76 }, // h includes the roof sign
+  suv: { l: 2.5, h: 0.9, w: 1.0, front: 0.79, rear: -0.76 },
+  pickup: { l: 2.8, h: 0.95, w: 1.0, front: 0.95, rear: -0.9 },
+  van: { l: 2.9, h: 1.3, w: 1.05, front: 0.98, rear: -0.92 },
+};
+export const WHEEL_R = 0.17;
+
 const GROUND_LEN = 70;
 
 const mod = (a: number, m: number): number => ((a % m) + m) % m;
