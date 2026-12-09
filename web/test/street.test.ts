@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import {
-  CAR_GAP, CAR_LEN, CAR_SPEED, CROSSROADS, FADE_TILES, FRONT_ROAD, FROZEN_T, GROUND, LANE_LOOP, PAVEMENTS,
+  CAR_GAP, CAR_KINDS, CAR_SIZES, CAR_SPEED, CROSSROADS, FADE_TILES, FRONT_ROAD, FROZEN_T, GROUND, LANE_LOOP, PAVEMENTS,
   PERSON_GAP_S, PERSON_ROUTES, personDistance, SHADOW_BOX, SIDE_ROAD, STREET_FRAME, TREE_SPECIES, carsAt, lightAt, peopleAt,
-  streetProps, streetTime, lookProps, treeSpots, type LookProp, type Mover, type TreeSpot,
+  streetProps, streetTime, PAINT, WHEEL_R, carKindOf, carPaint, wheelTurn, lookProps, treeSpots, type LookProp, type Mover, type TreeSpot,
 } from '../src/office/street';
-import { CAR_MODELS, CHARACTERS } from '../src/office/art';
+import { CHARACTERS } from '../src/office/art';
 import type { TileRect } from '../src/office/tiles';
 import { TOWER_RECT } from '../src/office/tower';
 
@@ -38,8 +38,9 @@ function laneS(c: Mover, lane: typeof LANES[number]): number {
   return (along - lane.entry) * lane.dir;
 }
 function inCrossroads(c: Mover): boolean {
-  const hx = Math.abs(Math.sin(c.heading)) * CAR_LEN / 2;
-  const hy = Math.abs(Math.cos(c.heading)) * CAR_LEN / 2;
+  const half = CAR_SIZES[carKindOf(c.slot)].l / 2;
+  const hx = Math.abs(Math.sin(c.heading)) * half;
+  const hy = Math.abs(Math.cos(c.heading)) * half;
   return c.x + hx > CROSSROADS.x + TOL && c.x - hx < CROSSROADS.x + CROSSROADS.w - TOL
     && c.y + hy > CROSSROADS.y + TOL && c.y - hy < CROSSROADS.y + CROSSROADS.h - TOL;
 }
@@ -200,7 +201,7 @@ describe('people', () => {
     first.forEach((m) => { expect(m).toBeGreaterThanOrEqual(0); expect(m).toBeLessThan(CHARACTERS.length); });
     samples((t) => { expect(peopleAt(t).map((p) => p.model)).toEqual(first); });
     const cars = carsAt(0).map((c) => c.model);
-    cars.forEach((m) => expect(m).toBeLessThan(CAR_MODELS.length));
+    cars.forEach((m) => expect(m).toBeLessThan(CAR_KINDS.length));
     for (let l = 0; l < 4; l++) expect(new Set(cars.slice(l * 3, l * 3 + 3)).size).toBe(3);
   });
 
@@ -410,5 +411,28 @@ describe('tree spots', () => {
   test('yaw and scale are fixed and within range', () => {
     expect(treeSpots()).toEqual(spots);
     for (const s of spots) { expect(s.scale).toBeGreaterThanOrEqual(0.9); expect(s.scale).toBeLessThanOrEqual(1.1); expect(s.yaw).toBeGreaterThanOrEqual(0); expect(s.yaw).toBeLessThan(2 * Math.PI); }
+  });
+});
+
+describe('paint and wheels', () => {
+  test('the taxi is yellow, the van white, a lane\'s three cars differ, and a model\'s two cars differ', () => {
+    for (let s = 0; s < 12; s++) {
+      if (carKindOf(s) === 'taxi') expect(carPaint(s)).toBe(PAINT.taxiYellow);
+      if (carKindOf(s) === 'van') expect(carPaint(s)).toBe(PAINT.white);
+    }
+    for (let l = 0; l < 4; l++) expect(new Set([0, 1, 2].map((k) => carPaint(l * 3 + k))).size).toBe(3);
+    for (let s = 0; s < 6; s++) if (!['taxi', 'van'].includes(carKindOf(s))) expect(carPaint(s)).not.toBe(carPaint(s + 6));
+    expect(new Set(Array.from({ length: 12 }, (_, s) => carPaint(s)))).toEqual(new Set(Object.values(PAINT)));
+  });
+  test('wheels turn by distance over radius', () => {
+    expect(wheelTurn(0, WHEEL_R)).toBe(0);
+    expect(wheelTurn(Math.PI * WHEEL_R, WHEEL_R)).toBeCloseTo(Math.PI, 9);
+    expect(wheelTurn(2 * Math.PI * WHEEL_R + 0.1, WHEEL_R)).toBeCloseTo(0.1 / WHEEL_R, 9);
+  });
+  test('over a whole loop, travelled stays in the lane and the wheels stay in range (Review Focus 3)', () => {
+    for (let t = 0; t <= LANE_LOOP / CAR_SPEED + 1; t += 0.05) for (const c of carsAt(t)) {
+      expect(c.travelled).toBeGreaterThanOrEqual(0); expect(c.travelled).toBeLessThan(LANE_LOOP);
+      const a = wheelTurn(c.travelled, WHEEL_R); expect(a).toBeGreaterThanOrEqual(0); expect(a).toBeLessThan(2 * Math.PI);
+    }
   });
 });

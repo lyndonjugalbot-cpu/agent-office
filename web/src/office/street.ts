@@ -2,7 +2,7 @@
 // Pure: every position is a function of time alone. No three.js imports.
 // Tile x is world x, tile y is world z. Heading 0 faces +y (south): heading = atan2(dx, dy).
 import { FLOOR_D, FLOOR_W, type TileRect } from './tiles';
-import { CAR_MODELS, CHARACTERS } from './art';
+import { CHARACTERS } from './art';
 
 export const GROUND: TileRect = { x: -24, y: -24, w: 70, h: 70 };
 export const FRONT_ROAD: TileRect = { x: -24, y: 17, w: 70, h: 6 };
@@ -238,8 +238,22 @@ const TREE_SPOTS: readonly TreeSpot[] = buildTreeSpots();
 /** About 100 trees, worked out once: the avenue plane trees first, then the groves. */
 export function treeSpots(): readonly TreeSpot[] { return TREE_SPOTS; }
 
-/** One car or person. `model` indexes CAR_MODELS (cars) or CHARACTERS (people). Hidden: opacity 0. */
-export interface Mover { slot: number; model: number; x: number; y: number; heading: number; opacity: number }
+/**
+ * One car or person. `model` indexes CAR_KINDS (cars) or CHARACTERS (people). `travelled` is the distance
+ * driven or walked along the lane or route, which turns the wheels. Hidden: opacity 0.
+ */
+export interface Mover { slot: number; model: number; x: number; y: number; heading: number; opacity: number; travelled: number }
+
+/** Car paints (spec 4.3). */
+export const PAINT = {
+  white: '#f2f2ef', black: '#121316', silver: '#a7abb0', graphite: '#4a4e54', deepBlue: '#1f3a68',
+  red: '#9e1b22', darkGreen: '#1f4a3a', champagne: '#b9a37e', taxiYellow: '#f2b705',
+} as const;
+const PAINT_BY_SLOT = ['deepBlue', 'white', 'taxiYellow', 'graphite', 'red', 'white', 'champagne', 'black', 'taxiYellow', 'darkGreen', 'silver', 'white'] as const;
+/** The paint of car slot 0..11, a hex value. Taxis (slots 2, 8) are yellow and vans (5, 11) white. */
+export const carPaint = (slot: number): string => PAINT[PAINT_BY_SLOT[slot % 12]];
+/** How far a wheel has turned after rolling `travelled` tiles: travelled / radius, in [0, 2π). */
+export const wheelTurn = (travelled: number, radius: number): number => mod(travelled / radius, 2 * Math.PI);
 
 // Cars. A car is in the crossroads while its centre is within 1 tile of the crossroads along its lane
 // (about 8/3 s). The offsets centre that time in the road's turn:
@@ -263,7 +277,7 @@ export function carsAt(t: number): Mover[] {
       const s = mod(CAR_SPEED * t + lane.offset + CAR_GAP * k, LANE_LOOP);
       const opacity = s >= GROUND_LEN ? 0 : clamp01(Math.min(s, GROUND_LEN - s) / FADE_TILES);
       out.push({
-        slot, model: slot % CAR_MODELS.length,
+        slot, model: slot % CAR_KINDS.length, travelled: s,
         x: lane.x0 + lane.dx * s, y: lane.y0 + lane.dy * s,
         heading: Math.atan2(lane.dx, lane.dy), opacity,
       });
@@ -323,7 +337,7 @@ export function peopleAt(t: number): Mover[] {
       out.push({
         slot, model: (slot * 3) % CHARACTERS.length,
         x: a.x + ux * along - uy * SIDE, y: a.y + uy * along + ux * SIDE, // right of travel (y grows south)
-        heading: Math.atan2(ux, uy),
+        heading: Math.atan2(ux, uy), travelled: d,
         opacity: shown ? clamp01(Math.min(d, route.length - d) / FADE_TILES) : 0,
       });
     }

@@ -303,7 +303,7 @@ function Cars({ frame, live }: { frame: FrameRef; live: LiveRef }): JSX.Element 
     const slots: CarSlot[] = [];
     for (const mover of carsAt(0)) {
       const group = new Group();
-      for (const src of prepared[mover.model].meshes) {
+      for (const src of prepared[mover.slot % CAR_MODELS.length].meshes) {
         const mesh = new Mesh(src.geometry, src.material);
         mesh.castShadow = true;
         group.add(mesh);
