@@ -1,6 +1,6 @@
 /**
  * Pure output scrubbing for the SDK spike, so the report and the committed fixture never carry the
- * owner's temp paths, home folder, username or API key. No I/O: unit-tested directly.
+ * owner's temp paths, home folder, username or any Anthropic key. No I/O: unit-tested directly.
  */
 export interface SanitiseContext {
   /** the spike temp root, in every form the OS may print (realpath and as created) */
@@ -44,8 +44,5 @@ export function makeSanitiser(ctx: SanitiseContext): (s: string) => string {
   };
 }
 
-/** True if the text holds the key, or its last 12 characters (a masked or partial echo). */
-export function leaksKey(text: string, key: string): boolean {
-  if (!key) return false;
-  return text.includes(key) || text.includes(key.slice(-12));
-}
+/** True if the text holds anything shaped like an Anthropic key (`sk-ant-`). */
+export const leaksSecret = (text: string): boolean => /sk-ant-/.test(text);

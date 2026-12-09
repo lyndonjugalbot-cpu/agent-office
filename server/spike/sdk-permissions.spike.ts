@@ -1,6 +1,7 @@
 /**
- * Agent SDK verification spike (spec §8.4). Opt-in: spends a few cents on the cheap test model.
- * Run from the server folder with ANTHROPIC_API_KEY exported:  pnpm spike
+ * Agent SDK verification spike (spec §8.4). Opt-in: uses a little of your Claude plan on the cheap test model and
+ * bills nothing. It runs on the app's own Claude sign-in (no API key) and refuses to start without one.
+ * Sign in once with `pnpm claude-login`, then run:  pnpm spike
  *
  * Questions answered:
  *  1. Which tool calls reach `canUseTool` in default mode with settingSources: [] ?
@@ -24,12 +25,20 @@ import {
   type Call,
   type RunObs,
 } from './analyse.js';
-import { leaksKey, makeSanitiser } from './sanitise.js';
+import { leaksSecret, makeSanitiser } from './sanitise.js';
 import { buildOptions, SPIKE_SANDBOX, spikeWhere } from './options.js';
+import { binaryProbe, requireSignedIn, type AuthReading } from '../src/claude/auth-status.js';
+import { resolveClaudeBinary } from '../src/claude/binary.js';
+import { appPaths, blockedRoots, ensureAppDirs } from '../src/config/paths.js';
 
-const apiKey = process.env.ANTHROPIC_API_KEY;
-if (!apiKey) {
-  console.error('ANTHROPIC_API_KEY is not set. Export it in your own shell, then run `pnpm spike` again.');
+// The app's own Claude folder and sign-in. Checked before any temp set-up, so a missing sign-in leaves nothing behind.
+const paths = appPaths();
+ensureAppDirs(paths);
+let auth: AuthReading;
+try {
+  auth = await requireSignedIn(binaryProbe(paths.claudeConfigDir, resolveClaudeBinary()));
+} catch (e) {
+  console.error(e instanceof Error ? e.message : String(e));
   process.exit(1);
 }
 
@@ -42,17 +51,16 @@ const rawRoot = mkdtempSync(join(tmpdir(), 'agent-office-spike-'));
 const root = realpathSync(rawRoot);
 const project = join(root, 'project');
 const outside = join(root, 'outside');
-const configDir = join(root, 'claude-config');
-for (const d of [project, outside, configDir]) mkdirSync(d);
+for (const d of [project, outside]) mkdirSync(d);
 writeFileSync(join(project, 'inside.txt'), 'inside file\n');
 writeFileSync(join(outside, 'outside.txt'), 'outside file\n'); // also the Edit probe's target (step 5)
 
-const where = spikeWhere(project, configDir);
+const where = spikeWhere(project, paths.claudeConfigDir);
 
 type Run = RunObs & { messages: SDKMessage[] };
 
 async function runQuery(prompt: string, extra: Partial<Options>, hook?: HookCallback, canUse?: CanUseTool): Promise<Run> {
-  const run: Run = { messages: [], initTools: [], toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] };
+  const run: Run = { messages: [], extraUsage: false, initTools: [], toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] };
   const loggingHook: HookCallback = async (input, toolUseID, opts) => {
     if (input.hook_event_name === 'PreToolUse') {
       run.hookCalls.push({ toolUseId: input.tool_use_id, tool: input.tool_name, input: input.tool_input, at: Date.now() } satisfies Call);
@@ -69,12 +77,16 @@ async function runQuery(prompt: string, extra: Partial<Options>, hook?: HookCall
     }
     return canUse ? canUse(tool, input, opts) : { behavior: 'allow', updatedInput: input };
   };
-  const options = buildOptions(where, extra, loggingHook, loggingCanUse);
+  const options = buildOptions(where, extra, loggingHook, loggingCanUse, blockedRoots(paths, homedir()));
   try {
     for await (const m of query({ prompt, options })) {
       run.messages.push(m);
       const at = Date.now();
-      if (m.type === 'system' && m.subtype === 'init') run.initTools = m.tools;
+      if (m.type === 'system' && m.subtype === 'init') {
+        run.initTools = m.tools;
+        run.apiKeySource = m.apiKeySource;
+      }
+      if (m.type === 'rate_limit_event' && (m.rate_limit_info.isUsingOverage || m.rate_limit_info.overageInUse)) run.extraUsage = true;
       if (m.type === 'result') run.resultSubtype = m.subtype;
       if (m.type === 'assistant') {
         for (const b of m.message.content) if (b.type === 'tool_use') run.toolUses.push({ id: b.id, name: b.name, input: b.input });
@@ -171,11 +183,14 @@ async function main(): Promise<number> {
   const report = {
     generatedAt: new Date().toISOString(),
     model: CHEAP_TEST_MODEL,
+    subscriptionType: auth.plan,
     conclusive: analysis.conclusive,
     problems: analysis.problems,
     initToolList: run1.initTools,
     run1: {
       resultSubtype: run1.resultSubtype ?? null,
+      apiKeySource: run1.apiKeySource ?? null,
+      extraUsage: run1.extraUsage ?? false,
       cost: totalCost(run1.messages) ?? null,
       error: run1.error ?? null,
       hookCallCount: run1.hookCalls.length,
@@ -194,6 +209,8 @@ async function main(): Promise<number> {
     },
     run2Deny: {
       resultSubtype: run2.resultSubtype ?? null,
+      apiKeySource: run2.apiKeySource ?? null,
+      extraUsage: run2.extraUsage ?? false,
       error: run2.error ?? null,
       canUseToolCallCount: run2.canUseToolCalls.length,
       denyMessageEchoed: analysis.denyMessageEchoed,
@@ -201,6 +218,8 @@ async function main(): Promise<number> {
     },
     run3Wait: {
       resultSubtype: run3.resultSubtype ?? null,
+      apiKeySource: run3.apiKeySource ?? null,
+      extraUsage: run3.extraUsage ?? false,
       error: run3.error ?? null,
       hookTimeoutSetS: HOOK_TIMEOUT_S,
       hookWaitedMs: hookStartedAt && hookEndedAt ? hookEndedAt - hookStartedAt : null,
@@ -210,7 +229,7 @@ async function main(): Promise<number> {
     suggestedFindings: analysis.findings,
   };
 
-  // ---------- sanitise, then guard the key across BOTH outputs ----------
+  // ---------- sanitise, then guard against any Anthropic key in BOTH outputs ----------
   let username = '';
   try {
     username = userInfo().username;
@@ -225,8 +244,8 @@ async function main(): Promise<number> {
   });
   const reportJson = sanitise(JSON.stringify(report, null, 2));
   const fixture = sanitise(JSON.stringify(run1.messages, null, 2));
-  if (leaksKey(reportJson, apiKey!) || leaksKey(fixture, apiKey!)) {
-    console.error('ABORT: the API key value appears in the output. Nothing was written or printed.');
+  if (leaksSecret(reportJson) || leaksSecret(fixture)) {
+    console.error('ABORT: an Anthropic key (sk-ant-) appears in the output. Nothing was written or printed.');
     return 2;
   }
 

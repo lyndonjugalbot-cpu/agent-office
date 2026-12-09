@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leaksKey, makeSanitiser } from '../../spike/sanitise.js';
+import { leaksSecret, makeSanitiser } from '../../spike/sanitise.js';
 
 const RAW = '/var/folders/ab/cd12ef/T/agent-office-spike-XYZ';
 const REAL = `/private${RAW}`;
@@ -43,14 +43,8 @@ describe('makeSanitiser', () => {
   });
 });
 
-describe('leaksKey', () => {
-  const key = 'sk-test-0123456789abcdefghijKLMNOPQRSTUV';
-
-  it('finds the whole key', () => expect(leaksKey(`x ${key} y`, key)).toBe(true));
-  it('finds the last 12 characters alone', () => expect(leaksKey(`masked ...${key.slice(-12)}`, key)).toBe(true));
-  it('passes text without the key', () => expect(leaksKey('nothing here', key)).toBe(false));
-  it('a short key is matched whole', () => {
-    expect(leaksKey('abc', 'abcd')).toBe(false);
-    expect(leaksKey('xabcdx', 'abcd')).toBe(true);
-  });
+describe('leaksSecret', () => {
+  it('finds an Anthropic key anywhere in the text', () => expect(leaksSecret('x sk-ant-api03-abc')).toBe(true));
+  it('passes other sk- strings', () => expect(leaksSecret('sk-test-1')).toBe(false));
+  it('passes plain text', () => expect(leaksSecret('nothing')).toBe(false));
 });

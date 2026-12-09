@@ -33,6 +33,10 @@ export interface ToolResult { toolUseId: string; isError: boolean; text: string;
 export interface Call { toolUseId: string | undefined; tool: string; input: unknown; at: number }
 
 export interface RunObs {
+  /** from the init message: only 'none' (the Claude sign-in) is the subscription */
+  apiKeySource?: string;
+  /** a rate_limit_event reported extra (paid) usage in use */
+  extraUsage?: boolean;
   error?: string;
   initTools: string[];
   resultSubtype?: string;
@@ -178,6 +182,13 @@ export function analyse(o: Observations): Analysis {
     if (!preToolUseCanWait && !run3.signalAbortedAtEnd && run3.signalAbortedAtEnd !== undefined && !readAfter) {
       problems.push('run 3 read result did not arrive after the hook wait');
     }
+  }
+
+  // Subscription only: every run must be on the Claude sign-in, and none may be on extra usage.
+  for (const [n, r] of [[1, run1], [2, run2], [3, run3]] as const) {
+    if (r.apiKeySource === undefined) problems.push(`run ${n} reported no apiKeySource`);
+    else if (r.apiKeySource !== 'none') problems.push(`run ${n} used apiKeySource ${r.apiKeySource}, not the subscription`);
+    if (r.extraUsage) problems.push(`run ${n} reported extra usage in use`);
   }
 
   const conclusive = problems.length === 0;

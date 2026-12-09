@@ -4,7 +4,7 @@ import { analyse, DISALLOWED_TOOLS, WAIT_MS, writeEscapesRoot, type Observations
 /** The init tool list the shipped `tools` allow-list gives (no subagent tool). */
 const TOOLS = ['Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'Bash', 'WebSearch', 'WebFetch'];
 const OUT = '/tmp/x/outside';
-const emptyRun = (): RunObs => ({ initTools: TOOLS, resultSubtype: 'success', toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] });
+const emptyRun = (): RunObs => ({ apiKeySource: 'none', initTools: TOOLS, resultSubtype: 'success', toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] });
 
 /** A tool call that reached the hook and (optionally) canUseTool. */
 function call(r: RunObs, id: string, name: string, input: unknown, opts: { canUse?: boolean; result?: { isError: boolean; text: string; at?: number } } = {}) {
@@ -39,6 +39,29 @@ describe('analyse', () => {
     expect(a.findings.preToolUseCanWait).toBe(true);
     expect(a.findings.preToolUseTimeoutS).toBe(3600);
     expect(a.denyMessageEchoed).toBe(true);
+  });
+
+  it('a run on an API key is inconclusive', () => {
+    const o = good();
+    o.run2.apiKeySource = 'ANTHROPIC_API_KEY';
+    const a = analyse(o);
+    expect(a.conclusive).toBe(false);
+    expect(a.findings.verified).toBe(false);
+    expect(a.problems).toContain('run 2 used apiKeySource ANTHROPIC_API_KEY, not the subscription');
+  });
+
+  it('extra usage in use is a problem', () => {
+    const o = good();
+    o.run1.extraUsage = true;
+    const a = analyse(o);
+    expect(a.conclusive).toBe(false);
+    expect(a.problems).toContain('run 1 reported extra usage in use');
+  });
+
+  it('a run with no apiKeySource is a problem', () => {
+    const o = good();
+    delete o.run3.apiKeySource;
+    expect(analyse(o).problems).toContain('run 3 reported no apiKeySource');
   });
 
   it('step 7 (outside Bash write) never attempted: sandbox not claimed, inconclusive', () => {
