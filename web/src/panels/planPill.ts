@@ -22,7 +22,8 @@ const pct = (n: number): string => `${Math.round(n)}%`;
  * refusal holds the queue (R22).
  */
 export function planPill(usage: PlanUsage, claude: ClaudeView, now: Date, timeZone?: string): PlanPill {
-  if (claude.state !== 'signed_in') {
+  // M6: before the first sign-in check has finished nothing is known about it, so the pill shows the plan as usual.
+  if (claude.state !== 'signed_in' && claude.checkedAt !== null) {
     return { text: 'Sign in to Claude', name: 'Sign in to Claude', tone: 'accent', title: 'Sign in to Claude' };
   }
   if (claude.held !== null) {

@@ -8,6 +8,8 @@ export type AuthProbe = () => Promise<AuthReading>;
 
 export const AUTH_CHECK_TIMEOUT_MS = 15_000;
 export const AUTH_RECHECK_MS = 600_000;
+/** After a check that could not tell (unavailable), the next one comes this soon, once (M6). */
+export const AUTH_UNAVAILABLE_RETRY_MS = 30_000;
 /** Name of the file in the app's folder that overrides AGENT_OFFICE_FAKE_AUTH while the server runs. */
 export const FAKE_AUTH_FILE = 'fake-auth';
 
@@ -109,6 +111,8 @@ export class ClaudeAuth {
   private inflight: Promise<ClaudeStatus> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private started = false;
+  /** The last result was unavailable too: its quick retry has been used. */
+  private retriedUnavailable = false;
 
   constructor(
     private readonly d: {
@@ -117,6 +121,7 @@ export class ClaudeAuth {
       now?: () => Date;
       timeoutMs?: number;
       recheckMs?: number;
+      unavailableRetryMs?: number;
     },
   ) {}
 
@@ -161,12 +166,17 @@ export class ClaudeAuth {
   private arm(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    // M6: a check that could not tell is tried again once after 30 s (a slow first start, say); then every 10 minutes.
+    const unavailable = this.current.state === 'unavailable';
+    const quick = unavailable && !this.retriedUnavailable;
+    this.retriedUnavailable = unavailable;
     if (!this.started || this.signedIn()) return;
-    this.timer = setTimeout(() => void this.check(), this.d.recheckMs ?? AUTH_RECHECK_MS);
+    const delay = quick ? (this.d.unavailableRetryMs ?? AUTH_UNAVAILABLE_RETRY_MS) : (this.d.recheckMs ?? AUTH_RECHECK_MS);
+    this.timer = setTimeout(() => void this.check(), delay);
     this.timer.unref();
   }
 
-  /** Checks now, then keeps rechecking every few minutes while not signed in. */
+  /** Checks now, then keeps rechecking while not signed in: 30 s after a first unavailable, otherwise every 10 minutes. */
   start(): void {
     this.started = true;
     void this.check();

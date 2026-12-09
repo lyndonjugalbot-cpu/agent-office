@@ -21,6 +21,12 @@ describe('claudeStatusView', () => {
     expect(claudeStatusView(st({ state: 'wrong_method' })).command).toBeNull();
   });
   it('unavailable', () => expect(text(st({ state: 'unavailable' }))).toBe("Couldn't check the Claude sign-in"));
+  it('M6: before the first check it says it is checking, whatever the state', () => {
+    for (const state of ['unavailable', 'signed_out'] as const) {
+      expect(text(st({ state, checkedAt: null }))).toBe('Checking the Claude sign-in…');
+      expect(claudeStatusView(st({ state, checkedAt: null })).command).toBeNull();
+    }
+  });
   it('nothing held: no held line', () => expect(claudeStatusView(st({})).held).toBeNull());
   it('a held queue says why and what opens it', () =>
     expect(claudeStatusView(st({ held: SIGN_IN_EXPIRED })).held).toBe(

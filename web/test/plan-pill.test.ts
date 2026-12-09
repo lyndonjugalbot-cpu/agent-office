@@ -47,6 +47,13 @@ describe('planPill', () => {
     expect(planPill(usage(), { ...SIGNED_IN, state: 'signed_out', held: SIGN_IN_EXPIRED }, now, 'UTC'))
       .toMatchObject({ text: 'Sign in to Claude', name: 'Sign in to Claude', tone: 'accent' }));
 
+  it('M6: before the first sign-in check, the pill shows the plan usage, not a sign-in prompt', () => {
+    const unchecked: ClaudeView = { ...SIGNED_IN, state: 'unavailable', checkedAt: null };
+    expect(planPill(usage({ five_hour: w(42), seven_day: w(18) }), unchecked, now, 'UTC'))
+      .toMatchObject({ text: 'Plan 42% · Week 18%', tone: 'neutral' });
+    expect(planPill(usage(), unchecked, now, 'UTC')).toMatchObject({ text: 'Plan —', name: 'Plan usage: not known yet', tone: 'neutral' });
+  });
+
   it('hover lists each known window with its reset', () =>
     expect(planPill(usage({ seven_day: w(18, '2026-12-11T09:00:00.000Z'), five_hour: w(42, '2026-12-09T15:45:00.000Z') }), SIGNED_IN, now, 'UTC').title)
       .toBe('5-hour: 42%, resets 3:45pm\nWeekly: 18%, resets Fri 9:00am'));

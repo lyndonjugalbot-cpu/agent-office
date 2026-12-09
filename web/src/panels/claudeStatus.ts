@@ -21,6 +21,8 @@ export function claudeStatusView(s: ClaudeView): ClaudeStatusView {
 }
 
 function signInLine(s: ClaudeView): { line: Segment[]; command: string | null } {
+  // M6: the first check has not finished yet.
+  if (s.checkedAt === null) return { line: ['Checking the Claude sign-in…'], command: null };
   switch (s.state) {
     case 'signed_in': {
       const who = s.email ? ` as ${s.email}` : '';

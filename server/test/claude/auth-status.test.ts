@@ -112,6 +112,42 @@ describe('ClaudeAuth', () => {
     a.stop();
   });
 
+  it('M6: an unavailable result is checked again after 30 s once, then every 10 minutes', async () => {
+    const states: AuthReading['state'][] = ['unavailable', 'unavailable', 'unavailable', 'signed_in'];
+    const probe = vi.fn<AuthProbe>(async () => reading(states.shift() ?? 'signed_in'));
+    const a = new ClaudeAuth({ probe });
+    a.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(probe).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(probe).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(probe).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(probe).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(probe).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(probe).toHaveBeenCalledTimes(4);
+    expect(a.signedIn()).toBe(true);
+    a.stop();
+  });
+
+  it('M6: after another result, a later unavailable gets its quick retry again', async () => {
+    const states: AuthReading['state'][] = ['unavailable', 'signed_out', 'unavailable', 'signed_in'];
+    const probe = vi.fn<AuthProbe>(async () => reading(states.shift() ?? 'signed_in'));
+    const a = new ClaudeAuth({ probe });
+    a.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(probe).toHaveBeenCalledTimes(2); // unavailable, then 30 s later signed_out
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(probe).toHaveBeenCalledTimes(3); // unavailable again
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(probe).toHaveBeenCalledTimes(4);
+    expect(a.signedIn()).toBe(true);
+    a.stop();
+  });
+
   it('stop() prevents further timed checks', async () => {
     const probe = vi.fn<AuthProbe>(async () => reading('signed_out'));
     const a = new ClaudeAuth({ probe });
