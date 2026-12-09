@@ -57,7 +57,7 @@ function wire(): void {
     team: new Team({ store, roster, events: bus }),
     projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
     settings: () => ({ concurrency, defaultBudgetUsd: 5 }),
-    signedIn: () => signedIn, onSignInFailed: () => onSignInFailed(), now: () => nowDate, plan,
+    signedIn: () => signedIn, onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
   });
 }
 function build(scripts: FakeStep[][]) {
@@ -312,11 +312,12 @@ describe('TaskScheduler', () => {
     expect(sched.view(t.id)).not.toHaveProperty('sessionCostUsd');
   });
 
-  it('a 401 error asks for a sign-in re-check', async () => {
+  it('a 401 error asks for a sign-in re-check, with the refusal', async () => {
     build([[{ throw: '401 authentication_error' }]]);
     const t = sched.create(body());
     await settle();
     expect(onSignInFailed).toHaveBeenCalledTimes(1);
+    expect(onSignInFailed).toHaveBeenCalledWith(SIGN_IN_EXPIRED_MESSAGE);
     expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SIGN_IN_EXPIRED_MESSAGE });
   });
 
@@ -328,11 +329,12 @@ describe('TaskScheduler', () => {
     expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SIGN_IN_EXPIRED_MESSAGE });
   });
 
-  it('a run not on the subscription fails and asks for a sign-in re-check', async () => {
+  it('a run not on the subscription fails and asks for a sign-in re-check, with the refusal', async () => {
     build([[{ init: { apiKeySource: 'ANTHROPIC_API_KEY' } }, { say: 'hello' }, { result: { costUsd: 0 } }]]);
     const t = sched.create(body());
     await settle();
     expect(onSignInFailed).toHaveBeenCalledTimes(1);
+    expect(onSignInFailed).toHaveBeenCalledWith(SUBSCRIPTION_ONLY_MESSAGE);
     expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SUBSCRIPTION_ONLY_MESSAGE });
   });
 

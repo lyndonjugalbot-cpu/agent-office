@@ -1,4 +1,4 @@
-import { formatResetTime, type ClaudeStatus, type PlanUsage } from '@agent-office/shared';
+import { formatResetTime, type ClaudeView, type PlanUsage } from '@agent-office/shared';
 
 export interface PlanPill {
   text: string;
@@ -17,10 +17,16 @@ const ORDER = ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet'];
 
 const pct = (n: number): string => `${Math.round(n)}%`;
 
-/** What the top bar's plan pill says: usage of the 5-hour and weekly windows, the limit, or a sign-in prompt. */
-export function planPill(usage: PlanUsage, claude: ClaudeStatus, now: Date, timeZone?: string): PlanPill {
+/**
+ * What the top bar's plan pill says: usage of the 5-hour and weekly windows, the limit, a sign-in prompt, or that a
+ * refusal holds the queue (R22).
+ */
+export function planPill(usage: PlanUsage, claude: ClaudeView, now: Date, timeZone?: string): PlanPill {
   if (claude.state !== 'signed_in') {
     return { text: 'Sign in to Claude', name: 'Sign in to Claude', tone: 'accent', title: 'Sign in to Claude' };
+  }
+  if (claude.held !== null) {
+    return { text: 'Check Claude sign-in', name: 'Check Claude sign-in', tone: 'accent', title: claude.held };
   }
   const keys = Object.keys(usage.windows).sort((a, b) => {
     const ia = ORDER.indexOf(a);

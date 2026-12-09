@@ -1,11 +1,26 @@
-import type { ClaudeStatus } from '@agent-office/shared';
+import type { ClaudeView } from '@agent-office/shared';
 
 export type Segment = string | { code: string };
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** The sign-in line for Settings, as text and `code` segments, and the command to run when signed out. */
-export function claudeStatusView(s: ClaudeStatus): { line: Segment[]; command: string | null } {
+export interface ClaudeStatusView {
+  line: Segment[];
+  command: string | null;
+  /** Why the queue is held although the sign-in looks good (R22), or null. */
+  held: string | null;
+}
+
+/**
+ * The sign-in line for Settings, as text and `code` segments, the command to run when signed out, and the line that
+ * says a refusal holds the queue.
+ */
+export function claudeStatusView(s: ClaudeView): ClaudeStatusView {
+  const held = s.held === null ? null : `Claude refused the last task. ${s.held} New tasks wait until you press Check again.`;
+  return { ...signInLine(s), held };
+}
+
+function signInLine(s: ClaudeView): { line: Segment[]; command: string | null } {
   switch (s.state) {
     case 'signed_in': {
       const who = s.email ? ` as ${s.email}` : '';

@@ -1,6 +1,6 @@
 import {
   CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_BUDGET_USD, DEFAULT_CONCURRENCY,
-  type ClaudeStatus, type SettingsPutBody, type SettingsView,
+  type ClaudeView, type SettingsPutBody, type SettingsView,
 } from '@agent-office/shared';
 import type { EventBus } from '../events/bus.js';
 import type { Store } from '../store/types.js';
@@ -10,15 +10,16 @@ export interface SettingsService {
   update(b: SettingsPutBody): SettingsView;
   concurrency(): number;
   defaultBudgetUsd(): number;
-  /** Tells clients the settings view changed (the Claude sign-in status did). */
+  /** Tells clients the settings view changed (the Claude sign-in status or its hold did). */
   announce(): void;
 }
 
-/** Owner settings: the default budget and concurrency live in the store's settings table; the sign-in status comes from ClaudeAuth. */
+/** Owner settings: the default budget and concurrency live in the store's settings table; the sign-in status comes from ClaudeAuth and the sign-in hold. */
 export function createSettings(d: {
   store: Store;
   events: EventBus;
-  claude: () => ClaudeStatus;
+  /** The sign-in status, with the hold that keeps the queue closed (R22). */
+  claude: () => ClaudeView;
   /** Concurrency or the default budget changed. */
   onLimitsChanged: () => void;
 }): SettingsService {

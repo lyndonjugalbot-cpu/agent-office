@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { ClaudeStatus, PlanUsage } from '@agent-office/shared';
+import type { ClaudeView, PlanUsage } from '@agent-office/shared';
 import { planPill } from '../src/panels/planPill';
 
 const now = new Date('2026-12-09T12:00:00Z');
-const SIGNED_IN: ClaudeStatus = { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: null };
+const SIGNED_IN: ClaudeView = { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: '2026-12-09T11:59:00Z', held: null };
+const SIGN_IN_EXPIRED = 'Your Claude sign-in has expired or was refused. Run pnpm claude-login.';
 const w = (utilization: number, resetsAt: string | null = null) => ({ utilization, resetsAt });
 const usage = (windows: PlanUsage['windows'] = {}, limitedUntil: string | null = null): PlanUsage => ({ windows, limitedUntil, updatedAt: null });
 
@@ -20,6 +21,14 @@ describe('planPill', () => {
 
   it.each(['signed_out', 'wrong_method', 'unavailable'] as const)('%s asks to sign in, even when limited', (state) =>
     expect(planPill(usage({}, '2026-12-09T15:45:00Z'), { ...SIGNED_IN, state }, now, 'UTC'))
+      .toMatchObject({ text: 'Sign in to Claude', name: 'Sign in to Claude', tone: 'accent' }));
+
+  it('a held queue asks to check the sign-in, with the refusal on hover, even when limited', () =>
+    expect(planPill(usage({ five_hour: w(42) }, '2026-12-09T15:45:00Z'), { ...SIGNED_IN, held: SIGN_IN_EXPIRED }, now, 'UTC'))
+      .toEqual({ text: 'Check Claude sign-in', name: 'Check Claude sign-in', tone: 'accent', title: SIGN_IN_EXPIRED }));
+
+  it('not signed in still wins over a held queue', () =>
+    expect(planPill(usage(), { ...SIGNED_IN, state: 'signed_out', held: SIGN_IN_EXPIRED }, now, 'UTC'))
       .toMatchObject({ text: 'Sign in to Claude', name: 'Sign in to Claude', tone: 'accent' }));
 
   it('hover lists each known window with its reset', () =>

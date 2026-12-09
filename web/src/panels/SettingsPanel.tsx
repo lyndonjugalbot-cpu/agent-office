@@ -75,6 +75,7 @@ export function SettingsPanel() {
           </p>
           {claude.command && <p>Run <code data-testid="claude-command">{claude.command}</code></p>}
           <p className="text-muted">Keep extra usage turned off in your Claude account settings.</p>
+          {claude.held && <p data-testid="claude-held" className="text-danger">{claude.held}</p>}
           <button data-testid="claude-check" type="button" disabled={checking} onClick={() => void checkAgain()}
             className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50">
             Check again

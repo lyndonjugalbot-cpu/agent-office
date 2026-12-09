@@ -7,6 +7,7 @@ import { ClaudeAuth, binaryProbe, fakeProbe, FAKE_AUTH_FILE, type AuthProbe } fr
 import { resolveClaudeBinary } from './claude/binary.js';
 import { REMOVED_KEY_LOG, removeStoredApiKey } from './config/config-file.js';
 import { PlanUsageStore } from './claude/plan-usage.js';
+import { SignInHold } from './claude/sign-in-hold.js';
 import { createSettings, type SettingsService } from './config/settings.js';
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS } from './gate/findings.js';
@@ -41,6 +42,8 @@ export interface AppDeps {
   settings: SettingsService;
   plan: PlanUsageStore;
   claude: ClaudeAuth;
+  /** Holds the queue after a sign-in failure; only the owner's Check again opens a latched one (R13, R22). */
+  signInHold: SignInHold;
 }
 
 const isFake = (o: { engine?: AgentEngine }): boolean => o.engine !== undefined || process.env.AGENT_OFFICE_ENGINE === 'fake';
@@ -98,8 +101,6 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   });
   // The settings view reads the sign-in status; the status's onChange announces it and starts the queue.
   let settingsRef: SettingsService | undefined;
-  // R13: from a sign-in failure until the re-check settles, the queue starts nothing.
-  let recheckPending = false;
   const claude = new ClaudeAuth({
     probe,
     onChange: (st) => {
@@ -111,10 +112,13 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
       }
     },
   });
+  // R13, R22: from a sign-in failure until the re-check settles the queue starts nothing, and a refusal the check
+  // can't see keeps it closed until the owner's Check again.
+  const signInHold = new SignInHold({ claude, announce: () => settingsRef?.announce(), kick: () => sched().kick() });
   const settings = createSettings({
     store,
     events,
-    claude: () => claude.status(),
+    claude: () => ({ ...claude.status(), held: signInHold.held() }),
     onLimitsChanged: () => sched().kick(),
   });
   settingsRef = settings;
@@ -141,22 +145,12 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     projects,
     settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
     plan,
-    // Nothing starts until a sign-in is known; a sign-in failure asks for a new check.
-    signedIn: () => !recheckPending && claude.signedIn(),
-    onSignInFailed: () => {
-      recheckPending = true;
-      void claude.check().catch(() => {}).finally(() => {
-        recheckPending = false;
-        try {
-          if (claude.signedIn()) sched().kick();
-        } catch (err) {
-          console.error('Restarting the queue after a sign-in check failed:', err);
-        }
-      });
-    },
+    // Nothing starts until a sign-in is known, nor while a sign-in failure holds the queue.
+    signedIn: () => signInHold.open(),
+    onSignInFailed: (message) => signInHold.failed(message),
   });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, plan, claude };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, plan, claude, signInHold };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */

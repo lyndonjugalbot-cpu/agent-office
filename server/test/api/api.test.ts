@@ -14,7 +14,7 @@ import { createApp, type AppDeps } from '../../src/app.js';
 import type { AuthReading } from '../../src/claude/auth-status.js';
 import { appPaths, ensureAppDirs } from '../../src/config/paths.js';
 import { REMOVED_KEY_LOG } from '../../src/config/config-file.js';
-import { SIGN_IN_EXPIRED_MESSAGE } from '../../src/runner/explain-error.js';
+import { SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
 import { FakeEngine, type FakeScript } from '../../src/runner/fake-engine.js';
 
 const FIX = join(import.meta.dirname, '..', 'fixtures', 'agency-agents');
@@ -29,6 +29,7 @@ const SCRIPTS: FakeScript[] = [
   { match: 'ASK', steps: [{ tool: 'Bash', input: { command: 'npm install left-pad' } }, { result: { costUsd: 0 } }] },
   { match: 'RATE', steps: [{ rateLimit: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.42 } }, { result: { costUsd: 0 } }] },
   { match: 'BADKEY', steps: [{ throw: '401 authentication_error' }] },
+  { match: 'OFFSUB', steps: [{ init: { apiKeySource: 'ANTHROPIC_API_KEY' } }, { say: 'hi' }, { result: { costUsd: 0 } }] },
 ];
 
 let auth: AuthReading;
@@ -230,7 +231,7 @@ describe('REST', () => {
   });
 
   it('settings view has the limits and the sign-in status; an apiKey field is a 400', async () => {
-    expect((await get('/api/settings')).json()).toEqual({ defaultBudgetUsd: 5, concurrency: 3, claude: { ...auth, checkedAt: expect.any(String) } });
+    expect((await get('/api/settings')).json()).toEqual({ defaultBudgetUsd: 5, concurrency: 3, claude: { ...auth, checkedAt: expect.any(String), held: null } });
     expect((await put('/api/settings', { apiKey: 'sk-ant-api03-' + 'x'.repeat(20) })).statusCode).toBe(400);
   });
 
@@ -390,7 +391,7 @@ describe('decisions', () => {
     expect(probeCalls).toBe(1);
   });
 
-  it('R13: after a sign-in failure the queue holds until the re-check resolves', async () => {
+  it('R13: after a sign-in failure the queue holds until the re-check resolves; a signed-out result holds it too', async () => {
     let release: () => void = () => {};
     gate = new Promise<void>((r) => { release = r; });
     const projectId = await createProject();
@@ -399,7 +400,69 @@ describe('decisions', () => {
     const next = await createTask(await hire(SLUG2), projectId, 'QUICK');
     await new Promise((r) => setTimeout(r, 50));
     expect(await taskStatus(next)).toBe('queued');
+    auth = { state: 'signed_out', email: null, plan: null, expiresAt: null };
     release();
+    gate = null;
+    await waitFor(() => deps.claude.status().state === 'signed_out');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    expect((await get('/api/settings')).json().claude.held).toBeNull(); // not latched: the sign-in itself holds the queue
+    auth = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null };
+    await deps.claude.check(); // e.g. the 10-minute check once the owner signed in again
+    await waitStatus(next, 'done');
+  });
+
+  it('R22: a refusal the status check cannot see latches the queue; only Check again opens it', async () => {
+    const projectId = await createProject();
+    const bad = await createTask(await hire(), projectId, 'BADKEY');
+    await waitStatus(bad, 'failed');
+    await waitFor(() => probeCalls >= 1); // the re-check ran, and still says signed in
+    await new Promise((r) => setTimeout(r, 50));
+    const next = await createTask(await hire(SLUG2), projectId, 'QUICK');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    expect(deps.claude.status().state).toBe('signed_in');
+    expect((await get('/api/settings')).json().claude.held).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    expect(emitted.some((e) => e.type === 'settings.updated' && e.settings.claude.held === SIGN_IN_EXPIRED_MESSAGE)).toBe(true);
+    // A check that is not the owner's (the 10-minute timer runs exactly this) finds signed in and changes nothing.
+    await deps.claude.check();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    expect(deps.signInHold.held()).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    // Check again (the owner) clears it and the task runs.
+    const r = await post('/api/claude/status', {});
+    expect(r.json().state).toBe('signed_in');
+    await waitStatus(next, 'done');
+    expect((await get('/api/settings')).json().claude.held).toBeNull();
+    expect(emitted.filter((e) => e.type === 'settings.updated').at(-1)).toMatchObject({ settings: { claude: { held: null } } });
+  });
+
+  it('R22: a run refused as not on the subscription latches the queue the same way', async () => {
+    const projectId = await createProject();
+    const bad = await createTask(await hire(), projectId, 'OFFSUB');
+    await waitStatus(bad, 'failed');
+    expect((await get(`/api/tasks/${bad}`)).json().task.error).toBe(SUBSCRIPTION_ONLY_MESSAGE);
+    await waitFor(() => deps.signInHold.held() === SUBSCRIPTION_ONLY_MESSAGE);
+    const next = await createTask(await hire(SLUG2), projectId, 'QUICK');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    await post('/api/claude/status', {});
+    await waitStatus(next, 'done');
+  });
+
+  it('R22: Check again that finds the sign-in gone keeps the latch', async () => {
+    const projectId = await createProject();
+    await waitStatus(await createTask(await hire(), projectId, 'BADKEY'), 'failed');
+    await waitFor(() => deps.signInHold.held() !== null);
+    auth = { state: 'signed_out', email: null, plan: null, expiresAt: null };
+    expect((await post('/api/claude/status', {})).json().state).toBe('signed_out');
+    expect(deps.signInHold.held()).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    auth = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null };
+    await deps.claude.check(); // the 10-minute check, armed while signed out
+    const next = await createTask(await hire(SLUG2), projectId, 'QUICK');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    await post('/api/claude/status', {});
     await waitStatus(next, 'done');
   });
 

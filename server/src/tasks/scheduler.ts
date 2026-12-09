@@ -58,8 +58,8 @@ export class TaskScheduler {
       settings: () => { concurrency: number; defaultBudgetUsd: number };
       /** Nothing starts while this is false (no Claude sign-in known yet, or signed out). */
       signedIn: () => boolean;
-      /** A run ended with a sign-in failure: the owner's sign-in should be checked again. */
-      onSignInFailed?: () => void;
+      /** A run ended with a sign-in failure (`message`, its error): the owner's sign-in should be checked again. */
+      onSignInFailed?: (message: string) => void;
       /** The Claude plan's limit: nothing starts before its `limitedUntil` (spec §6.2). */
       plan: PlanUsageStore;
       now?: () => Date;
@@ -328,7 +328,7 @@ export class TaskScheduler {
         });
         this.changed(taskId);
       }
-      if (isSignInFailure(outcome.error)) this.d.onSignInFailed?.();
+      if (outcome.error !== null && isSignInFailure(outcome.error)) this.d.onSignInFailed?.(outcome.error);
     } catch (err) {
       console.error('TaskScheduler: finishing a task failed:', err);
     } finally {

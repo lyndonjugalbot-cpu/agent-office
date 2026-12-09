@@ -120,10 +120,17 @@ export const ClaudeStatus = z.object({
 });
 export type ClaudeStatus = z.infer<typeof ClaudeStatus>;
 
+/**
+ * The sign-in status as Settings and the plan pill show it. `held` is the refusal that holds the queue although the
+ * status check still says signed in (R22): new tasks wait until the owner presses Check again. Otherwise null.
+ */
+export const ClaudeView = ClaudeStatus.extend({ held: z.string().nullable() });
+export type ClaudeView = z.infer<typeof ClaudeView>;
+
 export const SettingsView = z.object({
   defaultBudgetUsd: z.number(),
   concurrency: z.number(),
-  claude: ClaudeStatus,
+  claude: ClaudeView,
 });
 export type SettingsView = z.infer<typeof SettingsView>;
 
