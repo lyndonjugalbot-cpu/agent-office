@@ -7,6 +7,7 @@ import type { Approvals } from '../approvals/approvals.js';
 import { ConflictError, NotFoundError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
+import { redactSecrets } from '../redact.js';
 import { explainError } from '../runner/explain-error.js';
 import { buildFirstPrompt } from '../runner/persona.js';
 import { API_KEY_REJECTED_MESSAGE, hasBudgetLeft, type RunOutcome, type Runner } from '../runner/runner.js';
@@ -54,7 +55,6 @@ export class TaskScheduler {
       projects: Projects;
       settings: () => { concurrency: number; defaultBudgetUsd: number };
       onApiKeyRejected?: () => void;
-      apiKey?: () => string | null;
       /** Start paused, as after a rejected key: set when there is no usable key at startup. apiKeyChanged() lifts it. */
       paused?: boolean;
       now?: () => Date;
@@ -253,8 +253,7 @@ export class TaskScheduler {
         outcome = await this.d.runner.run({ task, agent, project, departmentLabel: this.departmentLabel(agent.division), prompt });
       } catch (err) {
         const text = explainError(err) || 'The agent stopped with an unexpected error.';
-        const key = this.d.apiKey?.();
-        outcome = { status: 'failed', costUsd: 0, error: key ? text.split(key).join('[redacted]') : text };
+        outcome = { status: 'failed', costUsd: 0, error: redactSecrets(text) };
       }
       this.finish(task.id, outcome);
     })();

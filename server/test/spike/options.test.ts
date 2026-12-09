@@ -55,10 +55,10 @@ describe('the spike measures what ships', () => {
   });
 
   it('builds the child env with the shipped agentEnv', () => {
-    const w = spikeWhere('/tmp/spike-root/project', 'sk-ant-spike-test', '/tmp/spike-root/claude-config');
+    const w = spikeWhere('/tmp/spike-root/project', '/tmp/spike-root/claude-config');
     expect(w).toEqual({
       cwd: '/tmp/spike-root/project',
-      env: agentEnv('sk-ant-spike-test', '/tmp/spike-root/claude-config'),
+      env: agentEnv('/tmp/spike-root/claude-config'),
     });
     expect(w.env).toMatchObject({
       CLAUDE_CONFIG_DIR: '/tmp/spike-root/claude-config', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',

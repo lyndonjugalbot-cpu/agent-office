@@ -25,7 +25,6 @@ let task: TaskRow;
 let req: RunRequest;
 let emitted: ServerEvent[];
 let changed: number[];
-let apiKey: string | null;
 let home: string;
 let onChanged: (id: number) => void;
 
@@ -33,7 +32,7 @@ function build(steps: FakeStep[][]) {
   engine = new FakeEngine(steps);
   runner = new Runner({
     engine, store, events: bus, approvals, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
-    apiKey: () => apiKey, onTaskChanged: (id) => onChanged(id), now: () => new Date(T),
+    onTaskChanged: (id) => onChanged(id), now: () => new Date(T),
   });
 }
 const runFake = (steps: FakeStep[]) => {
@@ -52,7 +51,6 @@ beforeEach(() => {
   emitted = [];
   changed = [];
   onChanged = (id) => changed.push(id);
-  apiKey = 'sk-test';
   bus.subscribe((e) => emitted.push(e));
   approvals = new Approvals({ store, events: bus, onPendingChanged: () => {} });
   agent = store.agents.insert({
@@ -104,10 +102,10 @@ describe('Runner', () => {
     expect(runner.currentAction(task.id)).toBeNull();
   });
 
-  it('passes cwd, model, remaining budget, resume, persona and api key', async () => {
+  it('passes cwd, model, remaining budget, resume and persona', async () => {
     await runFake([{ result: { costUsd: 0 } }]);
     expect(engine.calls[0]).toMatchObject({
-      cwd: project.folderPath, model: agent.model, budgetUsd: 3.5, resumeSessionId: 's1', apiKey: 'sk-test', prompt: 'go',
+      cwd: project.folderPath, model: agent.model, budgetUsd: 3.5, resumeSessionId: 's1', prompt: 'go',
     });
     expect(engine.calls[0]!.systemPromptAppend).toContain('- You are Vid in the Marketing department, working for one person.');
   });
@@ -324,18 +322,18 @@ describe('Runner fix round 1', () => {
     runner.stop(task.id);
     expect((await p).status).toBe('stopped');
   });
-  it('M5: the api key is redacted from events', async () => {
-    await runFake([{ say: 'my key is sk-test ok' }, { tool: 'Glob', input: { pattern: 'sk-test' } }, { result: { costUsd: 0 } }]);
+  it('M5: Anthropic secrets are redacted from events', async () => {
+    await runFake([{ say: 'my key is sk-ant-api03-xyz ok' }, { tool: 'Glob', input: { pattern: 'sk-ant-api03-xyz' } }, { result: { costUsd: 0 } }]);
     const all = JSON.stringify(store.events.list(task.id)) + JSON.stringify(emitted);
-    expect(all).not.toContain('sk-test');
+    expect(all).not.toContain('sk-ant-api03-xyz');
     expect(store.events.list(task.id)[0]!.summary).toBe('my key is [redacted] ok');
   });
   it('M5: the current action and the outcome error are redacted too', async () => {
     let during: string | null = null;
     bus.subscribe((e) => { if (e.type === 'task.event' && e.event.kind === 'action') during = runner.currentAction(task.id); });
-    const out = await runFake([{ tool: 'Glob', input: { pattern: 'sk-test' } }, { throw: 'bad key sk-test' }]);
+    const out = await runFake([{ tool: 'Glob', input: { pattern: 'sk-ant-api03-xyz' } }, { throw: 'bad sk-ant-api03-xyz' }]);
     expect(during).toBe('Searched files for “[redacted]”');
-    expect(out.error).not.toContain('sk-test');
+    expect(out.error).toBe('bad [redacted]');
   });
   it('M8: action and action_failed carry the tool use id', async () => {
     await runFake([{ tool: 'Read', input: { file_path: 'a.txt' } }, { tool: 'Read', input: { file_path: join(home, '.claude.json') } }, { result: { costUsd: 0 } }]);

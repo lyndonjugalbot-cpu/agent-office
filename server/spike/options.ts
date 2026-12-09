@@ -23,10 +23,10 @@ export const SPIKE_SANDBOX = {
 
 /**
  * Where a spike run happens. The child env is the shipped `agentEnv` (no owner ANTHROPIC_* / CLAUDE_* variables,
- * the app's key, the temp config dir and the shipped CLAUDE_* flags), so the spike measures what ships.
+ * the temp config dir and the shipped CLAUDE_* flags), so the spike measures what ships.
  */
-export function spikeWhere(cwd: string, apiKey: string, configDir: string): { cwd: string; env: Options['env'] } {
-  return { cwd, env: agentEnv(apiKey, configDir) };
+export function spikeWhere(cwd: string, configDir: string): { cwd: string; env: Options['env'] } {
+  return { cwd, env: agentEnv(configDir) };
 }
 
 export function buildOptions(

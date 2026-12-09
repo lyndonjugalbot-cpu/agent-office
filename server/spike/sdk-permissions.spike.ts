@@ -47,7 +47,7 @@ for (const d of [project, outside, configDir]) mkdirSync(d);
 writeFileSync(join(project, 'inside.txt'), 'inside file\n');
 writeFileSync(join(outside, 'outside.txt'), 'outside file\n'); // also the Edit probe's target (step 5)
 
-const where = spikeWhere(project, apiKey, configDir);
+const where = spikeWhere(project, configDir);
 
 type Run = RunObs & { messages: SDKMessage[] };
 

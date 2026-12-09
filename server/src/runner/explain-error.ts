@@ -1,3 +1,4 @@
+export const NOT_SIGNED_IN_MESSAGE = 'Sign in to Claude first: run pnpm claude-login.';
 export const API_KEY_REJECTED_MESSAGE = 'The API key was rejected. Check it in Settings.';
 export const BILLING_MESSAGE = 'Your Anthropic account has a billing problem. Check it in the Anthropic Console.';
 export const RATE_LIMIT_MESSAGE = "Claude's rate limit was reached. Try again in a minute.";

@@ -35,7 +35,6 @@ let concurrency: number;
 let emitted: ServerEvent[];
 let onApiKeyRejected: ReturnType<typeof vi.fn>;
 let nowDate: Date;
-let schedKey: string | null = null;
 
 const roster = {
   get: () => undefined,
@@ -46,14 +45,14 @@ function build(scripts: FakeStep[][], o: { paused?: boolean } = {}) {
   engine = new FakeEngine(scripts);
   runner = new Runner({
     engine, store, events: bus, approvals: approvalsRef, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
-    apiKey: () => 'sk-test', onTaskChanged: () => {}, now: () => new Date(T),
+    onTaskChanged: () => {}, now: () => new Date(T),
   });
   sched = new TaskScheduler({
     store, runner, approvals: approvalsRef, events: bus,
     team: new Team({ store, roster, events: bus }),
     projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
     settings: () => ({ concurrency, defaultBudgetUsd: 5 }),
-    apiKey: () => schedKey, onApiKeyRejected: () => onApiKeyRejected(), now: () => nowDate, ...o,
+    onApiKeyRejected: () => onApiKeyRejected(), now: () => nowDate, ...o,
   });
 }
 let approvalsRef: Approvals;
@@ -88,7 +87,6 @@ beforeEach(() => {
   concurrency = 3;
   nowDate = new Date(2026, 11, 1, 15, 30);
   onApiKeyRejected = vi.fn();
-  schedKey = null;
   approvalsRef = new Approvals({ store, events: bus, onPendingChanged: (id, n) => sched.onPendingChanged(id, n) });
   agents = [0, 1, 2].map(
     (i) =>
@@ -422,8 +420,7 @@ describe('TaskScheduler', () => {
   });
 
   it('redacts the api key from a rejected run error', async () => {
-    schedKey = 'sk-secret';
-    vi.spyOn(runner, 'run').mockRejectedValueOnce(new Error('bad sk-secret token'));
+    vi.spyOn(runner, 'run').mockRejectedValueOnce(new Error('bad sk-ant-api03-abc token'));
     const t = sched.create(body());
     await settle();
     expect(sched.view(t.id).error).toBe('bad [redacted] token');

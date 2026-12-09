@@ -19,7 +19,6 @@ import {
   EngineNotVerifiedError,
   mapSdkMessage,
   PRE_TOOL_USE_TIMEOUT_MESSAGE,
-  NO_API_KEY_MESSAGE,
   OWNER_CREDENTIAL_ENV,
 } from '../../src/runner/claude-engine.js';
 import type { EngineMessage, EnginePermissions, EngineRunParams, PermissionDecision } from '../../src/runner/engine.js';
@@ -78,7 +77,7 @@ beforeEach(() => {
   };
   params = {
     prompt: 'go', cwd: '/proj', systemPromptAppend: 'You are Vid.', model: 'claude-haiku-5-5', budgetUsd: 2.5,
-    apiKey: 'sk-ant-test-key', permissions: perms as unknown as EnginePermissions, abortSignal: runAc.signal,
+    permissions: perms as unknown as EnginePermissions, abortSignal: runAc.signal,
   };
   deps = { findings, claudeConfigDir: '/app/.agent-office/claude', abortController: new AbortController(), blockedRoots: ROOTS };
 });
@@ -135,7 +134,6 @@ describe('buildQueryOptions', () => {
     }));
 
   it("never passes the owner's own Claude credentials or routing", () => {
-    vi.stubEnv('ANTHROPIC_API_KEY', 'owner-key');
     vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'owner-token');
     vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'owner-oauth');
     vi.stubEnv('ANTHROPIC_BASE_URL', 'https://proxy.example');
@@ -148,9 +146,7 @@ describe('buildQueryOptions', () => {
       'CLAUDE_CODE_USE_VERTEX', 'AWS_BEARER_TOKEN_BEDROCK']) {
       expect(Object.keys(env)).not.toContain(k);
     }
-    expect(env.ANTHROPIC_API_KEY).toBe(params.apiKey);
     expect(env.CLAUDE_CONFIG_DIR).toBe(deps.claudeConfigDir);
-    expect(Object.values(env)).not.toContain('owner-key');
     expect(process.env.ANTHROPIC_AUTH_TOKEN).toBe('owner-token'); // the server's own env is untouched
   });
 
@@ -159,7 +155,7 @@ describe('buildQueryOptions', () => {
       'ANTHROPIC_VERTEX_BASE_URL', 'CLAUDECODE', 'AI_AGENT', 'CCR_X']) vi.stubEnv(k, 'owner');
     const env = buildQueryOptions(params, deps).env!;
     expect(Object.keys(env).filter((k) => /^(ANTHROPIC_|CLAUDE_)/.test(k)).sort()).toEqual([
-      'ANTHROPIC_API_KEY', 'CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+      'CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
       'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', 'CLAUDE_CONFIG_DIR',
     ]);
     expect(Object.values(env)).not.toContain('owner');
@@ -167,16 +163,24 @@ describe('buildQueryOptions', () => {
   });
 
   it('agentEnv is the env buildQueryOptions passes', () =>
-    expect(buildQueryOptions(params, deps).env).toEqual(agentEnv(params.apiKey!, deps.claudeConfigDir)));
+    expect(buildQueryOptions(params, deps).env).toEqual(agentEnv(deps.claudeConfigDir)));
+
+  it('agentEnv never passes on a credential or a provider switch (§10.1)', () => {
+    for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK',
+      'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'ANTHROPIC_ANYTHING', 'CLAUDE_ANYTHING']) vi.stubEnv(k, 'owner');
+    const env = agentEnv('/app/claude');
+    expect(Object.fromEntries(Object.entries(env).filter(([k]) => /^(ANTHROPIC_|CLAUDE_)/.test(k)))).toEqual({
+      CLAUDE_CONFIG_DIR: '/app/claude', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+      CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
+    });
+    expect(Object.values(env)).not.toContain('owner');
+  });
 
   it('lists every credential variable it removes', () =>
     expect(OWNER_CREDENTIAL_ENV).toEqual(expect.arrayContaining([
       'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK',
       'CLAUDE_CODE_USE_VERTEX', 'AWS_BEARER_TOKEN_BEDROCK', 'CLAUDE_CONFIG_DIR',
     ])));
-
-  it('refuses to build options without an API key', () =>
-    expect(() => buildQueryOptions({ ...params, apiKey: null }, deps)).toThrow(NO_API_KEY_MESSAGE));
 
   it('sets a blocking PreToolUse hook with the spike timeout', () => {
     const o = buildQueryOptions(params, { ...deps, findings: { ...findings, preToolUseTimeoutS: 120 } });
@@ -483,12 +487,6 @@ describe('ClaudeAgentEngine', () => {
     expect(q.calls).toHaveLength(0);
   });
 
-  it('refuses to run without an API key, before calling the SDK', async () => {
-    const q = fakeQuery(async function* () {});
-    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
-    await expect(collect(e.run({ ...params, apiKey: null }))).rejects.toThrow(NO_API_KEY_MESSAGE);
-    expect(q.calls).toHaveLength(0);
-  });
 
   it('runs the query with the built options and yields mapped messages', async () => {
     const q = fakeQuery(async function* () {

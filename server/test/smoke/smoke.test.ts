@@ -85,7 +85,7 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the real API', () => {
       },
     };
     const runner = new Runner({
-      engine, store, events: bus, approvals, paths, home, findings, apiKey: () => API_KEY ?? null, onTaskChanged: () => {},
+      engine, store, events: bus, approvals, paths, home, findings, onTaskChanged: () => {},
     });
 
     const agent = store.agents.insert({

@@ -2,6 +2,7 @@ import type { Approval } from '@agent-office/shared';
 import { AbortError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Classification, ToolCall } from '../gate/types.js';
+import { redactSecrets } from '../redact.js';
 import type { Store } from '../store/types.js';
 
 export interface ApprovalResult {
@@ -25,7 +26,6 @@ export class Approvals {
       events: EventBus;
       onPendingChanged: (taskId: number, pending: number) => void;
       /** The saved API key, kept out of the approval task events. */
-      apiKey?: () => string | null;
       now?: () => Date;
     },
   ) {
@@ -130,8 +130,7 @@ export class Approvals {
   /** The task's activity log entry for an approval (spec §7): stored, then sent as task.event. Never throws. */
   private taskEvent(a: Approval, summary: string): void {
     try {
-      const key = this.d.apiKey?.();
-      const text = key ? summary.split(key).join('[redacted]') : summary;
+      const text = redactSecrets(summary);
       const event = this.d.store.events.append(a.taskId, 'approval', text, { approvalId: a.id, status: a.status }, this.now().toISOString());
       this.d.events.emit({ type: 'task.event', event });
     } catch (e) {

@@ -6,6 +6,7 @@ import type { EventBus } from '../events/bus.js';
 import type { SpikeFindings } from '../gate/findings.js';
 import { createPermissionHandlers } from '../gate/handlers.js';
 import { makeGateContext } from '../gate/types.js';
+import { redactSecrets } from '../redact.js';
 import type { AgentRow, ProjectRow, Store, TaskRow } from '../store/types.js';
 import type { AgentEngine } from './engine.js';
 import { explainError, explainResultError } from './explain-error.js';
@@ -59,7 +60,6 @@ export class Runner {
       paths: AppPaths;
       home: string;
       findings: SpikeFindings;
-      apiKey: () => string | null;
       onTaskChanged: (taskId: number) => void;
       now?: () => Date;
     },
@@ -75,17 +75,6 @@ export class Runner {
     return this.actions.get(taskId) ?? null;
   }
 
-  private redact<T>(v: T): T {
-    const key = this.d.apiKey();
-    if (!key) return v;
-    const walk = (x: unknown): unknown =>
-      typeof x === 'string' ? x.split(key).join('[redacted]')
-      : Array.isArray(x) ? x.map(walk)
-      : x !== null && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, val]) => [k, walk(val)]))
-      : x;
-    return walk(v) as T;
-  }
-
   private notifyChanged(taskId: number): void {
     try {
       this.d.onTaskChanged(taskId);
@@ -95,7 +84,7 @@ export class Runner {
   }
 
   private emit(taskId: number, kind: TaskEventKind, summary: string, detail?: unknown): void {
-    const event = this.d.store.events.append(taskId, kind, this.redact(summary), this.redact(detail), this.now().toISOString());
+    const event = this.d.store.events.append(taskId, kind, redactSecrets(summary), redactSecrets(detail), this.now().toISOString());
     this.d.events.emit({ type: 'task.event', event });
   }
 
@@ -145,7 +134,6 @@ export class Runner {
         model: agent.model,
         budgetUsd: remaining,
         resumeSessionId: task.sessionId ?? undefined,
-        apiKey: d.apiKey(),
         permissions,
         abortSignal: controller.signal,
       });
@@ -165,7 +153,7 @@ export class Runner {
             break;
           case 'tool_use': {
             apiError = null;
-            const summary = this.redact(summarizeToolUse(m.toolName, m.input, [project.folderPath, ctx.projectRoot], d.findings.toolNames));
+            const summary = redactSecrets(summarizeToolUse(m.toolName, m.input, [project.folderPath, ctx.projectRoot], d.findings.toolNames));
             this.actions.set(task.id, summary);
             this.emit(task.id, 'action', summary, { toolName: m.toolName, toolUseId: m.id });
             this.notifyChanged(task.id);
@@ -198,13 +186,13 @@ export class Runner {
       // explains a failed run: the turn may have gone on and succeeded after it.
       if (subtype === 'success' && !resultError) return { status: 'done', costUsd, error: null };
       if (subtype === null && !apiError) return { status: 'failed', costUsd, error: 'The agent ended without a result.' };
-      return { status: 'failed', costUsd, error: this.redact(sdkError()) };
+      return { status: 'failed', costUsd, error: redactSecrets(sdkError()) };
     } catch (err) {
       // Stopped only when this run was stopped: an AbortError from anywhere else is a failure.
       if (controller.signal.aborted) return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally
       // The SDK may throw after an error result ("returned an error result: …"): the collected error explains it better.
-      if (resultError || apiError) return { status: 'failed', costUsd, error: this.redact(sdkError()) };
-      return { status: 'failed', costUsd, error: this.redact(explainError(err)) || 'The agent stopped with an unexpected error.' };
+      if (resultError || apiError) return { status: 'failed', costUsd, error: redactSecrets(sdkError()) };
+      return { status: 'failed', costUsd, error: redactSecrets(explainError(err)) || 'The agent stopped with an unexpected error.' };
     } finally {
       controller.abort();
       d.approvals.cancelForTask(task.id);

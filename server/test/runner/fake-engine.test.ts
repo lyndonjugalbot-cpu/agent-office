@@ -20,7 +20,7 @@ beforeEach(() => {
   };
   params = {
     prompt: 'do it', cwd: '/tmp', systemPromptAppend: '', model: 'claude-haiku-5-5', budgetUsd: 1,
-    apiKey: null, permissions: perms as unknown as EnginePermissions, abortSignal: ac.signal,
+    permissions: perms as unknown as EnginePermissions, abortSignal: ac.signal,
   };
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-engine-'));
   tmpJson = path.join(tmpDir, 'scripts.json');

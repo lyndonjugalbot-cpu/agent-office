@@ -8,10 +8,10 @@ import type { SpikeFindings, ToolNames } from '../gate/findings.js';
 import { assertPreToolUseTimeout, CHECK_FAILED_MESSAGE, TIMED_OUT_MESSAGE } from '../gate/handlers.js';
 
 export { PRE_TOOL_USE_TIMEOUT_MESSAGE } from '../gate/handlers.js';
+export { NOT_SIGNED_IN_MESSAGE } from './explain-error.js';
 import type { AgentEngine, EngineMessage, EngineRunParams, PermissionDecision } from './engine.js';
 
 export const NOT_VERIFIED_MESSAGE = 'Run the Agent SDK verification spike first (pnpm spike).';
-export const NO_API_KEY_MESSAGE = 'No API key is set. Add one in Settings.';
 export const NO_BLOCKED_ROOTS_MESSAGE = 'The blocked folders are missing, so the agent sandbox cannot be set up.';
 
 export class EngineNotVerifiedError extends Error {
@@ -24,7 +24,7 @@ export class EngineNotVerifiedError extends Error {
 /**
  * Credential and routing variables the owner's own Claude setup may have in the server's environment, named for
  * documentation (and AWS_BEARER_TOKEN_BEDROCK, which the pattern below does not cover). `agentEnv` removes these
- * and every other ANTHROPIC_* / CLAUDE_* variable, so an agent only ever uses the app's own API key.
+ * and every other ANTHROPIC_* / CLAUDE_* variable, so an agent only ever uses the Claude sign-in in the app's own folder.
  */
 export const OWNER_CREDENTIAL_ENV = [
   'ANTHROPIC_API_KEY',
@@ -68,14 +68,13 @@ const OWNER_ENV_PATTERN = /^(ANTHROPIC_|CLAUDE_|CCR_)|^CLAUDECODE$|^AI_AGENT$/;
  * The agent process environment: the server's environment without any ANTHROPIC_*, CLAUDE_* or CCR_* variable,
  * CLAUDECODE, AI_AGENT or the Bedrock bearer token, plus only the app's own values. The spike builds its env with this too.
  */
-export function agentEnv(apiKey: string, claudeConfigDir: string): Record<string, string | undefined> {
+export function agentEnv(claudeConfigDir: string): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (!OWNER_ENV_PATTERN.test(k) && !(OWNER_CREDENTIAL_ENV as readonly string[]).includes(k)) env[k] = v;
   }
   return {
     ...env,
-    ANTHROPIC_API_KEY: apiKey,
     CLAUDE_CONFIG_DIR: claudeConfigDir,
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     // R30: Bash returns to the project folder after every call, as the gate assumes a fixed cwd.
@@ -161,9 +160,8 @@ function preToolUseHook(p: EngineRunParams, timeoutS: number): HookCallback {
   };
 }
 
-/** The SDK options for one agent run. Throws when there is no API key: it never falls back to another credential. */
+/** The SDK options for one agent run. */
 export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Options {
-  if (!p.apiKey) throw new Error(NO_API_KEY_MESSAGE);
   const { findings } = d;
   const t = findings.toolNames;
 
@@ -186,7 +184,7 @@ export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Optio
     settingSources: [],
     strictMcpConfig: true,
     permissionMode: 'default',
-    env: agentEnv(p.apiKey, d.claudeConfigDir),
+    env: agentEnv(d.claudeConfigDir),
     tools: agentTools(t),
     disallowedTools: [t.subagent],
     maxBudgetUsd: p.budgetUsd,

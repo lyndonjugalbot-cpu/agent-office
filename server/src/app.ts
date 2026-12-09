@@ -75,8 +75,6 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     store,
     events,
     onPendingChanged: (taskId, n) => sched().onPendingChanged(taskId, n),
-    // Bound late too: settings is created below, and is only read when an approval event is written.
-    apiKey: () => settings.apiKey(),
   });
   const settings = createSettings({
     store,
@@ -93,7 +91,6 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     paths,
     home: realHome,
     findings: SPIKE_FINDINGS,
-    apiKey: () => settings.apiKey(),
     onTaskChanged: (taskId) => events.emit({ type: 'task.updated', task: sched().view(taskId) }),
   });
   scheduler = new TaskScheduler({
@@ -104,7 +101,6 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     team,
     projects,
     settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
-    apiKey: () => settings.apiKey(),
     onApiKeyRejected: () => settings.markKeyRejected(),
     // No usable key (none saved, or the saved one was rejected): queued tasks wait until a key is saved.
     paused: !settings.view().apiKeySet,

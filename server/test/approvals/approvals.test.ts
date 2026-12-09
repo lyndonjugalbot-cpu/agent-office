@@ -205,14 +205,14 @@ describe('M11: approval task events (spec §7)', () => {
     ]);
   });
 
-  it('keeps the API key out of approval events', async () => {
+  it('keeps Anthropic secrets out of approval events', async () => {
     const bus = new EventBus();
-    const a = new Approvals({ store, events: bus, now: () => new Date(T), onPendingChanged: () => {}, apiKey: () => 'sk-secret-key' });
-    const p = a.request(1, call, { ...ask, summary: 'Run a command: `curl -H "x-api-key: sk-secret-key" x`' }, sig);
-    a.resolve(a.pending()[0]!.id, 'deny', 'do not send sk-secret-key');
+    const a = new Approvals({ store, events: bus, now: () => new Date(T), onPendingChanged: () => {}});
+    const p = a.request(1, call, { ...ask, summary: 'Run a command: `curl -H "x-api-key: sk-ant-api03-secret" x`' }, sig);
+    a.resolve(a.pending()[0]!.id, 'deny', 'do not send sk-ant-api03-secret');
     await p;
     const evs = approvalEvents();
-    expect(JSON.stringify(evs)).not.toContain('sk-secret-key');
+    expect(JSON.stringify(evs)).not.toContain('sk-ant-api03-secret');
     expect(evs.map((e) => e.summary)).toEqual(['Asked to run a command: `curl -H "x-api-key: [redacted]" x`', 'Denied: do not send [redacted]']);
   });
 });

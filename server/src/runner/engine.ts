@@ -14,7 +14,6 @@ export interface EngineRunParams {
   model: Model;
   budgetUsd: number;
   resumeSessionId?: string;
-  apiKey: string | null;
   permissions: EnginePermissions;
   abortSignal: AbortSignal;
 }
