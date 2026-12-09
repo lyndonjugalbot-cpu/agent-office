@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import {
-  CAR_GAP, CAR_LEN, CAR_SPEED, CROSSROADS, FADE_TILES, FRONT_ROAD, FROZEN_T, GROUND, LANE_LOOP, PAVEMENTS,
-  PERSON_GAP_S, PERSON_ROUTES, personDistance, SHADOW_BOX, SIDE_ROAD, STREET_FRAME, TREE_CLUSTERS, carsAt, lightAt, peopleAt,
-  streetProps, streetTime, lookProps, type LookProp, type Mover,
+  CAR_GAP, CAR_KINDS, CAR_SIZES, CAR_SPEED, CROSSROADS, FADE_TILES, FRONT_ROAD, FROZEN_T, GROUND, LANE_LOOP, PAVEMENTS,
+  PERSON_GAP_S, PERSON_ROUTES, personDistance, SHADOW_BOX, SIDE_ROAD, STREET_FRAME, TREE_SPECIES, carsAt, lightAt, peopleAt,
+  streetProps, streetTime, PAINT, WHEEL_R, carKindOf, carPaint, wheelTurn, lookProps, treeSpots, AVENUE_IN, type LookProp, type Mover,
+  type TreeSpot,
 } from '../src/office/street';
-import { CAR_MODELS, CHARACTERS } from '../src/office/art';
+import { CHARACTERS } from '../src/office/art';
 import type { TileRect } from '../src/office/tiles';
 import { TOWER_RECT } from '../src/office/tower';
 
@@ -38,8 +39,9 @@ function laneS(c: Mover, lane: typeof LANES[number]): number {
   return (along - lane.entry) * lane.dir;
 }
 function inCrossroads(c: Mover): boolean {
-  const hx = Math.abs(Math.sin(c.heading)) * CAR_LEN / 2;
-  const hy = Math.abs(Math.cos(c.heading)) * CAR_LEN / 2;
+  const half = CAR_SIZES[carKindOf(c.slot)].l / 2;
+  const hx = Math.abs(Math.sin(c.heading)) * half;
+  const hy = Math.abs(Math.cos(c.heading)) * half;
   return c.x + hx > CROSSROADS.x + TOL && c.x - hx < CROSSROADS.x + CROSSROADS.w - TOL
     && c.y + hy > CROSSROADS.y + TOL && c.y - hy < CROSSROADS.y + CROSSROADS.h - TOL;
 }
@@ -200,7 +202,7 @@ describe('people', () => {
     first.forEach((m) => { expect(m).toBeGreaterThanOrEqual(0); expect(m).toBeLessThan(CHARACTERS.length); });
     samples((t) => { expect(peopleAt(t).map((p) => p.model)).toEqual(first); });
     const cars = carsAt(0).map((c) => c.model);
-    cars.forEach((m) => expect(m).toBeLessThan(CAR_MODELS.length));
+    cars.forEach((m) => expect(m).toBeLessThan(CAR_KINDS.length));
     for (let l = 0; l < 4; l++) expect(new Set(cars.slice(l * 3, l * 3 + 3)).size).toBe(3);
   });
 
@@ -274,30 +276,18 @@ describe('props', () => {
 
   test('no prop stands on a road, in the lobby doorway, or within 2 tiles of the crossroads (traffic lights excepted)', () => {
     const props = nonLights();
-    expect(props.length).toBeGreaterThan(20);
+    expect(props).toHaveLength(20);
     for (const p of props) {
       expect(inside(p.x, p.y, FRONT_ROAD)).toBe(false);
       expect(inside(p.x, p.y, SIDE_ROAD)).toBe(false);
       expect(p.x >= lobby.x && p.x <= lobby.x + lobby.w && p.y >= lobby.y && p.y <= lobby.y + lobby.h).toBe(false);
       expect(dist(p.x, p.y, CROSSROADS)).toBeGreaterThanOrEqual(2);
       expect(inside(p.x, p.y, TOWER)).toBe(false);
-      if (p.kind === 'tree') expect(p.variant).toBeLessThan(3);
     }
     const lights = streetProps().filter((p) => p.kind === 'trafficLight').map((p) => [p.x, p.y]);
     expect(lights).toEqual(expect.arrayContaining([[23.5, 16.5], [30.5, 16.5], [23.5, 23.5], [30.5, 23.5]]));
     expect(lights).toHaveLength(4);
     expect(props.filter((p) => p.kind === 'lamp').length).toBeGreaterThan(5);
-  });
-
-  test('tree clusters stay 2 tiles clear of roads and pavements and outside the tower', () => {
-    expect(TREE_CLUSTERS.length).toBeGreaterThanOrEqual(10);
-    for (const c of TREE_CLUSTERS) {
-      for (const r of [FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS]) expect(dist(c.x, c.y, r)).toBeGreaterThanOrEqual(2);
-      expect(dist(c.x, c.y, TOWER)).toBeGreaterThan(0);
-      expect(inside(c.x, c.y, GROUND)).toBe(true);
-    }
-    const all = streetProps();
-    for (const c of TREE_CLUSTERS) expect(all.some((p) => p.kind === 'tree' && p.x === c.x && p.y === c.y)).toBe(true);
   });
 });
 
@@ -341,7 +331,7 @@ describe('look props', () => {
   test('land props keep 2+ tiles from roads and pavements, 1.5+ from trees, and out of the tower', () => {
     for (const p of land) {
       expect(Math.min(...[FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS].map((r) => distToRect(p, r))), JSON.stringify(p)).toBeGreaterThanOrEqual(2);
-      expect(Math.min(...TREE_CLUSTERS.map((t) => Math.hypot(p.x - t.x, p.y - t.y))), JSON.stringify(p)).toBeGreaterThanOrEqual(1.5);
+      expect(Math.min(...treeSpots().map((t) => Math.hypot(p.x - t.x, p.y - t.y))), JSON.stringify(p)).toBeGreaterThanOrEqual(1.5);
       expect(p.x >= -1 && p.x <= 23 && p.y >= -1 && p.y <= 16, JSON.stringify(p)).toBe(false);
       expect(insideBase(p, 1), JSON.stringify(p)).toBe(true);
     }
@@ -381,5 +371,110 @@ describe('street time', () => {
     expect(streetTime(123456, true)).toBe(FROZEN_T);
     expect(streetTime(0, true)).toBe(FROZEN_T);
     expect(streetTime(1500, false)).toBe(1.5);
+  });
+});
+
+describe('tree spots', () => {
+  const spots = treeSpots();
+  const avenue = spots.filter((s) => s.avenue), groves = spots.filter((s) => !s.avenue);
+  const crownR = (s: TreeSpot) => (TREE_SPECIES[s.species].crown / 2) * s.scale;
+  const posts = [...streetProps(), ...lookProps().filter((p) => p.kind === 'bollard')];
+  test('about 100 trees: 29 avenue plane trees and 71 in groves of every species', () => {
+    expect(avenue).toHaveLength(29); expect(avenue.every((s) => s.species === 'plane')).toBe(true);
+    expect(groves).toHaveLength(71);
+    expect(new Set(groves.map((s) => s.species))).toEqual(new Set(['oak', 'birch', 'pine', 'maple']));
+  });
+  test('avenue trees stand on their kerb lines, 3 along from the lamps, clear of the doorway, crossroads and posts', () => {
+    // The trees' kerb lines run AVENUE_IN in from each road's two edges: y 16.9 and 23.1 by the front road, x 23.9 and
+    // 30.1 by the side road. The lamps' lines are 0.3 in from the road.
+    const frontLines = [FRONT_ROAD.y - AVENUE_IN, FRONT_ROAD.y + FRONT_ROAD.h + AVENUE_IN];
+    const sideLines = [SIDE_ROAD.x - AVENUE_IN, SIDE_ROAD.x + SIDE_ROAD.w + AVENUE_IN];
+    expect([...frontLines, ...sideLines].map((l) => +l.toFixed(9))).toEqual([16.9, 23.1, 23.9, 30.1]);
+    const lamps = streetProps().filter((p) => p.kind === 'lamp');
+    // The one spot moved along its kerb: x 6 is too near the lobby's bollard at (6, 16.85), so that tree stands at 5.2.
+    const shifted = (s: TreeSpot): boolean => Math.abs(s.x - 5.2) < 1e-9 && Math.abs(s.y - frontLines[0]) < 1e-9;
+    expect(avenue.filter(shifted)).toHaveLength(1);
+    for (const s of avenue) {
+      const msg = JSON.stringify(s);
+      const byFront = frontLines.some((l) => Math.abs(s.y - l) < 1e-9);
+      const bySide = sideLines.some((l) => Math.abs(s.x - l) < 1e-9);
+      expect(byFront !== bySide, msg).toBe(true); // on exactly one kerb line
+      const near = lamps.reduce((a, b) => (Math.hypot(b.x - s.x, b.y - s.y) < Math.hypot(a.x - s.x, a.y - s.y) ? b : a));
+      if (shifted(s)) {
+        expect(Math.hypot(near.x - s.x, near.y - s.y), msg).toBeGreaterThanOrEqual(1.5);
+      } else {
+        // 3 along the kerb from its nearest lamp, and 0.3 - AVENUE_IN nearer the road than the lamp's line
+        expect(Math.abs(byFront ? near.x - s.x : near.y - s.y), msg).toBeCloseTo(3, 9);
+        expect(Math.abs(byFront ? near.y - s.y : near.x - s.x), msg).toBeCloseTo(0.3 - AVENUE_IN, 9);
+      }
+      expect(dist(s.x, s.y, CROSSROADS)).toBeGreaterThanOrEqual(2);
+      expect(s.x >= 9 && s.x <= 14 && s.y > 15 && s.y < 17).toBe(false);
+      expect(Math.min(...posts.map((p) => Math.hypot(p.x - s.x, p.y - s.y)))).toBeGreaterThanOrEqual(0.8);
+    }
+    expect(lamps).toHaveLength(20); // the lamps don't move
+  });
+  test('people pass 0.45 or more from every avenue trunk', () => {
+    // A figure's head reaches 0.3 to its side, and a plane trunk is up to about 0.15 round at head height. Every route
+    // takes at most 97 s to come round, so 100 s sees each person pass each tree on their way.
+    let least = Infinity;
+    for (let t = 0; t <= 100; t += DT) {
+      for (const p of peopleAt(t)) if (p.opacity > 0) for (const s of avenue) least = Math.min(least, Math.hypot(p.x - s.x, p.y - s.y));
+    }
+    expect(least).toBeGreaterThanOrEqual(0.45);
+  });
+  test('grove trunks keep the spacing rules', () => {
+    const land = lookProps().filter((p) => ['bench', 'flowerBedRound', 'flowerBedLong', 'hedge', 'rockA', 'rockB'].includes(p.kind));
+    for (const s of groves) {
+      const msg = JSON.stringify(s);
+      for (const r of [FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS]) expect(dist(s.x, s.y, r), msg).toBeGreaterThanOrEqual(2);
+      expect(insideBase(s, 2.5), msg).toBe(true);
+      for (const p of land) expect(Math.hypot(p.x - s.x, p.y - s.y), msg).toBeGreaterThanOrEqual(1.5);
+      for (const o of spots) if (o !== s) expect(Math.hypot(o.x - s.x, o.y - s.y), msg).toBeGreaterThanOrEqual(1.4);
+      expect(dist(s.x, s.y, TOWER), msg).toBeGreaterThanOrEqual(crownR(s) + 0.3);
+    }
+  });
+  test('no crown reaches the tower, the lobby canopy or the doorway', () => {
+    for (const s of spots) {
+      expect(dist(s.x, s.y, TOWER)).toBeGreaterThanOrEqual(crownR(s) + 0.05);
+      expect(dist(s.x, s.y, { x: 9.7, y: 15, w: 3.6, h: 1.2 })).toBeGreaterThanOrEqual(crownR(s)); // canopy (Review Focus 4)
+    }
+  });
+  test('yaw and scale are fixed and within range', () => {
+    // Pinned: the first avenue tree, the first grove tree and the last. A change to the seeds, the draw order or the
+    // placement rules moves them.
+    const pinned: [number, Pick<TreeSpot, 'species' | 'x' | 'y' | 'yaw' | 'scale'>][] = [
+      [0, { species: 'plane', x: -18, y: 16.9, yaw: 0.017189043124, scale: 1.025414788118 }],
+      [29, { species: 'maple', x: -13.206476035766, y: -9.309117206822, yaw: 4.313571360853, scale: 1.010451150499 }],
+      [99, { species: 'maple', x: 35.605019676045, y: 35.715187350160, yaw: 0.568965719729, scale: 1.030140041886 }],
+    ];
+    for (const [i, want] of pinned) {
+      const s = spots[i];
+      expect(s.species, `spot ${i}`).toBe(want.species);
+      for (const k of ['x', 'y', 'yaw', 'scale'] as const) expect(s[k], `spot ${i} ${k}`).toBeCloseTo(want[k], 9);
+    }
+    for (const s of spots) { expect(s.scale).toBeGreaterThanOrEqual(0.9); expect(s.scale).toBeLessThanOrEqual(1.1); expect(s.yaw).toBeGreaterThanOrEqual(0); expect(s.yaw).toBeLessThan(2 * Math.PI); }
+  });
+});
+
+describe('paint and wheels', () => {
+  test('the taxi is yellow, the van white, a lane\'s three cars differ, and a model\'s two cars differ', () => {
+    for (let s = 0; s < 12; s++) {
+      if (carKindOf(s) === 'taxi') expect(carPaint(s)).toBe(PAINT.taxiYellow);
+      if (carKindOf(s) === 'van') expect(carPaint(s)).toBe(PAINT.white);
+    }
+    for (let l = 0; l < 4; l++) expect(new Set([0, 1, 2].map((k) => carPaint(l * 3 + k))).size).toBe(3);
+    for (let s = 0; s < 6; s++) if (!['taxi', 'van'].includes(carKindOf(s))) expect(carPaint(s)).not.toBe(carPaint(s + 6));
+    expect(new Set(Array.from({ length: 12 }, (_, s) => carPaint(s)))).toEqual(new Set(Object.values(PAINT)));
+  });
+  test('wheels turn by distance over radius', () => {
+    expect(wheelTurn(0, WHEEL_R)).toBe(0);
+    expect(wheelTurn(Math.PI * WHEEL_R, WHEEL_R)).toBeCloseTo(Math.PI, 9);
+    expect(wheelTurn(2 * Math.PI * WHEEL_R + 0.1, WHEEL_R)).toBeCloseTo(0.1 / WHEEL_R, 9);
+  });
+  test('over a whole loop, travelled stays in the lane and the wheels stay in range (Review Focus 3)', () => {
+    for (let t = 0; t <= LANE_LOOP / CAR_SPEED + 1; t += 0.05) for (const c of carsAt(t)) {
+      expect(c.travelled).toBeGreaterThanOrEqual(0); expect(c.travelled).toBeLessThan(LANE_LOOP);
+      const a = wheelTurn(c.travelled, WHEEL_R); expect(a).toBeGreaterThanOrEqual(0); expect(a).toBeLessThan(2 * Math.PI);
+    }
   });
 });

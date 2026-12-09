@@ -1,7 +1,9 @@
 import type { Approval, StateSnapshot, Task } from '@agent-office/shared';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { treeSpots } from '../src/office/street';
 import {
-  createProject, enterFloor, enterFloorOf, floorOf, hire, look, setup, stopOwnTasks, street, waitUntilStill, type LookReading,
+  createProject, enterFloor, enterFloorOf, floorOf, hire, look, renderInfo, setup, stopOwnTasks, street, waitUntilStill,
+  type LookReading,
 } from './helpers';
 
 const SLUG = 'engineering-frontend-developer';
@@ -793,7 +795,7 @@ test('with reduced motion the street stands still', async ({ page }) => {
 });
 
 test('a street model that fails to load leaves the office working', async ({ page }) => {
-  await page.route(/\/assets\/kenney\/(car-kit|city-kit-roads|nature-kit)\//, (r) => r.abort());
+  await page.route(/\/assets\/(kenney\/(car-kit|city-kit-roads|nature-kit)|office-look\/(tree|car)-)/, (r) => r.abort());
   await setup(page);
   await officeReady(page);
   await expect(page.getByTestId('office-unavailable')).toHaveCount(0);
@@ -813,6 +815,15 @@ test('a street model that fails to load leaves the office working', async ({ pag
   await waitUntilStill(page);
   await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
 });
+
+/** Wheel angles are written per slot, only for cars drawn: slots never drawn are holes. These compare like slots only. */
+const drawnWheels = (w: readonly (number | undefined)[]): number => w.filter((a) => a != null).length;
+const turned = (a: readonly (number | undefined)[], b: readonly (number | undefined)[]): boolean =>
+  a.some((v, i) => v != null && b[i] != null && b[i] !== v);
+const heldStill = (a: readonly (number | undefined)[], b: readonly (number | undefined)[]): boolean => {
+  const shared = a.map((v, i) => [v, b[i]] as const).filter(([x, y]) => x != null && y != null);
+  return shared.length >= 1 && shared.every(([x, y]) => x === y);
+};
 
 test.describe('the street, with motion', () => {
   test.use({ reducedMotion: 'no-preference' });
@@ -858,6 +869,33 @@ test.describe('the street, with motion', () => {
     await expect.poll(async () => (await street(page)).frozen).toBe(true);
     expect((await street(page)).t).toBe(2);
   });
+
+  test('trees sway and wheels turn', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('loaded');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('loaded');
+    await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+    await expect.poll(async () => (await street(page)).wind).not.toBeNull();
+    await expect.poll(async () => drawnWheels((await street(page)).wheels)).toBeGreaterThanOrEqual(1);
+    const first = await street(page);
+    await expect.poll(async () => (await street(page)).wind! - first.wind!, { timeout: 1_500 }).toBeGreaterThan(0.8);
+    await expect.poll(async () => turned(first.wheels, (await street(page)).wheels)).toBe(true);
+  });
+
+  test('switching Reduce Motion on stills trees and wheels at once', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('loaded');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('loaded');
+    await expect.poll(async () => (await street(page)).wind).not.toBeNull();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect.poll(async () => (await street(page)).wind).toBe(2);
+    await expect.poll(async () => drawnWheels((await street(page)).wheels)).toBeGreaterThanOrEqual(1);
+    const first = await street(page);
+    await page.waitForTimeout(500);
+    expect(heldStill(first.wheels, (await street(page)).wheels)).toBe(true);
+  });
 });
 
 /** Fires every agent of a division, so no earlier test's status colours its floor (a 409 for one with work is fine). */
@@ -895,6 +933,59 @@ async function waitingFloor(page: Page): Promise<{ storey: number; approve: () =
 }
 
 test.describe('the office look', () => {
+  test('the trees and cars load, within the draw budget', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('loaded');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('loaded');
+    await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+    // The building overview, every pass of one frame, within spec §7's budgets of 600 draw calls and 2.5 M triangles.
+    // 0.8 M or more shows the trees are drawn, not all culled.
+    let info = { calls: 0, triangles: 0 };
+    await expect.poll(async () => (info = await renderInfo(page)).triangles).toBeGreaterThanOrEqual(800_000);
+    expect(info.calls).toBeLessThanOrEqual(600);
+    expect(info.triangles).toBeLessThanOrEqual(2_500_000);
+  });
+
+  test("with the Draco decoder blocked, today's trees and cars stand in", async ({ page }) => {
+    await page.route('**/draco/**', (r) => r.abort());
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('failed');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('failed');
+    await expect.poll(async () => (await look(page)).settled.tower).toBe('loaded');
+    await expect.poll(async () => (await look(page)).settled.props).toBe('loaded');
+    await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+    // One of today's trees stands at every tree spot.
+    await expect.poll(async () => (await street(page)).standInTrees).toBe(treeSpots().length);
+    expect((await street(page)).wind).toBeNull();
+  });
+
+  test("with every look asset blocked, today's cars still drive", async ({ page }) => {
+    await page.route('**/assets/office-look/**', (r) => r.abort());
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('failed');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('failed');
+    await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+    expect((await street(page)).wind).toBeNull();
+  });
+
+  test('under Reduce Motion the trees and wheels hold still', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('loaded');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('loaded');
+    await expect.poll(async () => (await street(page)).wind).toBe(2);
+    await expect.poll(async () => drawnWheels((await street(page)).wheels)).toBeGreaterThanOrEqual(1);
+    const first = await street(page);
+    await page.waitForTimeout(1000);
+    const second = await street(page);
+    expect(second.wind).toBe(2);
+    expect(second.wind).toBe(first.wind);
+    expect(heldStill(first.wheels, second.wheels)).toBe(true);
+  });
+
   test('the look loads', async ({ page }) => {
     await setup(page);
     await officeReady(page);

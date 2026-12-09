@@ -9,40 +9,42 @@ import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
 import {
-  BoxGeometry, Color, Group, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3,
+  BoxGeometry, Color, Group, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3,
   type InstancedMesh, type Material,
 } from 'three';
-import { CAR_FORWARD_YAW, CAR_MODELS, CHARACTERS, LOOK, LOOK_PARTS, STREET_PROPS } from '../art';
+import { CHARACTERS, LOOK, STREET_PROPS } from '../art';
 import { FALLBACK_COLOUR } from '../colour';
-import { boxOf, cloneCharacter, prepareModel, useOfficeModels, type CharacterRig, type Model, type Prepared } from '../models';
+import { boxOf, cloneCharacter, useOfficeModels, type CharacterRig, type Model } from '../models';
 import type { LookState } from '../lookState';
 import { prefersReducedMotion } from '../motion';
 import {
-  CAR_LEN, carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, lookProps, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime,
+  carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, lookProps, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime,
   type LightState, type LookPropKind, type Mover, type Road, type StreetProp,
 } from '../street';
 import type { TileRect } from '../tiles';
 import type { Staging } from '../transition';
-import { pristineClone, setOpacity } from './Floor';
+import { KenneyCars, LookCars } from './Cars';
+import { setOpacity } from './Floor';
 import { Kind, type Outcome } from './Kind';
+import {
+  GRASS_Y, Instanced, ownMaterials, PAVEMENT_H, ROAD_Y, spot, standOn, useBakedLook, usePreparedProp,
+  type DrawnRef, type Frame, type FrameRef, type LiveRef, type Spot,
+} from './streetModels';
+import { KenneyTrees, LookTrees } from './Trees';
 
 const GRASS_COLOUR = '#a9c8a0';
 const ASPHALT_COLOUR = '#5b6370';
 const PAVEMENT_COLOUR = '#d9d6d0';
 const MARKING_COLOUR = '#f4f1e8';
 
-/** Grass sits just below the tower's base (as the plot did), the roads just above the grass, the lines on the roads. */
-const GRASS_Y = -0.01, ROAD_Y = -0.005, MARKING_Y = 0;
-/** Pavements are raised this much above the tower's base. */
-const PAVEMENT_H = 0.05;
+/** The lines on the roads. */
+const MARKING_Y = 0;
 /** Centre-line dashes: 1 tile long with 1-tile gaps, this wide. */
 const DASH = 1, DASH_GAP = 1, DASH_W = 0.15;
 
-/** Heights once scaled (a figure is 0.9 tall, a storey 3). Cars are scaled so their length is CAR_LEN. */
+/** Heights once scaled (a figure is 0.9 tall, a storey 3). */
 const LAMP_H = 2.2;
 const TRAFFIC_LIGHT_H = 1.8;
-const TREE_H: Record<'treeA' | 'treeB' | 'treeC', number> = { treeA: 2.4, treeB: 2.8, treeC: 2.0 };
-const TREES = ['treeA', 'treeB', 'treeC'] as const;
 
 /** The lamp's arm reaches toward the kit's -z: turned so it reaches over the road at the prop's yaw. */
 const LAMP_FORWARD_YAW = Math.PI;
@@ -63,20 +65,18 @@ const LAMP_DARK = '#16181c';
 const ROADS: readonly Road[] = ['front', 'side'];
 
 /** What the street drew last frame, for the dev hook. */
-export interface StreetState { opacity: number; cars: number; people: number; frozen: boolean; t: number }
+export interface StreetState {
+  opacity: number; cars: number; people: number; frozen: boolean; t: number; wind: number | null; wheels: number[];
+  /** How many of today's trees stand in for the look's: 0 unless the look's trees failed. */
+  standInTrees: number;
+}
 
-/** This frame's street, worked out once (after the staging is set) and read by each kind. */
-interface Frame { alpha: number; t: number; frozen: boolean; cars: readonly Mover[]; people: readonly Mover[] }
-type FrameRef = { current: Frame };
-/** Whether each kind of mover is drawn (loaded and mounted), so the counts say what was drawn. */
-type LiveRef = { current: { cars: boolean; people: boolean } };
-
-const inside = (r: TileRect, x: number, y: number): boolean => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-/** A prop stands on the pavement if it's on one, else on the grass. */
-const standOn = (x: number, y: number): number => (PAVEMENTS.some((r) => inside(r, x, y)) ? PAVEMENT_H : GRASS_Y);
-
-interface Spot { x: number; y: number; h: number; yaw: number }
-const spot = (p: StreetProp): Spot => ({ x: p.x, y: p.y, h: standOn(p.x, p.y), yaw: p.yaw });
+const NO_WHEELS: number[] = [];
+/**
+ * A copy of the wheels the look's cars drew, frozen for the dev hook, which is the only reader. In production there is
+ * no hook, so the copy is skipped and the state keeps an empty list.
+ */
+const wheelsForHook = (wheels: readonly number[]): number[] => (import.meta.env.DEV ? [...wheels] : NO_WHEELS);
 
 /** A flat rect (or a box standing on its base) per instance: x/z centre, scaled to w x h (x depth d). */
 interface Slab { x: number; z: number; w: number; d: number; h: number; y: number }
@@ -159,64 +159,8 @@ function Ground({ grass }: { grass: boolean }): JSX.Element {
   );
 }
 
-/**
- * A street model scaled to `height`, turned by `forwardYaw` and standing on y = 0. Trees are centred on their bounding
- * box; lamps and lights keep the kit's origin, which is on their post (their box is off-centre: arm, visors).
- * The meshes get their own non-metallic copies of the materials: the Nature Kit's are fully metallic, which the
- * ambient light doesn't reach, so its trees would go black in shadow.
- */
-function prepareProp(model: Model, height: number, forwardYaw: number, onPost: boolean): Prepared {
-  const box = boxOf(model);
-  const size = box.getSize(new Vector3());
-  const s = size.y > 0 ? height / size.y : 1;
-  const prepared = prepareModel(model, s);
-  const c = box.getCenter(new Vector3());
-  for (const m of prepared.meshes) {
-    if (onPost) m.geometry.translate(c.x * s, 0, c.z * s);
-    if (forwardYaw !== 0) m.geometry.rotateY(forwardYaw);
-  }
-  for (const own of prepared.meshes.flatMap((m) => ownMaterials(m))) {
-    if (own instanceof MeshStandardMaterial) own.metalness = 0;
-  }
-  return prepared;
-}
-
-function usePreparedProp(model: Model, height: number, forwardYaw: number, onPost: boolean): Prepared {
-  const prepared = useMemo(() => prepareProp(model, height, forwardYaw, onPost), [model, height, forwardYaw, onPost]);
-  useEffect(() => () => prepared.meshes.forEach((m) => {
-    m.geometry.dispose();
-    (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
-  }), [prepared]);
-  return prepared;
-}
-
-/** One instanced draw call per mesh of the model, one instance per spot. */
-function Instanced({ model, at }: { model: Pick<Prepared, 'meshes'>; at: readonly Spot[] }): JSX.Element | null {
-  if (at.length === 0) return null;
-  return <>{model.meshes.map((m) => <InstancedPart key={m.uuid} mesh={m} at={at} />)}</>;
-}
-
-function InstancedPart({ mesh, at }: { mesh: Mesh; at: readonly Spot[] }): JSX.Element {
-  const ref = useRef<InstancedMesh>(null);
-  useLayoutEffect(() => {
-    const m = ref.current;
-    if (!m) return;
-    const o = new Object3D();
-    at.forEach((p, i) => {
-      o.position.set(p.x, p.h, p.y);
-      o.rotation.set(0, p.yaw, 0);
-      o.updateMatrix();
-      m.setMatrixAt(i, o.matrix);
-    });
-    m.instanceMatrix.needsUpdate = true;
-    m.computeBoundingSphere();
-  }, [at]);
-  return <instancedMesh key={at.length} ref={ref} args={[mesh.geometry, mesh.material, at.length]} castShadow receiveShadow />;
-}
-
 const PROPS = streetProps();
 const LAMP_SPOTS: readonly Spot[] = PROPS.filter((p) => p.kind === 'lamp').map(spot);
-const TREE_SPOTS: readonly (readonly Spot[])[] = TREES.map((_, v) => PROPS.filter((p) => p.kind === 'tree' && p.variant === v).map(spot));
 const LIGHT_PROPS: readonly StreetProp[] = PROPS.filter((p) => p.kind === 'trafficLight');
 const LIGHT_SPOTS: readonly Spot[] = LIGHT_PROPS.map(spot);
 
@@ -234,53 +178,6 @@ function LampModel({ path }: { path: string }): JSX.Element {
 // ---------------------------------------------------------------------------------------------------------------------
 // The look: the Blender base and props. Their models are in tiles, origin at the centre of the footprint on the ground,
 // front toward +z (heading 0), so they are placed as they are, without the kit models' scaling.
-
-/** The meshes of a loaded look model, each with its place in the model baked into a copy of its geometry and its own materials. */
-function bakeLook(model: Model, castShadow: boolean): Prepared {
-  const root = model.scene;
-  root.updateMatrixWorld(true);
-  const rootInverse = root.matrixWorld.clone().invert();
-  const meshes: Mesh[] = [];
-  root.traverse((o) => {
-    const m = o as Mesh;
-    if (!m.isMesh) return;
-    const geometry = m.geometry.clone().applyMatrix4(rootInverse.clone().multiply(m.matrixWorld));
-    const copy = new Mesh(geometry, m.material);
-    copy.castShadow = castShadow;
-    copy.receiveShadow = true;
-    meshes.push(copy);
-  });
-  ownLook(meshes);
-  return { meshes, size: boxOf(model).getSize(new Vector3()) };
-}
-
-/** Gives each mesh its own materials, from their unfaded state; the glowing parts skip tone mapping. */
-function ownLook(meshes: readonly Mesh[]): void {
-  const copies = new Map<Material, Material>();
-  const own = (m: Material): Material => {
-    let c = copies.get(m);
-    if (!c) {
-      c = pristineClone(m);
-      if (m.name === LOOK_PARTS.glowWarm || m.name === LOOK_PARTS.glowEdge) c.toneMapped = false;
-      copies.set(m, c);
-    }
-    return c;
-  };
-  for (const m of meshes) m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
-}
-
-function useBakedLook(model: Model, castShadow = true): Prepared {
-  const prepared = useMemo(() => bakeLook(model, castShadow), [model, castShadow]);
-  useEffect(() => () => {
-    const mats = new Set<Material>();
-    for (const m of prepared.meshes) {
-      m.geometry.dispose();
-      (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => mats.add(x));
-    }
-    mats.forEach((x) => x.dispose());
-  }, [prepared]);
-  return prepared;
-}
 
 /** The base stands with its top at the grass, under the roads and their markings (its own top is the grass). */
 function Base(): JSX.Element {
@@ -315,17 +212,6 @@ function LookProp({ model, at }: { model: Model; at: readonly Spot[] }): JSX.Ele
 function LookLamps(): JSX.Element {
   const model = useGLTF(LOOK.lamp) as unknown as Model;
   return <Instanced model={useBakedLook(model)} at={LAMP_SPOTS} />;
-}
-
-function Trees(): JSX.Element {
-  const names = TREES.filter((n) => STREET_PROPS[n] !== null);
-  const models = useGLTF(names.map((n) => STREET_PROPS[n] as string)) as unknown as Model[];
-  return <>{names.map((n, i) => <Tree key={n} name={n} model={models[i]} />)}</>;
-}
-
-function Tree({ name, model }: { name: (typeof TREES)[number]; model: Model }): JSX.Element {
-  const prepared = usePreparedProp(model, TREE_H[name], 0, false);
-  return <Instanced model={prepared} at={TREE_SPOTS[TREES.indexOf(name)]} />;
 }
 
 /** Where a traffic light's three lamps sit at yaw 0 (facing +z): their heights, their front, their size. */
@@ -410,86 +296,6 @@ function TrafficLightShapes({ lampsAt }: { lampsAt: LampsAt }): JSX.Element {
   );
 }
 
-/**
- * Gives every mesh under `root` its own copy of its material(s), so one mover fades alone. The copies start from the
- * material's unfaded state (the office's floor fades the same character materials). Returns the copies.
- */
-function ownMaterials(root: Object3D, skip?: Object3D | null): Material[] {
-  const owned: Material[] = [];
-  const own = (x: Material): Material => {
-    const c = pristineClone(x);
-    owned.push(c);
-    return c;
-  };
-  root.traverse((o) => {
-    const m = o as Mesh;
-    if (!m.isMesh || o === skip) return;
-    m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
-  });
-  return owned;
-}
-
-interface CarSlot { group: Group; shown: number }
-
-/** A pool of one car per slot, each slot's model fixed and its materials its own. Built in an effect (StrictMode-safe). */
-function Cars({ frame, live }: { frame: FrameRef; live: LiveRef }): JSX.Element {
-  const models = useGLTF(CAR_MODELS as string[]) as unknown as Model[];
-  const holder = useRef<Group>(null);
-  const pool = useRef<CarSlot[] | null>(null);
-
-  useEffect(() => {
-    const parent = holder.current;
-    if (!parent) return;
-    const prepared = models.map((m) => {
-      const length = boxOf(m).getSize(new Vector3()).z;
-      return prepareModel(m, length > 0 ? CAR_LEN / length : 1);
-    });
-    const owned: Material[] = [];
-    const slots: CarSlot[] = [];
-    for (const mover of carsAt(0)) {
-      const group = new Group();
-      for (const src of prepared[mover.model].meshes) {
-        const mesh = new Mesh(src.geometry, src.material);
-        mesh.castShadow = true;
-        group.add(mesh);
-      }
-      owned.push(...ownMaterials(group));
-      group.visible = false;
-      parent.add(group);
-      slots[mover.slot] = { group, shown: 1 };
-    }
-    pool.current = slots;
-    live.current.cars = true;
-    return () => {
-      live.current.cars = false;
-      pool.current = null;
-      for (const s of slots) s.group.removeFromParent();
-      owned.forEach((m) => m.dispose());
-      prepared.forEach((p) => p.meshes.forEach((m) => m.geometry.dispose()));
-    };
-  }, [models, live]);
-
-  useFrame(() => {
-    const f = frame.current, slots = pool.current;
-    if (f.alpha <= 0 || !slots) return;
-    for (const m of f.cars) {
-      const s = slots[m.slot];
-      if (!s) continue;
-      const a = m.opacity * f.alpha;
-      s.group.visible = a > 0;
-      if (a <= 0) continue;
-      s.group.position.set(m.x, ROAD_Y, m.y);
-      s.group.rotation.y = m.heading + CAR_FORWARD_YAW; // every model checked to face +z, the truck included
-      if (a !== s.shown) {
-        setOpacity(s.group, a);
-        s.shown = a;
-      }
-    }
-  });
-
-  return <group ref={holder} />;
-}
-
 interface Person { rig: CharacterRig; owned: Material[]; shown: number }
 /** How far apart the people's walk cycles start, in seconds, so they don't step in time. */
 const STEP_STAGGER = 0.37;
@@ -563,10 +369,15 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   const statics = useRef<Group>(null);
   const frame = useRef<Frame>({ alpha: 0, t: 0, frozen: false, cars: [], people: [] });
   const live = useRef({ cars: false, people: false });
+  // What the look's trees and cars drew, and how many of today's trees stand in, for the dev hook.
+  const drawn = useRef<DrawnRef['current']>({ wind: null, wheels: [] });
+  const standInTrees = useRef(0);
   const shown = useRef(1);
-  // The base's top is the grass once it has loaded; the look's lamps give way to today's if they fail.
+  // The base's top is the grass once it has loaded; the look's lamps, trees and cars give way to today's if they fail.
   const [baseLoaded, setBaseLoaded] = useState(false);
   const [lampsFailed, setLampsFailed] = useState(false);
+  const [treesFailed, setTreesFailed] = useState(false);
+  const [carsFailed, setCarsFailed] = useState(false);
   const onBase = useCallback((outcome: Outcome) => {
     lookRef.current.settled.base = outcome;
     setBaseLoaded(outcome === 'loaded');
@@ -575,6 +386,14 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   const onLamps = useCallback((outcome: Outcome) => {
     lookRef.current.settled.lamps = outcome;
     setLampsFailed(outcome === 'failed');
+  }, [lookRef]);
+  const onTrees = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.trees = outcome;
+    setTreesFailed(outcome === 'failed');
+  }, [lookRef]);
+  const onCars = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.cars = outcome;
+    setCarsFailed(outcome === 'failed');
   }, [lookRef]);
 
   // Priority -0.5: after the Driver's -1 (which sets this frame's staging), whatever the mount order, and before the
@@ -589,7 +408,9 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
     g.visible = alpha > 0;
     if (alpha <= 0) {
       frame.current = { alpha: 0, t, frozen, cars: [], people: [] };
-      stateRef.current = { opacity: 0, cars: 0, people: 0, frozen, t };
+      stateRef.current = {
+        opacity: 0, cars: 0, people: 0, frozen, t, wind: drawn.current.wind, wheels: wheelsForHook(drawn.current.wheels), standInTrees: 0,
+      };
       return;
     }
     // Like the plot it replaces, the street sinks with the tower, so the tower stays standing on it.
@@ -608,6 +429,9 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
       people: live.current.people ? count(people) : 0,
       frozen,
       t,
+      wind: drawn.current.wind,
+      wheels: wheelsForHook(drawn.current.wheels),
+      standInTrees: standInTrees.current,
     };
   }, -0.5);
 
@@ -622,10 +446,22 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
         {lampsFailed
           ? <Kind key="today" name="lamps"><Lamps /></Kind>
           : <Kind key="look" name="lamps" warning="The street's lamps failed to load; today's lamps stand in:" onSettle={onLamps}><LookLamps /></Kind>}
-        <Kind name="trees"><Trees /></Kind>
+        {treesFailed
+          ? <Kind key="today-trees" name="trees"><KenneyTrees placed={standInTrees} /></Kind>
+          : (
+            <Kind key="look-trees" name="trees" warning="The street's trees failed to load; today's trees stand in:" onSettle={onTrees}>
+              <LookTrees frame={frame} drawn={drawn} />
+            </Kind>
+          )}
         <Kind name="traffic lights"><TrafficLights frame={frame} /></Kind>
       </group>
-      <Kind name="cars"><Cars frame={frame} live={live} /></Kind>
+      {carsFailed
+        ? <Kind key="today-cars" name="cars"><KenneyCars frame={frame} live={live} /></Kind>
+        : (
+          <Kind key="look-cars" name="cars" warning="The street's cars failed to load; today's cars stand in:" onSettle={onCars}>
+            <LookCars frame={frame} live={live} drawn={drawn} />
+          </Kind>
+        )}
       <Kind name="people"><People frame={frame} live={live} /></Kind>
     </group>
   );

@@ -3,6 +3,11 @@ import { prepareE2eEnv } from './e2e/prepare';
 
 const env = prepareE2eEnv();
 
+// On macOS the browser draws with the real GPU (Metal). Headless Chromium otherwise draws in software (SwiftShader),
+// and the street's realistic trees make that many times slower than any real machine, so every step of a test waits
+// on frames no user would see.
+const gpu = process.platform === 'darwin' ? { launchOptions: { args: ['--use-angle=metal'] } } : {};
+
 // Both servers use fixed ports (the API server's 7420, Vite's 7421: the API only trusts that origin in dev mode) and
 // reuseExistingServer is false on purpose: if the owner's real app is already running, this run fails loudly
 // instead of pointing the tests at real data.
@@ -18,8 +23,10 @@ export default defineConfig({
   use: { baseURL: 'http://localhost:7421', reducedMotion: 'reduce' },
   projects: [
     // The "first run" test checks that the fresh server opens the office, so it goes first.
-    { name: 'first-run', testMatch: 'setup.spec.ts', use: { browserName: 'chromium' } },
-    { name: 'office', testIgnore: 'setup.spec.ts', dependencies: ['first-run'], use: { browserName: 'chromium' } },
+    { name: 'first-run', testMatch: 'setup.spec.ts', use: { browserName: 'chromium', ...gpu } },
+    {
+      name: 'office', testIgnore: 'setup.spec.ts', dependencies: ['first-run'], use: { browserName: 'chromium', ...gpu },
+    },
   ],
   webServer: [
     {

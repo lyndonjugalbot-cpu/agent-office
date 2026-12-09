@@ -51,6 +51,8 @@ For development, `pnpm dev` runs the server and the Vite dev server together; op
 | `pnpm test:e2e` | Browser tests with a fake engine in a throwaway home. Stop the real app first: it uses port 7420 and fails if that is taken |
 | `pnpm test:smoke` | Opt-in. One real run on your Claude subscription, after `pnpm claude-login`. It uses a little of your plan |
 
+The browser tests run Chromium on the GPU, with Metal, on macOS. On other systems Chromium falls back to software GL, where the 3D street draws so slowly that the camera tests can time out.
+
 ## Runs on your Claude subscription
 
 - Agent Office runs on your own Claude subscription through Claude Code's own sign-in, and never bills the API.
@@ -91,4 +93,4 @@ msitarzewski, MIT licensed.
 
 3D models by Kenney ([kenney.nl](https://kenney.nl)), CC0: Furniture Kit, Mini Characters, Car Kit, City Kit (Roads), Nature Kit.
 
-The building, street props and window pictures are made for this project by the Blender scripts in `art/blender/` (`pnpm art`, Blender 5.3).
+The building, street props, window pictures, trees and cars are made for this project by the Blender scripts in `art/blender/` (`pnpm art`, Blender 5.3): the trees by `trees.py` and the cars by `cars.py`.

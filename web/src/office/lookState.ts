@@ -1,10 +1,12 @@
-export type LookKind = 'tower' | 'windows' | 'base' | 'props' | 'lamps';
+export type LookKind = 'tower' | 'windows' | 'base' | 'props' | 'lamps' | 'trees' | 'cars';
 export type Settle = 'loading' | 'loaded' | 'failed';
 /** `shown` and `bands` hold each storey's drawn alpha and band glow, as the tower last drew them. */
 export interface LookState { settled: Record<LookKind, Settle>; bloom: boolean; storeys: number; bands: number[]; shown: number[] }
 
 export const newLookState = (): LookState => ({
-  settled: { tower: 'loading', windows: 'loading', base: 'loading', props: 'loading', lamps: 'loading' },
+  settled: {
+    tower: 'loading', windows: 'loading', base: 'loading', props: 'loading', lamps: 'loading', trees: 'loading', cars: 'loading',
+  },
   bloom: true, storeys: 0, bands: [], shown: [],
 });
 

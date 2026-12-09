@@ -4,4 +4,14 @@
   "lobby": { "doorBay": 3, "canopy": { "w": 3.6, "out": 1.2, "h": 2.6 },
              "planters": [{ "x0": 8.6, "x1": 9.6 }, { "x0": 13.4, "x1": 14.4 }], "planterDepth": 0.6 },
   "roofModuleH": 1.5,
-  "base": { "x": -24, "y": -24, "w": 70, "h": 70, "r": 3, "depth": 1.2 } }
+  "base": { "x": -24, "y": -24, "w": 70, "h": 70, "r": 3, "depth": 1.2 },
+  "trees": { "plane": { "h": 5, "crown": 2.8, "crownBase": 2.4 }, "oak": { "h": 5.5, "crown": 5.5, "crownBase": 1.6 },
+             "birch": { "h": 5.5, "crown": 2.8, "crownBase": 1.8 }, "pine": { "h": 6.5, "crown": 3, "crownBase": 1.2 },
+             "maple": { "h": 4.8, "crown": 4, "crownBase": 1.6 } },
+  "cars": { "wheelR": 0.17,
+            "hatchback": { "l": 2.2, "h": 0.8, "w": 0.95, "front": 0.7, "rear": -0.68 },
+            "saloon": { "l": 2.5, "h": 0.75, "w": 0.95, "front": 0.8, "rear": -0.76 },
+            "taxi": { "l": 2.5, "h": 0.88, "w": 0.95, "front": 0.8, "rear": -0.76 },
+            "suv": { "l": 2.5, "h": 0.9, "w": 1, "front": 0.79, "rear": -0.76 },
+            "pickup": { "l": 2.8, "h": 0.95, "w": 1, "front": 0.95, "rear": -0.9 },
+            "van": { "l": 2.9, "h": 1.3, "w": 1.05, "front": 0.98, "rear": -0.92 } } }

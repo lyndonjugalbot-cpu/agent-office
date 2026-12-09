@@ -2,13 +2,36 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { boundsOf, folderBytes, materialNames, pngSize, readGlb } from './glb';
+import { boundsOf, dracoAttributes, folderBytes, type GltfJson, materialNames, meshBoundsByNode, pngSize, readGlb, triangles } from './glb';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const LOOK = (f: string): string => join(WEB, 'public', 'assets', 'office-look', f);
-const dims = JSON.parse(readFileSync(join(WEB, '..', 'art', 'blender', 'dimensions.json'), 'utf8')) as { roofModuleH: number };
+const dims = JSON.parse(readFileSync(join(WEB, '..', 'art', 'blender', 'dimensions.json'), 'utf8')) as {
+  roofModuleH: number;
+  trees: Record<string, { h: number; crown: number; crownBase: number }>;
+  cars: { wheelR: number } & Record<string, unknown>;
+};
+
+const SPECIES = ['plane', 'oak', 'birch', 'pine', 'maple'] as const;
+const TREE_FILES = SPECIES.flatMap((s) => [`tree-${s}-a.glb`, `tree-${s}-b.glb`]);
 
 const near = (a: number[], b: number[], tol = 0.06) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+
+/** A car's bounds: each node's mesh bounds moved by the node's translation (the axles carry theirs), unioned. */
+function carBounds(json: GltfJson): { min: number[]; max: number[] } {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const n of json.nodes ?? []) {
+    if (n.mesh === undefined || n.name === undefined) continue;
+    const b = meshBoundsByNode(json, n.name);
+    const t = n.translation ?? [0, 0, 0];
+    for (let i = 0; i < 3; i++) {
+      min[i] = Math.min(min[i], b.min[i] + t[i]);
+      max[i] = Math.max(max[i], b.max[i] + t[i]);
+    }
+  }
+  return { min, max };
+}
 
 describe('the tower modules', () => {
   it('storey.glb fills the storey box', () => {
@@ -45,14 +68,58 @@ describe('the base, street props and window pictures', () => {
   it('lamp and bollard glow', () => ['lamp.glb', 'bollard.glb'].forEach((f) => expect(materialNames(readGlb(LOOK(f)))).toContain('glow_warm')));
   it.each(['office-a', 'office-b', 'office-c', 'office-d', 'reception-a', 'reception-b'])('%s.png is 512 x 384', (n) =>
     expect(pngSize(LOOK(`${n}.png`))).toEqual({ w: 512, h: 384 }));
-  it('the folder is at most 3 MB', () => expect(folderBytes(LOOK(''))).toBeLessThanOrEqual(3 * 1024 * 1024));
+  it('the folder is at most 6 MB', () => expect(folderBytes(LOOK(''))).toBeLessThanOrEqual(6 * 1024 * 1024));
+});
+
+describe('the trees', () => {
+  it.each(TREE_FILES)('%s is its species\' size, under budget, Draco, with sway data', (f) => {
+    const s = dims.trees[f.split('-')[1]] as { h: number; crown: number };
+    const json = readGlb(LOOK(f));
+    const b = boundsOf(json);
+    expect(b.min[1]).toBeCloseTo(0, 1);
+    expect(Math.abs(b.max[1] - s.h) / s.h).toBeLessThanOrEqual(0.05);
+    const width = Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2]);
+    expect(Math.abs(width - s.crown) / s.crown).toBeLessThanOrEqual(0.1);
+    expect(Math.abs((b.max[0] + b.min[0]) / 2)).toBeLessThan(s.crown * 0.15); // centred on the trunk
+    expect(triangles(json)).toBeLessThanOrEqual(8000);
+    expect(materialNames(json).sort()).toEqual(['bark', 'leaves']);
+    expect(json.extensionsRequired).toContain('KHR_draco_mesh_compression');
+    expect(dracoAttributes(json)).toEqual(expect.arrayContaining(['POSITION', 'TEXCOORD_0', 'TEXCOORD_1', 'COLOR_0']));
+    expect((json.images ?? []).every((i) => i.mimeType === 'image/webp')).toBe(true);
+  });
+  it.each(TREE_FILES)('%s has alpha-masked, two-sided leaves', (f) => {
+    const leaves = readGlb(LOOK(f)).materials?.find((m) => m.name === 'leaves');
+    expect(leaves?.alphaMode).toBe('MASK');
+    expect(leaves?.alphaCutoff ?? 0.5).toBe(0.5);
+    expect(leaves?.doubleSided).toBe(true);
+  });
+});
+
+const KINDS = ['hatchback', 'saloon', 'taxi', 'suv', 'pickup', 'van'] as const;
+describe('the cars', () => {
+  it.each(KINDS)('car-%s.glb is its true size, under budget, Draco, with turning axles', (k) => {
+    const c = dims.cars[k] as { l: number; h: number; w: number; front: number; rear: number };
+    const json = readGlb(LOOK(`car-${k}.glb`));
+    // bounds come from every node: the body's own, the axles' meshes moved by their translations
+    const b = carBounds(json);
+    expect(b.min[1]).toBeCloseTo(0, 1);
+    for (const [got, want] of [[b.max[2] - b.min[2], c.l], [b.max[1], c.h], [b.max[0] - b.min[0], c.w]]) expect(Math.abs(got - want) / want).toBeLessThanOrEqual(0.05);
+    expect(triangles(json)).toBeLessThanOrEqual(20000);
+    expect(materialNames(json)).toEqual(expect.arrayContaining(['paint', 'glass', 'trim', 'lights', 'wheel']));
+    expect(json.extensionsRequired).toContain('KHR_draco_mesh_compression');
+    const axle = (n: string) => json.nodes!.find((x) => x.name === n)!;
+    expect(axle('axle_front').translation).toEqual([0, dims.cars.wheelR, c.front].map((v) => expect.closeTo(v, 2)));
+    expect(axle('axle_rear').translation).toEqual([0, dims.cars.wheelR, c.rear].map((v) => expect.closeTo(v, 2)));
+    for (const n of json.nodes!) { expect(n.rotation ?? [0, 0, 0, 1]).toEqual([0, 0, 0, 1]); expect(n.scale ?? [1, 1, 1]).toEqual([1, 1, 1]); }
+  });
+  it('paint has a clear coat', () => KINDS.forEach((k) => expect(JSON.stringify(readGlb(LOOK(`car-${k}.glb`)).materials)).toContain('KHR_materials_clearcoat')));
 });
 
 describe('every model', () => {
   // The bounds above are only a model's true extent if no node moves, turns or scales its mesh.
   it.each([
     'storey.glb', 'lobby.glb', 'roof.glb', 'base.glb', 'bench.glb', 'bollard.glb', 'flower-bed-round.glb', 'flower-bed-long.glb',
-    'hedge.glb', 'rock-a.glb', 'rock-b.glb', 'lamp.glb', 'crossing.glb',
+    'hedge.glb', 'rock-a.glb', 'rock-b.glb', 'lamp.glb', 'crossing.glb', ...TREE_FILES,
   ])('%s has every transform applied', (f) => {
     for (const n of readGlb(LOOK(f)).nodes ?? []) {
       expect(n.translation ?? [0, 0, 0], n.name).toEqual([0, 0, 0]);

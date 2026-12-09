@@ -9,6 +9,8 @@
 // Other clips in the models: static, idle, walk, sprint, jump, fall, crouch, sit, drive, die,
 // pick-up, emote-yes, emote-no, holding-*, attack-*, interact-*, wheelchair-*.
 
+import type { CarKind, TreeSpecies } from './street';
+
 export type FurnitureName = 'desk' | 'screen' | 'keyboard' | 'chair' | 'sofa' | 'plantA'
   | 'coffee' | 'hiringDesk' | 'windowWall';
 
@@ -79,8 +81,17 @@ export const LOOK: Record<string, string> = Object.fromEntries(
   OL_FILES.map((f) => [f.replace(/\.[^.]+$/, ''), `${OL}/${f}`]),
 );
 
-/** Material names inside the office-look models. */
+/** A tree model of the look: each species comes in two variants, a and b. */
+export const lookTree = (s: TreeSpecies, v: 0 | 1): string => `${OL}/tree-${s}-${v === 0 ? 'a' : 'b'}.glb`;
+/** A car model of the look. */
+export const lookCar = (k: CarKind): string => `${OL}/car-${k}.glb`;
+
+/** Material names inside the office-look models (the cars' glass is `glass` too). */
 export const LOOK_PARTS = {
   wall: 'wall', band: 'band', glass: 'glass', frame: 'frame', recess: 'recess',
   glowWarm: 'glow_warm', glowEdge: 'glow_edge', grass: 'grass',
+  bark: 'bark', leaves: 'leaves', paint: 'paint', trim: 'trim', lights: 'lights', wheel: 'wheel',
 } as const;
+
+/** Node names of a look car's two axles, which turn its wheels. */
+export const AXLES = { front: 'axle_front', rear: 'axle_rear' } as const;
