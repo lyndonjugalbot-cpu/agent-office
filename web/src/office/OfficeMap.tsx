@@ -1,5 +1,5 @@
 import type { Task } from '@agent-office/shared';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import {
   Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -52,6 +52,25 @@ function useTickClock(tasks: Task[]): number {
 
 /** 'building' or 'floor:<id>:<turn>': the office map's data-place and the dev camera hook's place. */
 const placeKey = (p: Place): string => (p.kind === 'building' ? 'building' : `floor:${p.floorId}:${p.turn}`);
+
+/**
+ * Dev only: the renderer's per-frame counts, summed over every pass (shadows, composer) instead of the last pass.
+ * Auto-reset is off, and a priority -2 callback (before every other, so after the whole previous frame) copies the
+ * totals out and resets them.
+ */
+function RenderInfo({ into }: { into: { current: { calls: number; triangles: number } } }): null {
+  const gl = useThree((s) => s.gl);
+  useEffect(() => {
+    const before = gl.info.autoReset;
+    gl.info.autoReset = false;
+    return () => { gl.info.autoReset = before; };
+  }, [gl]);
+  useFrame(() => {
+    into.current = { calls: gl.info.render.calls, triangles: gl.info.render.triangles };
+    gl.info.reset();
+  }, -2);
+  return null;
+}
 
 /**
  * The isometric office behind the panels: a three.js scene of the building (a storey per floor) or the floor you are
@@ -155,9 +174,11 @@ export function OfficeView() {
   const walkersRef = useRef<readonly Walker[]>([]);
   const reducedRef = useRef(prefersReducedMotion());
   /** What the street drew last frame (Street writes it; the dev hook reads it). */
-  const streetState = useRef<StreetState>({ opacity: 0, cars: 0, people: 0, frozen: false, t: 0 });
+  const streetState = useRef<StreetState>({ opacity: 0, cars: 0, people: 0, frozen: false, t: 0, wind: null, wheels: [] });
   /** What the office look has loaded, its storeys and their band glow (the tower writes it). */
   const lookRef = useRef<LookState>(newLookState());
+  /** What the last whole frame drew, every pass included (RenderInfo writes it; the dev hook reads it). */
+  const renderRef = useRef({ calls: 0, triangles: 0 });
   /** Whether the camera is moving (a glide or a turn): the same flag the dev hook reports; bloom's governor skips it. */
   const movingRef = useRef(false);
 
@@ -296,8 +317,9 @@ export function OfficeView() {
     };
     w.__agentOfficeStreet = () => ({ ...streetState.current });
     w.__agentOfficeLook = () => lookReading(lookRef.current);
+    w.__agentOfficeRenderInfo = () => ({ ...renderRef.current });
     return () => {
-      delete w.__agentOfficeStreet; delete w.__agentOfficeCamera; delete w.__agentOfficeWalkers; delete w.__agentOfficeFloorOf; delete w.__agentOfficeScreenPoint; delete w.__agentOfficeLook;
+      delete w.__agentOfficeStreet; delete w.__agentOfficeCamera; delete w.__agentOfficeWalkers; delete w.__agentOfficeFloorOf; delete w.__agentOfficeScreenPoint; delete w.__agentOfficeLook; delete w.__agentOfficeRenderInfo;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -332,6 +354,7 @@ export function OfficeView() {
               <Canvas orthographic flat dpr={[1, 2]} shadows="percentage" frameloop={visible ? 'always' : 'never'} camera={{ near: 1, far: 1000 }}>
                 <Backdrop />
                 <Driver step={step} />
+                {import.meta.env.DEV && <RenderInfo into={renderRef} />}
                 <SceneBoundary onError={onError}>
                   <Suspense fallback={null}>
                     <Lights width={towerShown ? SHADOW_BOX.w : FLOOR_W} depth={towerShown ? SHADOW_BOX.d : FLOOR_D}

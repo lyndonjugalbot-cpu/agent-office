@@ -858,6 +858,31 @@ test.describe('the street, with motion', () => {
     await expect.poll(async () => (await street(page)).frozen).toBe(true);
     expect((await street(page)).t).toBe(2);
   });
+
+  test('trees sway and wheels turn', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('loaded');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('loaded');
+    await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+    await expect.poll(async () => (await street(page)).wind).not.toBeNull();
+    const first = await street(page);
+    await expect.poll(async () => (await street(page)).wind! - first.wind!).toBeGreaterThan(0.8);
+    await expect.poll(async () => (await street(page)).wheels.some((w, i) => w !== first.wheels[i])).toBe(true);
+  });
+
+  test('switching Reduce Motion on stills trees and wheels at once', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('loaded');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('loaded');
+    await expect.poll(async () => (await street(page)).wind).not.toBeNull();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect.poll(async () => (await street(page)).wind).toBe(2);
+    const first = await street(page);
+    await page.waitForTimeout(500);
+    expect((await street(page)).wheels).toEqual(first.wheels);
+  });
 });
 
 /** Fires every agent of a division, so no earlier test's status colours its floor (a 409 for one with work is fine). */
@@ -895,6 +920,49 @@ async function waitingFloor(page: Page): Promise<{ storey: number; approve: () =
 }
 
 test.describe('the office look', () => {
+  test('the trees and cars load', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('loaded');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('loaded');
+    await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+  });
+
+  test("with the Draco decoder blocked, today's trees and cars stand in", async ({ page }) => {
+    await page.route('**/draco/**', (r) => r.abort());
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('failed');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('failed');
+    await expect.poll(async () => (await look(page)).settled.tower).toBe('loaded');
+    await expect.poll(async () => (await look(page)).settled.props).toBe('loaded');
+    await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+    expect((await street(page)).wind).toBeNull();
+  });
+
+  test("with every look asset blocked, today's cars still drive", async ({ page }) => {
+    await page.route('**/assets/office-look/**', (r) => r.abort());
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('failed');
+    await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+    expect((await street(page)).wind).toBeNull();
+  });
+
+  test('under Reduce Motion the trees and wheels hold still', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).settled.trees).toBe('loaded');
+    await expect.poll(async () => (await look(page)).settled.cars).toBe('loaded');
+    await expect.poll(async () => (await street(page)).wind).toBe(2);
+    const first = await street(page);
+    await page.waitForTimeout(1000);
+    const second = await street(page);
+    expect(second.wind).toBe(2);
+    expect(second.wind).toBe(first.wind);
+    expect(second.wheels).toEqual(first.wheels);
+  });
+
   test('the look loads', async ({ page }) => {
     await setup(page);
     await officeReady(page);

@@ -15,7 +15,7 @@ import { boxOf, prepareModel, type Model } from '../models';
 import { CAR_KINDS, CAR_LEN, CAR_SIZES, carKindOf, carPaint, carsAt, WHEEL_R, wheelTurn } from '../street';
 import { makeCarEnv } from './carEnv';
 import { glowTexture, setOpacity } from './Floor';
-import { ownMaterials, ROAD_Y, type DrawnRef, type FrameRef, type LiveRef } from './streetModels';
+import { decoderFailsLoad, ownMaterials, ROAD_Y, type DrawnRef, type FrameRef, type LiveRef } from './streetModels';
 
 const LOOK_CARS: readonly string[] = CAR_KINDS.map(lookCar);
 
@@ -81,7 +81,7 @@ interface LookSlot { group: Group; axles: Group[]; shown: number }
  * them up), and a headlight pool that fades with it. Built in an effect (StrictMode-safe), with the dusk.
  */
 export function LookCars({ frame, live, drawn }: { frame: FrameRef; live: LiveRef; drawn: DrawnRef }): JSX.Element {
-  const models = useGLTF(LOOK_CARS as string[]) as unknown as Model[];
+  const models = useGLTF(LOOK_CARS as string[], true, true, decoderFailsLoad) as unknown as Model[];
   // Read while rendering, so a model without its axles fails into the boundary (and today's cars stand in).
   const parts = useMemo(() => models.map(carParts), [models]);
   const gl = useThree((s) => s.gl);

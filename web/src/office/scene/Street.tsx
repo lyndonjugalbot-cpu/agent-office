@@ -65,7 +65,7 @@ const LAMP_DARK = '#16181c';
 const ROADS: readonly Road[] = ['front', 'side'];
 
 /** What the street drew last frame, for the dev hook. */
-export interface StreetState { opacity: number; cars: number; people: number; frozen: boolean; t: number }
+export interface StreetState { opacity: number; cars: number; people: number; frozen: boolean; t: number; wind: number | null; wheels: number[] }
 
 /** A flat rect (or a box standing on its base) per instance: x/z centre, scaled to w x h (x depth d). */
 interface Slab { x: number; z: number; w: number; d: number; h: number; y: number }
@@ -396,7 +396,7 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
     g.visible = alpha > 0;
     if (alpha <= 0) {
       frame.current = { alpha: 0, t, frozen, cars: [], people: [] };
-      stateRef.current = { opacity: 0, cars: 0, people: 0, frozen, t };
+      stateRef.current = { opacity: 0, cars: 0, people: 0, frozen, t, wind: drawn.current.wind, wheels: [...drawn.current.wheels] };
       return;
     }
     // Like the plot it replaces, the street sinks with the tower, so the tower stays standing on it.
@@ -415,6 +415,8 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
       people: live.current.people ? count(people) : 0,
       frozen,
       t,
+      wind: drawn.current.wind,
+      wheels: [...drawn.current.wheels],
     };
   }, -0.5);
 

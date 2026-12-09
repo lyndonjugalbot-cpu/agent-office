@@ -12,7 +12,7 @@ import type { Model, Prepared } from '../models';
 import { TREE_SPECIES, treeSpots, type TreeSpecies } from '../street';
 import { makeBreeze, type Breeze } from './sway';
 import {
-  bakeLook, freeBaked, Instanced, InstancedPart, standOn, usePreparedProp, type DrawnRef, type FrameRef, type Spot,
+  bakeLook, decoderFailsLoad, freeBaked, Instanced, InstancedPart, standOn, usePreparedProp, type DrawnRef, type FrameRef, type Spot,
 } from './streetModels';
 
 /** The ten look models, each species' two variants, with the spots each stands at. */
@@ -49,7 +49,7 @@ function lookTreeSet(models: readonly Model[]): LookTreeSet {
 }
 
 export function LookTrees({ frame, drawn }: { frame: FrameRef; drawn: DrawnRef }): JSX.Element {
-  const models = useGLTF(LOOK_TREES.map((t) => t.path)) as unknown as Model[];
+  const models = useGLTF(LOOK_TREES.map((t) => t.path), true, true, decoderFailsLoad) as unknown as Model[];
   const set = useMemo(() => lookTreeSet(models), [models]);
   // Frees what lookTreeSet made: the geometry and material copies and the depth materials. The loaded models (drei's
   // cache) and their textures stay.

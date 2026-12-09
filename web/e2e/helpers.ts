@@ -98,7 +98,7 @@ export async function enterFloorOf(page: Page, agentId: number): Promise<string>
   return floor;
 }
 
-export interface StreetReading { opacity: number; cars: number; people: number; frozen: boolean; t: number }
+export interface StreetReading { opacity: number; cars: number; people: number; frozen: boolean; t: number; wind: number | null; wheels: number[] }
 
 /** The street's live state from the dev hook (polls until the office is up). Counts are 0 while models still load. */
 export async function street(page: Page): Promise<StreetReading> {
@@ -132,6 +132,20 @@ export async function look(page: Page): Promise<LookReading> {
       );
       return reading;
     }, { message: 'the look hook exists' })
+    .not.toBeNull();
+  return reading!;
+}
+
+/** What the last whole frame drew (every pass, shadows included), from the dev hook; null until the hook exists. */
+export async function renderInfo(page: Page): Promise<{ calls: number; triangles: number }> {
+  let reading: { calls: number; triangles: number } | null = null;
+  await expect
+    .poll(async () => {
+      reading = await page.evaluate(
+        () => (window as unknown as { __agentOfficeRenderInfo?: () => { calls: number; triangles: number } }).__agentOfficeRenderInfo?.() ?? null,
+      );
+      return reading;
+    }, { message: 'the render info hook exists' })
     .not.toBeNull();
   return reading!;
 }
