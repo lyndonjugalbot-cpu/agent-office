@@ -167,22 +167,32 @@ export function ownMaterials(root: Object3D, skip?: Object3D | null): Material[]
 interface DecoderLike {
   decodeDracoFile(buffer: unknown, callback: unknown, ids?: unknown, types?: unknown, space?: unknown, onError?: (e: unknown) => void): unknown;
   decodeGeometry(buffer: unknown, config: unknown): Promise<unknown>;
+  defaultAttributeIDs: unknown;
+  defaultAttributeTypes: unknown;
   __rejects?: true;
 }
+type DecoderHost = { setDRACOLoader: (d: never) => unknown; __decoderFailsLoad?: true };
 
 /**
  * For `useGLTF`'s `extendLoader`: makes a Draco decode that cannot run (the decoder blocked or missing) reject the model
  * load. The loader's own `decodeDracoFile` drops the error callback the glTF loader passes, so the load would hang in
- * Suspense for good and today's trees and cars would never stand in.
+ * Suspense for good and today's trees and cars would never stand in. Once installed (once per loader and per decoder,
+ * however often it is called) it applies to every Draco load through that loader; only the error path differs.
  */
-export function decoderFailsLoad(loader: { setDRACOLoader: (d: never) => unknown }): void {
+export function decoderFailsLoad(loader: DecoderHost): void {
+  if (loader.__decoderFailsLoad) return;
+  loader.__decoderFailsLoad = true;
   const set = loader.setDRACOLoader.bind(loader);
   loader.setDRACOLoader = ((d: DecoderLike | null) => {
     if (d && !d.__rejects) {
       d.__rejects = true;
       d.decodeDracoFile = function (this: DecoderLike, buffer, callback, ids, types, _space, onError) {
-        this.decodeGeometry(buffer, { attributeIDs: ids || {}, attributeTypes: types || {}, useUniqueIDs: !!ids })
-          .then(callback as (g: unknown) => void, onError);
+        const config = {
+          attributeIDs: ids || this.defaultAttributeIDs,
+          attributeTypes: types || this.defaultAttributeTypes,
+          useUniqueIDs: !!ids,
+        };
+        this.decodeGeometry(buffer, config).then(callback as (g: unknown) => void, onError);
       };
     }
     return set(d as never);
