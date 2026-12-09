@@ -129,6 +129,8 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     findings: SPIKE_FINDINGS,
     onTaskChanged: (taskId) => events.emit({ type: 'task.updated', task: sched().view(taskId) }),
     onRateLimit: (m) => plan.record(m),
+    // An assistant rate_limit error is the plan's limit only with a good sign-in (spec §6.2).
+    signedIn: () => claude.signedIn(),
   });
   scheduler = new TaskScheduler({
     store,
@@ -138,6 +140,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     team,
     projects,
     settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
+    plan,
     // Nothing starts until a sign-in is known; a sign-in failure asks for a new check.
     signedIn: () => !recheckPending && claude.signedIn(),
     onSignInFailed: () => {

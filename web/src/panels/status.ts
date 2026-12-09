@@ -7,6 +7,7 @@ const LABELS: Record<AgentStatus, string> = {
   queued: 'Queued',
   working: 'Working',
   waiting_for_you: 'Waiting for you',
+  waiting_for_plan: 'Waiting for plan',
   done: 'Done',
   failed: 'Failed',
   stopped: 'Stopped',

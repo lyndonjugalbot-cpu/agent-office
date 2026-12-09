@@ -82,7 +82,8 @@ export const Task = z.object({
 });
 export type Task = z.infer<typeof Task>;
 
-export const TaskEventKind = z.enum(['said', 'action', 'action_failed', 'approval', 'finished']);
+/** `waiting`: the task waits for the Claude plan's reset (P9). */
+export const TaskEventKind = z.enum(['said', 'action', 'action_failed', 'approval', 'finished', 'waiting']);
 export type TaskEventKind = z.infer<typeof TaskEventKind>;
 
 export const TaskEvent = z.object({

@@ -10,7 +10,7 @@ const task = (id: number, agentId: number, status: Task['status'], createdAt = '
 describe('statusLabel', () => {
   it.each([
     ['idle', 'Idle'], ['queued', 'Queued'], ['working', 'Working'], ['waiting_for_you', 'Waiting for you'],
-    ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped'], ['budget_reached', 'Budget reached'],
+    ['waiting_for_plan', 'Waiting for plan'], ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped'], ['budget_reached', 'Budget reached'],
     ['interrupted', 'Interrupted'],
   ] as const)('%s -> %s', (status, label) => expect(statusLabel(status)).toBe(label));
 });

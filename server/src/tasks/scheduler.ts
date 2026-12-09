@@ -1,9 +1,11 @@
 import { statSync } from 'node:fs';
 import {
   ACTIVE_STATUSES, REPLYABLE_STATUSES, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
-  type CreateTaskBody, type Task, type TaskStatus,
+  formatResetTime, type CreateTaskBody, type Task, type TaskStatus,
 } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
+import { LIMIT_FALLBACK_MS } from '../claude/limits.js';
+import type { PlanUsageStore } from '../claude/plan-usage.js';
 import { ConflictError, NotFoundError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
@@ -15,10 +17,13 @@ import type { Store, TaskRow } from '../store/types.js';
 import type { Team } from '../team/team.js';
 
 const SNAPSHOT_RECENT = 50;
-const LIVE: TaskStatus[] = ['queued', ...ACTIVE_STATUSES];
+/** Unfinished tasks: always in the snapshot. A task waiting for the plan resumes by itself, so it is one too. */
+const LIVE: TaskStatus[] = ['queued', 'waiting_for_plan', ...ACTIVE_STATUSES];
 const NOT_LIVE = TASK_STATUSES.filter((s) => !LIVE.includes(s));
 const FIRED_MESSAGE = 'This agent has left the team.';
 const NO_BUDGET_MESSAGE = 'Add budget to continue this task';
+/** setTimeout's longest delay: a later reset re-arms when this one fires. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 const isDir = (p: string): boolean => {
   try {
@@ -39,6 +44,8 @@ export class TaskScheduler {
   private ownerStops = new Set<number>();
   /** Running tasks stopped by a shutdown: they end `interrupted` (spec §12). */
   private interrupts = new Set<number>();
+  /** Fires at the plan's reset (`limitedUntil`) and starts the work again. At most one. */
+  private resetTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private d: {
@@ -53,6 +60,8 @@ export class TaskScheduler {
       signedIn: () => boolean;
       /** A run ended with a sign-in failure: the owner's sign-in should be checked again. */
       onSignInFailed?: () => void;
+      /** The Claude plan's limit: nothing starts before its `limitedUntil` (spec §6.2). */
+      plan: PlanUsageStore;
       now?: () => Date;
     },
   ) {
@@ -79,7 +88,7 @@ export class TaskScheduler {
     return text === undefined ? first : `${first}\n\n${text}`;
   }
 
-  /** Starts queued tasks. Call when concurrency rises or the Claude sign-in turns up. */
+  /** Starts waiting and queued tasks. Call when concurrency rises or the Claude sign-in turns up. */
   kick(): void {
     this.pump();
   }
@@ -147,7 +156,8 @@ export class TaskScheduler {
 
   stop(taskId: number): Task {
     const row = this.get(taskId);
-    if (row.status === 'queued') {
+    // A task waiting for the plan has no run: like a queued one, it just never starts.
+    if (row.status === 'queued' || row.status === 'waiting_for_plan') {
       this.d.store.tasks.update(taskId, { status: 'stopped', nextPrompt: null, finishedAt: this.now().toISOString() });
       this.changed(taskId);
     } else if (this.active.has(taskId)) {
@@ -164,10 +174,11 @@ export class TaskScheduler {
 
   /**
    * Shutdown: aborts every running task (they end `interrupted`, unless the owner already pressed Stop) and never
-   * starts another one. Queued tasks stay queued for the next start.
+   * starts another one. Queued tasks stay queued, and waiting ones waiting, for the next start.
    */
   stopAll(): void {
     this.halted = true;
+    this.clearResetTimer();
     for (const taskId of [...this.active.keys()]) {
       if (!this.ownerStops.has(taskId)) this.interrupts.add(taskId);
       this.d.runner.stop(taskId);
@@ -175,8 +186,9 @@ export class TaskScheduler {
   }
 
   /**
-   * After a restart nothing is running: working tasks become interrupted, stale approvals are cancelled. It starts
-   * nothing: the first sign-in check (started by main.ts once the server is listening) kicks the queue, so no agent runs if the server fails to start.
+   * After a restart nothing is running: working tasks become interrupted, stale approvals are cancelled. Tasks waiting
+   * for the plan stay waiting: they resume at the saved `limitedUntil` (Review Focus 2). It starts nothing: the first
+   * sign-in check (started by main.ts once the server is listening) kicks the queue, so no agent runs if the server fails to start.
    */
   recoverOnStartup(): void {
     const { store } = this.d;
@@ -201,13 +213,48 @@ export class TaskScheduler {
     this.d.events.emit({ type: 'task.updated', task: this.view(taskId) });
   }
 
-  /** Starts queued tasks while there is capacity. Synchronous, so a task is marked active before another pump can look. */
+  private clearResetTimer(): void {
+    if (this.resetTimer) clearTimeout(this.resetTimer);
+    this.resetTimer = null;
+  }
+
+  /**
+   * True while the plan's limit holds: it arms the one timer for the reset, which starts the work again by itself.
+   * A limit already past is cleared.
+   */
+  private planLimited(): boolean {
+    const until = this.d.plan.limitedUntil();
+    if (!until) return false;
+    const wait = until.getTime() - this.now().getTime();
+    if (wait <= 0) {
+      this.d.plan.clearLimit();
+      return false;
+    }
+    this.clearResetTimer();
+    this.resetTimer = setTimeout(() => {
+      this.resetTimer = null;
+      try {
+        this.pump();
+      } catch (err) {
+        console.error('TaskScheduler: pump at the plan reset failed:', err);
+      }
+    }, Math.min(wait, MAX_TIMER_MS));
+    this.resetTimer.unref(); // the timer alone never keeps the process alive
+    return true;
+  }
+
+  /**
+   * Starts work while there is capacity: tasks waiting for the plan first, oldest first, then the queue. Nothing starts
+   * before the plan's reset (spec §6.2). Synchronous, so a task is marked active before another pump can look.
+   */
   private pump(): void {
     const { store } = this.d;
+    if (this.halted || !this.d.signedIn() || this.planLimited()) return;
     for (;;) {
       if (this.halted || !this.d.signedIn() || this.active.size >= this.d.settings().concurrency) return;
       const busy = new Set(this.active.values());
-      const next = store.tasks.list({ statuses: ['queued'] }).find((t) => !busy.has(t.agentId));
+      const free = (t: TaskRow) => !busy.has(t.agentId);
+      const next = store.tasks.list({ statuses: ['waiting_for_plan'] }).find(free) ?? store.tasks.list({ statuses: ['queued'] }).find(free);
       if (!next) return;
       const project = store.projects.get(next.projectId);
       if (!project || !isDir(project.folderPath)) {
@@ -248,14 +295,33 @@ export class TaskScheduler {
     })();
   }
 
+  /** The run reached the plan's limit: the task waits, keeping its session, to resume by itself at `until` (spec §6.2). */
+  private wait(row: TaskRow, costUsd: number, until: Date): void {
+    const { store, events } = this.d;
+    store.tasks.update(row.id, {
+      status: 'waiting_for_plan', costUsd: row.costUsd + costUsd, error: null, nextPrompt: this.promptFor(row), finishedAt: null,
+    });
+    this.changed(row.id);
+    // P9: written after the limit is set, so it names the reset actually in force.
+    const summary = `Waiting for your Claude plan · resets ${formatResetTime(until, this.now())}`;
+    const event = store.events.append(row.id, 'waiting', summary, { resetsAt: until.toISOString() }, this.now().toISOString());
+    events.emit({ type: 'task.event', event });
+  }
+
   private finish(taskId: number, run: RunOutcome): void {
     this.active.delete(taskId);
     const interrupted = this.interrupts.delete(taskId);
-    this.ownerStops.delete(taskId);
-    const outcome: Omit<RunOutcome, 'status'> & { status: RunOutcome['status'] | 'interrupted' } = interrupted && run.status === 'stopped' ? { ...run, status: 'interrupted' } : run;
+    const ownerStopped = this.ownerStops.delete(taskId);
+    // The owner's Stop wins over a limit reached while the run was closing; the limit still holds for everyone.
+    const settled: RunOutcome = run.status === 'waiting_for_plan' && ownerStopped ? { ...run, status: 'stopped' } : run;
+    const outcome: Omit<RunOutcome, 'status'> & { status: RunOutcome['status'] | 'interrupted' } = interrupted && settled.status === 'stopped' ? { ...settled, status: 'interrupted' } : settled;
     try {
       const row = this.d.store.tasks.get(taskId);
-      if (row) {
+      // A limit the run reached holds for every task, whatever this one ends as. The pump below arms its reset timer.
+      const until = run.status === 'waiting_for_plan' ? this.d.plan.limit(run.resetsAt ?? new Date(this.now().getTime() + LIMIT_FALLBACK_MS)) : null;
+      if (row && until && outcome.status === 'waiting_for_plan') {
+        this.wait(row, outcome.costUsd, until);
+      } else if (row) {
         this.d.store.tasks.update(taskId, {
           costUsd: row.costUsd + outcome.costUsd, status: outcome.status, error: outcome.error, finishedAt: this.now().toISOString(),
         });

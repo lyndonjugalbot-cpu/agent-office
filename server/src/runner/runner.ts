@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import type { TaskEventKind } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
+import { isLimitText, limitResetAt } from '../claude/limits.js';
 import { blockedRoots, type AppPaths } from '../config/paths.js';
 import type { EventBus } from '../events/bus.js';
 import type { SpikeFindings } from '../gate/findings.js';
@@ -24,8 +25,16 @@ export interface RunRequest {
   departmentLabel: string;
   prompt: string;
 }
-/** `costUsd` is what this run cost: the change in the session's cumulative total (Ruling R42). */
-export type RunOutcome = { status: 'done' | 'failed' | 'stopped' | 'budget_reached'; costUsd: number; error: string | null };
+/**
+ * `costUsd` is what this run cost: the change in the session's cumulative total (Ruling R42). `resetsAt` comes with
+ * `waiting_for_plan`: when the Claude plan's limit the run reached resets (spec §6.2).
+ */
+export type RunOutcome = {
+  status: 'done' | 'failed' | 'stopped' | 'budget_reached' | 'waiting_for_plan';
+  costUsd: number;
+  error: string | null;
+  resetsAt?: Date;
+};
 
 /** Below this much budget left a run cannot do anything useful, so it counts as no budget (USD). */
 export const MIN_BUDGET_LEFT_USD = 0.01;
@@ -45,6 +54,10 @@ const isDir = (p: string): boolean => {
   }
 };
 
+/** A thrown value's own message, as the SDK gave it. */
+const messageOf = (err: unknown): string | undefined =>
+  err instanceof Error ? err.message : typeof err === 'string' ? err : undefined;
+
 /** Runs one agent task through the engine and turns what the agent does into stored, broadcast events (spec §7). */
 export class Runner {
   private controllers = new Map<number, AbortController>();
@@ -63,6 +76,8 @@ export class Runner {
       onTaskChanged: (taskId: number) => void;
       /** Each plan usage update a run reports, as the engine gave it. */
       onRateLimit?: (m: RateLimitMessage) => void;
+      /** Whether the Claude sign-in is known good: only then does an assistant `rate_limit` error mean the plan's limit. */
+      signedIn?: () => boolean;
       now?: () => Date;
     },
   ) {
@@ -131,8 +146,16 @@ export class Runner {
     let refused = false;
     // Set once a session on the Claude sign-in (apiKeySource 'none') has been seen (R14).
     let sourceChecked = false;
+    // Set when the run reached the Claude plan's limit (spec §6.2): it was aborted by us, and the task waits until then.
+    let limitAt: Date | null = null;
     const sdkError = (): string =>
       explainResultError({ code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype });
+    const waiting = (resetsAt: Date): RunOutcome => ({ status: 'waiting_for_plan', costUsd, error: null, resetsAt });
+    // A run that ends on one of Claude Code's limit messages waits instead of failing (P16: decided only at the end).
+    const failed = (text: string | undefined, error: string): RunOutcome =>
+      text !== undefined && isLimitText(text)
+        ? waiting(limitResetAt({ text }, this.now()))
+        : { status: 'failed', costUsd, error: redactSecrets(error) };
     try {
       const ctx = makeGateContext({
         projectFolder: project.folderPath,
@@ -186,9 +209,21 @@ export class Runner {
           }
           case 'error':
             apiError = { code: m.code, text: m.text };
+            // P16: with a good sign-in, an assistant rate_limit error is the plan's limit, and the run stops at once.
+            if (m.code === 'rate_limit' && (d.signedIn?.() ?? true)) {
+              limitAt = limitResetAt({ text: m.text }, this.now());
+              controller.abort();
+              break read;
+            }
             break;
           case 'rate_limit':
             this.notifyRateLimit(m);
+            // P16, spec §4.6: the plan's limit was reached, or extra usage (paid) has started. Stop at once and wait.
+            if (m.status === 'rejected' || m.overage) {
+              limitAt = limitResetAt({ resetsAt: m.resetsAt }, this.now());
+              controller.abort();
+              break read;
+            }
             break;
           case 'tool_result':
             if (m.isError) this.emit(task.id, 'action_failed', m.content.split('\n')[0]!.slice(0, 300), { toolUseId: m.toolUseId });
@@ -208,23 +243,25 @@ export class Runner {
           }
         }
       }
-      // Ahead of the stop check: the refusal aborted the run itself.
+      // Ahead of the stop check: the refusal and the limit aborted the run themselves.
       if (refused) return { status: 'failed', costUsd, error: SUBSCRIPTION_ONLY_MESSAGE };
+      if (limitAt) return waiting(limitAt);
       if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
       if (subtype === 'error_max_budget_usd') return { status: 'budget_reached', costUsd, error: null };
       // Never `done` when the result is flagged as an error, whatever the subtype says. An assistant error code only
       // explains a failed run: the turn may have gone on and succeeded after it.
       if (subtype === 'success' && !resultError) return { status: 'done', costUsd, error: null };
       if (subtype === null && !apiError) return { status: 'failed', costUsd, error: 'The agent ended without a result.' };
-      return { status: 'failed', costUsd, error: redactSecrets(sdkError()) };
+      return failed(resultError?.text ?? apiError?.text, sdkError());
     } catch (err) {
-      // The engine may throw while it closes after the refusal; that is still the refusal, not a stop.
+      // The engine may throw while it closes after the refusal or the limit; that is still the refusal or the limit.
       if (refused) return { status: 'failed', costUsd, error: SUBSCRIPTION_ONLY_MESSAGE };
+      if (limitAt) return waiting(limitAt);
       // Stopped only when this run was stopped: an AbortError from anywhere else is a failure.
       if (controller.signal.aborted) return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally
       // The SDK may throw after an error result ("returned an error result: …"): the collected error explains it better.
-      if (resultError || apiError) return { status: 'failed', costUsd, error: redactSecrets(sdkError()) };
-      return { status: 'failed', costUsd, error: redactSecrets(explainError(err)) || 'The agent stopped with an unexpected error.' };
+      if (resultError || apiError) return failed(resultError?.text ?? apiError?.text ?? messageOf(err), sdkError());
+      return failed(messageOf(err), explainError(err) || 'The agent stopped with an unexpected error.');
     } finally {
       controller.abort();
       d.approvals.cancelForTask(task.id);

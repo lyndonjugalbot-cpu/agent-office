@@ -14,6 +14,8 @@ export const TASK_STATUSES = [
   'queued',
   'working',
   'waiting_for_you',
+  /** The Claude plan's limit was reached: the task resumes by itself, in its own session, at the reset (spec §6.2). */
+  'waiting_for_plan',
   'done',
   'failed',
   'stopped',

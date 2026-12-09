@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { NOT_SIGNED_IN_MESSAGE, SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
+import { NOT_SIGNED_IN_MESSAGE, RATE_LIMIT_MESSAGE, SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerEvent } from '@agent-office/shared';
@@ -31,12 +31,15 @@ let home: string;
 let onChanged: (id: number) => void;
 let onRateLimit: (m: RateLimitMessage) => void;
 let rateLimits: RateLimitMessage[];
+/** The runner's sign-in check; left out (the default, always signed in) unless a test sets it. */
+let signedIn: (() => boolean) | undefined;
 
 function build(steps: FakeStep[][]) {
   engine = new FakeEngine(steps);
   runner = new Runner({
     engine, store, events: bus, approvals, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
     onTaskChanged: (id) => onChanged(id), onRateLimit: (m) => onRateLimit(m), now: () => new Date(T),
+    ...(signedIn ? { signedIn } : {}),
   });
 }
 const runFake = (steps: FakeStep[]) => {
@@ -57,6 +60,7 @@ beforeEach(() => {
   onChanged = (id) => changed.push(id);
   rateLimits = [];
   onRateLimit = (m) => rateLimits.push(m);
+  signedIn = undefined;
   bus.subscribe((e) => emitted.push(e));
   approvals = new Approvals({ store, events: bus, onPendingChanged: () => {} });
   agent = store.agents.insert({
@@ -431,7 +435,7 @@ describe('Runner group C round 2', () => {
       build([[]]);
       engine.run = async function* () {
         yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
-        yield { kind: 'error', code: 'rate_limit', text: 'Rate limited' };
+        yield { kind: 'error', code: 'overloaded', text: 'Overloaded' };
         yield next;
         yield { kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: 1, durationMs: 1, isError: true };
       };
@@ -590,5 +594,157 @@ describe('Runner: no work before the subscription check (R14)', () => {
       yield undefined as never;
     };
     expect((await runner.run(req)).error).toBe(SIGN_IN_EXPIRED_MESSAGE);
+  });
+});
+
+describe("Runner: the plan's limit (spec §6.2, P16)", () => {
+  const E = 1796846400; // 2026-12-09T20:00:00Z, after T
+  const FALLBACK = new Date(new Date(T).getTime() + 30 * 60_000);
+
+  it('a rejected usage event waits for the plan at its reset: the run ends at once and nothing after it is said', async () => {
+    expect(await runFake([{ limit: { resetsAt: E } }, { say: 'never' }])).toEqual({
+      status: 'waiting_for_plan', resetsAt: new Date(E * 1000), costUsd: 0, error: null,
+    });
+    expect(store.events.list(task.id).some((e) => e.kind === 'said')).toBe(false);
+    expect(rateLimits).toEqual([{ kind: 'rate_limit', status: 'rejected', rateLimitType: 'five_hour', utilization: null, resetsAt: E, overage: false }]);
+  });
+
+  it('extra usage in use waits too, even while still allowed (spec §4.6)', async () => {
+    expect(await runFake([{ rateLimit: { status: 'allowed', isUsingOverage: true, resetsAt: E } }, { say: 'never' }])).toEqual({
+      status: 'waiting_for_plan', resetsAt: new Date(E * 1000), costUsd: 0, error: null,
+    });
+    expect(await runFake([{ rateLimit: { status: 'allowed_warning', overageInUse: true } }, { say: 'never' }])).toEqual({
+      status: 'waiting_for_plan', resetsAt: FALLBACK, costUsd: 0, error: null,
+    });
+    expect(store.events.list(task.id).some((e) => e.kind === 'said')).toBe(false);
+  });
+
+  it('a usage warning without extra usage goes on', async () => {
+    expect((await runFake([{ rateLimit: { status: 'allowed_warning', utilization: 0.9 } }, { result: { costUsd: 0 } }])).status).toBe('done');
+  });
+
+  it('the limit aborts the run and the engine is not read any further; the cost so far is kept', async () => {
+    let abortedWhenLeft: boolean | null = null;
+    let readOn = false;
+    build([[]]);
+    engine.run = async function* (p) {
+      try {
+        yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+        yield { kind: 'result', subtype: 'success', costUsd: 0.25, numTurns: 1, durationMs: 1, isError: false };
+        yield { kind: 'rate_limit', status: 'rejected', rateLimitType: 'seven_day', utilization: 1, resetsAt: E, overage: false };
+        readOn = true;
+        yield { kind: 'text', text: 'hello' };
+      } finally {
+        abortedWhenLeft = p.abortSignal.aborted;
+      }
+    };
+    expect(await runner.run(req)).toEqual({ status: 'waiting_for_plan', resetsAt: new Date(E * 1000), costUsd: 0.25, error: null });
+    expect(readOn).toBe(false);
+    expect(abortedWhenLeft).toBe(true);
+  });
+
+  it('an engine that throws while it closes after the limit still waits, not stopped', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      try {
+        yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+        yield { kind: 'rate_limit', status: 'rejected', rateLimitType: 'five_hour', utilization: 1, resetsAt: E, overage: false };
+      } finally {
+        throw new Error('Claude Code process aborted by user');
+      }
+    };
+    expect(await runner.run(req)).toEqual({ status: 'waiting_for_plan', resetsAt: new Date(E * 1000), costUsd: 0, error: null });
+  });
+
+  const assistantRateLimit = () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+      yield { kind: 'error', code: 'rate_limit', text: 'x' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, errorText: 'x' };
+    };
+  };
+
+  it("an assistant rate_limit error while signed in waits at the 30-minute fallback, at once (the runner's default is signed in)", async () => {
+    assistantRateLimit();
+    expect(await runner.run(req)).toEqual({ status: 'waiting_for_plan', resetsAt: FALLBACK, costUsd: 0, error: null });
+    expect(store.events.list(task.id).some((e) => e.kind === 'finished')).toBe(false);
+  });
+
+  it('an assistant rate_limit error while signed in reads the reset from its text', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+      yield { kind: 'error', code: 'rate_limit', text: "You've hit your session limit · resets 3:45pm (UTC)" };
+    };
+    expect(await runner.run(req)).toEqual({ status: 'waiting_for_plan', resetsAt: new Date('2026-12-01T15:45:00Z'), costUsd: 0, error: null });
+  });
+
+  it('an assistant rate_limit error while not signed in fails with the rate limit message', async () => {
+    signedIn = () => false;
+    assistantRateLimit();
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: RATE_LIMIT_MESSAGE });
+  });
+
+  it('a result whose error text is a limit message waits at the time it names', async () => {
+    const errorText = "You've hit your weekly limit · resets 3:45pm (UTC)";
+    expect(await runFake([{ result: { subtype: 'success', costUsd: 0, isError: true, errorText } }])).toEqual({
+      status: 'waiting_for_plan', resetsAt: new Date('2026-12-01T15:45:00Z'), costUsd: 0, error: null,
+    });
+  });
+
+  it('an API error whose text is a limit message waits when the run ends on it', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+      yield { kind: 'error', code: 'unknown', text: 'Claude AI usage limit reached|1796846400' };
+    };
+    expect(await runner.run(req)).toEqual({ status: 'waiting_for_plan', resetsAt: new Date(E * 1000), costUsd: 0, error: null });
+  });
+
+  it('a thrown limit message waits', async () => {
+    expect(await runFake([{ throw: 'Claude AI usage limit reached|1796846400' }])).toEqual({
+      status: 'waiting_for_plan', resetsAt: new Date(E * 1000), costUsd: 0, error: null,
+    });
+  });
+
+  it('a limit text decides only at the end: a run that goes on after it and succeeds is done', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+      yield { kind: 'error', code: 'unknown', text: "You've hit your limit" };
+      yield { kind: 'text', text: 'carrying on' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect((await runner.run(req)).status).toBe('done');
+  });
+
+  it('a limit text on a failed result takes precedence over an API error text', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+      yield { kind: 'error', code: 'unknown', text: 'Request failed' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, errorText: "You've hit your Sonnet limit" };
+    };
+    expect(await runner.run(req)).toEqual({ status: 'waiting_for_plan', resetsAt: FALLBACK, costUsd: 0, error: null });
+  });
+
+  it('a limit before the subscription check still waits (nothing ran)', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'rate_limit', status: 'rejected', rateLimitType: 'five_hour', utilization: 1, resetsAt: E, overage: false };
+      yield { kind: 'session', sessionId: 'other', apiKeySource: 'ANTHROPIC_API_KEY' };
+    };
+    expect(await runner.run(req)).toEqual({ status: 'waiting_for_plan', resetsAt: new Date(E * 1000), costUsd: 0, error: null });
+    expect(store.tasks.get(task.id)!.sessionId).toBe('s1');
+  });
+
+  it('a run already refused for its credential stays refused', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 'other', apiKeySource: 'ANTHROPIC_API_KEY' };
+      yield { kind: 'rate_limit', status: 'rejected', rateLimitType: 'five_hour', utilization: 1, resetsAt: E, overage: false };
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: SUBSCRIPTION_ONLY_MESSAGE });
   });
 });
