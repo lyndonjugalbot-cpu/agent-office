@@ -2,10 +2,12 @@ export const NOT_SIGNED_IN_MESSAGE = 'Sign in to Claude first: run pnpm claude-l
 export const SIGN_IN_EXPIRED_MESSAGE = 'Your Claude sign-in has expired or was refused. Run pnpm claude-login.';
 export const RATE_LIMIT_MESSAGE = "Claude's rate limit was reached. Try again in a minute.";
 export const OVERLOADED_MESSAGE = 'Claude is overloaded right now. Try again shortly.';
+/** A run whose credential was not the Claude sign-in (its init `apiKeySource` was not `'none'`, spec §4.5). */
+export const SUBSCRIPTION_ONLY_MESSAGE = 'Agent Office runs only on your Claude subscription. Run pnpm claude-login.';
 
-/** True for the two messages that mean the Claude sign-in needs attention: the scheduler re-checks it (P19). */
+/** True for the messages that mean the Claude sign-in needs attention: the scheduler re-checks it (P19, spec §4.5). */
 export function isSignInFailure(message: string | null): boolean {
-  return message === SIGN_IN_EXPIRED_MESSAGE || message === NOT_SIGNED_IN_MESSAGE;
+  return message === SIGN_IN_EXPIRED_MESSAGE || message === NOT_SIGNED_IN_MESSAGE || message === SUBSCRIPTION_ONLY_MESSAGE;
 }
 
 export function explainError(err: unknown): string {

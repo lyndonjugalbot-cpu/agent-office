@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { SIGN_IN_EXPIRED_MESSAGE } from '../../src/runner/explain-error.js';
+import { SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerEvent } from '@agent-office/shared';
@@ -8,6 +8,7 @@ import { Approvals } from '../../src/approvals/approvals.js';
 import { appPaths } from '../../src/config/paths.js';
 import { EventBus } from '../../src/events/bus.js';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
+import type { RateLimitMessage } from '../../src/runner/engine.js';
 import { FakeEngine, type FakeStep } from '../../src/runner/fake-engine.js';
 import { Runner, type RunRequest } from '../../src/runner/runner.js';
 import { openStore } from '../../src/store/store.js';
@@ -28,12 +29,14 @@ let emitted: ServerEvent[];
 let changed: number[];
 let home: string;
 let onChanged: (id: number) => void;
+let onRateLimit: (m: RateLimitMessage) => void;
+let rateLimits: RateLimitMessage[];
 
 function build(steps: FakeStep[][]) {
   engine = new FakeEngine(steps);
   runner = new Runner({
     engine, store, events: bus, approvals, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
-    onTaskChanged: (id) => onChanged(id), now: () => new Date(T),
+    onTaskChanged: (id) => onChanged(id), onRateLimit: (m) => onRateLimit(m), now: () => new Date(T),
   });
 }
 const runFake = (steps: FakeStep[]) => {
@@ -52,6 +55,8 @@ beforeEach(() => {
   emitted = [];
   changed = [];
   onChanged = (id) => changed.push(id);
+  rateLimits = [];
+  onRateLimit = (m) => rateLimits.push(m);
   bus.subscribe((e) => emitted.push(e));
   approvals = new Approvals({ store, events: bus, onPendingChanged: () => {} });
   agent = store.agents.insert({
@@ -142,7 +147,7 @@ describe('Runner', () => {
   it('I2: an assistant error code decides the message (billing, now a sign-in problem), and the run is not done', async () => {
     build([[]]);
     engine.run = async function* () {
-      yield { kind: 'session', sessionId: 's1' };
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
       yield { kind: 'error', code: 'billing_error', text: 'Credit balance is too low' };
       yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, errorText: 'Credit balance is too low' };
     };
@@ -364,9 +369,9 @@ describe('Runner cost accounting (I1, Ruling R42)', () => {
   it('a repeated session message for the same new session does not reset the count again', async () => {
     build([[]]);
     engine.run = async function* () {
-      yield { kind: 'session', sessionId: 'new' };
+      yield { kind: 'session', sessionId: 'new', apiKeySource: 'none' };
       yield { kind: 'result', subtype: 'success', costUsd: 0.5, numTurns: 1, durationMs: 1, isError: false };
-      yield { kind: 'session', sessionId: 'new' };
+      yield { kind: 'session', sessionId: 'new', apiKeySource: 'none' };
       yield { kind: 'result', subtype: 'success', costUsd: 0.8, numTurns: 1, durationMs: 1, isError: false };
     };
     expect((await runner.run(req)).costUsd).toBeCloseTo(0.8);
@@ -376,7 +381,7 @@ describe('Runner cost accounting (I1, Ruling R42)', () => {
     const t = store.tasks.update(task.id, { sessionCostUsd: 0.2 });
     build([[]]);
     engine.run = async function* () {
-      yield { kind: 'session', sessionId: 'brand-new' };
+      yield { kind: 'session', sessionId: 'brand-new', apiKeySource: 'none' };
       yield { kind: 'result', subtype: 'success', costUsd: 0.7, numTurns: 1, durationMs: 1, isError: false };
     };
     expect((await runner.run({ ...req, task: t })).costUsd).toBeCloseTo(0.7);
@@ -388,7 +393,7 @@ describe('Runner group C round 2', () => {
   it('1: a throw after an is_error 401 result still reports the sign-in failure', async () => {
     build([[]]);
     engine.run = async function* () {
-      yield { kind: 'session', sessionId: 's1' };
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
       yield { kind: 'error', code: 'authentication_failed', text: 'Invalid API key' };
       yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' };
       throw new Error('Claude Code returned an error result: Invalid API key');
@@ -404,7 +409,7 @@ describe('Runner group C round 2', () => {
     const t = store.tasks.update(task.id, { sessionId: 'A', sessionCostUsd: 2.0 });
     build([[]]);
     engine.run = async function* (p) {
-      yield { kind: 'session', sessionId: 'B' };
+      yield { kind: 'session', sessionId: 'B', apiKeySource: 'none' };
       await new Promise<void>((_r, reject) => p.abortSignal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
     };
     const running = runner.run({ ...req, task: t });
@@ -428,5 +433,71 @@ describe('Runner group C round 2', () => {
       };
       expect((await runner.run(req)).error).toBe('The agent stopped with an error (error_max_turns).');
     }
+  });
+});
+
+describe('Runner subscription check and usage events (P16)', () => {
+  const ON_KEY: FakeStep[] = [{ init: { apiKeySource: 'ANTHROPIC_API_KEY' } }, { say: 'hello' }, { result: { costUsd: 0 } }];
+
+  it('a run not on the subscription fails before its session is saved, and nothing after it is said', async () => {
+    const t = store.tasks.update(task.id, { sessionId: null });
+    build([ON_KEY]);
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'failed', costUsd: 0, error: SUBSCRIPTION_ONLY_MESSAGE });
+    expect(store.events.list(task.id).some((e) => e.kind === 'said')).toBe(false);
+    expect(store.tasks.get(task.id)!.sessionId).toBeNull();
+  });
+
+  it('the refused run is aborted at once and the engine is not read any further', async () => {
+    let abortedWhenLeft: boolean | null = null;
+    let readOn = false;
+    build([[]]);
+    engine.run = async function* (p) {
+      try {
+        yield { kind: 'session', sessionId: 'other', apiKeySource: 'apiKeyHelper' };
+        readOn = true;
+        yield { kind: 'text', text: 'hello' };
+      } finally {
+        abortedWhenLeft = p.abortSignal.aborted;
+      }
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: SUBSCRIPTION_ONLY_MESSAGE });
+    expect(readOn).toBe(false);
+    expect(abortedWhenLeft).toBe(true);
+    expect(store.tasks.get(task.id)!.sessionId).toBe('s1');
+  });
+
+  it('an engine that throws while it closes after the refusal is still refused, not stopped', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      try {
+        yield { kind: 'session', sessionId: 's1', apiKeySource: 'ANTHROPIC_API_KEY' };
+      } finally {
+        throw new Error('Claude Code process aborted by user');
+      }
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: SUBSCRIPTION_ONLY_MESSAGE });
+  });
+
+  it('the same script on the subscription is done', async () => {
+    build([[{ init: { apiKeySource: 'none' } }, { say: 'hello' }, { result: { costUsd: 0 } }]]);
+    expect(await runner.run(req)).toEqual({ status: 'done', costUsd: 0, error: null });
+    expect(store.events.list(task.id).map((e) => e.kind)).toEqual(['said', 'finished']);
+  });
+
+  it('a usage event reaches onRateLimit once, as the engine gave it', async () => {
+    const o = await runFake([{ rateLimit: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.42, resetsAt: 1765300000 } }, { result: { costUsd: 0 } }]);
+    expect(o.status).toBe('done');
+    expect(rateLimits).toEqual([
+      { kind: 'rate_limit', status: 'allowed', rateLimitType: 'five_hour', utilization: 0.42, resetsAt: 1765300000, overage: false },
+    ]);
+  });
+
+  it('a throwing onRateLimit never fails the run', async () => {
+    onRateLimit = () => { throw new Error('usage store down'); };
+    expect((await runFake([{ rateLimit: { status: 'allowed' } }, { result: { costUsd: 0 } }])).status).toBe('done');
+  });
+
+  it('an expired sign-in fails with the sign-in message', async () => {
+    expect(await runFake([{ authError: true }])).toEqual({ status: 'failed', costUsd: 0, error: SIGN_IN_EXPIRED_MESSAGE });
   });
 });

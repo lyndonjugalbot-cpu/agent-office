@@ -8,13 +8,13 @@ import { createPermissionHandlers } from '../gate/handlers.js';
 import { makeGateContext } from '../gate/types.js';
 import { redactSecrets } from '../redact.js';
 import type { AgentRow, ProjectRow, Store, TaskRow } from '../store/types.js';
-import type { AgentEngine } from './engine.js';
-import { explainError, explainResultError } from './explain-error.js';
+import type { AgentEngine, RateLimitMessage } from './engine.js';
+import { explainError, explainResultError, SUBSCRIPTION_ONLY_MESSAGE } from './explain-error.js';
 import { buildPersonaBlock } from './persona.js';
 import { summarizeToolUse } from './summarize.js';
 
 export { buildFirstPrompt, buildPersonaBlock } from './persona.js';
-export { explainError, SIGN_IN_EXPIRED_MESSAGE, isSignInFailure } from './explain-error.js';
+export { explainError, SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE, isSignInFailure } from './explain-error.js';
 export { summarizeToolUse } from './summarize.js';
 
 export interface RunRequest {
@@ -61,6 +61,8 @@ export class Runner {
       home: string;
       findings: SpikeFindings;
       onTaskChanged: (taskId: number) => void;
+      /** Each plan usage update a run reports, as the engine gave it. */
+      onRateLimit?: (m: RateLimitMessage) => void;
       now?: () => Date;
     },
   ) {
@@ -80,6 +82,14 @@ export class Runner {
       this.d.onTaskChanged(taskId);
     } catch (err) {
       console.error('Runner onTaskChanged failed:', err);
+    }
+  }
+
+  private notifyRateLimit(m: RateLimitMessage): void {
+    try {
+      this.d.onRateLimit?.(m);
+    } catch (err) {
+      console.error('Runner onRateLimit failed:', err);
     }
   }
 
@@ -117,6 +127,8 @@ export class Runner {
     // the last total seen for the task's session. A session other than the one the task had starts from 0.
     let lastSessionTotal = task.sessionCostUsd;
     let sessionId = task.sessionId;
+    // Set when the run turned out not to be on the Claude subscription (spec §4.5): it was aborted by us, not stopped.
+    let refused = false;
     const sdkError = (): string =>
       explainResultError({ code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype });
     try {
@@ -137,9 +149,16 @@ export class Runner {
         permissions,
         abortSignal: controller.signal,
       });
-      for await (const m of stream) {
+      read: for await (const m of stream) {
         switch (m.kind) {
           case 'session':
+            // P16: only the Claude sign-in may run. Any other credential source, or none given, ends the run at once:
+            // before its first model turn, and before its session is saved.
+            if (m.apiKeySource !== 'none') {
+              refused = true;
+              controller.abort();
+              break read;
+            }
             if (m.sessionId !== sessionId) {
               // Saved together at once: a stop before this session's first result must not leave the old total.
               lastSessionTotal = 0;
@@ -162,6 +181,9 @@ export class Runner {
           case 'error':
             apiError = { code: m.code, text: m.text };
             break;
+          case 'rate_limit':
+            this.notifyRateLimit(m);
+            break;
           case 'tool_result':
             if (m.isError) this.emit(task.id, 'action_failed', m.content.split('\n')[0]!.slice(0, 300), { toolUseId: m.toolUseId });
             break;
@@ -180,6 +202,8 @@ export class Runner {
           }
         }
       }
+      // Ahead of the stop check: the refusal aborted the run itself.
+      if (refused) return { status: 'failed', costUsd, error: SUBSCRIPTION_ONLY_MESSAGE };
       if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
       if (subtype === 'error_max_budget_usd') return { status: 'budget_reached', costUsd, error: null };
       // Never `done` when the result is flagged as an error, whatever the subtype says. An assistant error code only
@@ -188,6 +212,8 @@ export class Runner {
       if (subtype === null && !apiError) return { status: 'failed', costUsd, error: 'The agent ended without a result.' };
       return { status: 'failed', costUsd, error: redactSecrets(sdkError()) };
     } catch (err) {
+      // The engine may throw while it closes after the refusal; that is still the refusal, not a stop.
+      if (refused) return { status: 'failed', costUsd, error: SUBSCRIPTION_ONLY_MESSAGE };
       // Stopped only when this run was stopped: an AbortError from anywhere else is a failure.
       if (controller.signal.aborted) return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally
       // The SDK may throw after an error result ("returned an error result: …"): the collected error explains it better.

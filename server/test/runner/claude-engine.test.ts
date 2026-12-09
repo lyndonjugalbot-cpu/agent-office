@@ -7,6 +7,7 @@ import type {
   query,
   SDKAssistantMessage,
   SDKMessage,
+  SDKRateLimitInfo,
 } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AbortError } from '../../src/errors.js';
@@ -32,7 +33,7 @@ const UUID_ = '00000000-0000-4000-8000-000000000000' as const;
 
 const assistantUsage = {} as SDKAssistantMessage['message']['usage']; // not read by mapSdkMessage
 const initMsg = {
-  type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', claude_code_version: '0.0.0', cwd: '/proj',
+  type: 'system', subtype: 'init', apiKeySource: 'none', claude_code_version: '0.0.0', cwd: '/proj',
   tools: ['Read', 'Write', 'Bash'], mcp_servers: [], model: 'claude-haiku-5-5', permissionMode: 'default',
   slash_commands: [], output_style: 'default', skills: [], plugins: [], uuid: UUID_, session_id: SESSION,
 } satisfies SDKMessage;
@@ -59,6 +60,8 @@ const resultMsg = {
   permission_denials: [], uuid: UUID_, session_id: SESSION,
 } satisfies SDKMessage;
 const fixtureMessages: SDKMessage[] = [initMsg, assistantMsg, userMsg, resultMsg];
+const rateLimitEvent = (info: SDKRateLimitInfo) =>
+  ({ type: 'rate_limit_event', rate_limit_info: info, uuid: UUID_, session_id: SESSION }) satisfies SDKMessage;
 
 // ---- shared params ----
 
@@ -393,12 +396,36 @@ describe('mapSdkMessage', () => {
 
   it('maps every field', () =>
     expect(fixtureMessages.flatMap(mapSdkMessage)).toEqual([
-      { kind: 'session', sessionId: SESSION },
+      { kind: 'session', sessionId: SESSION, apiKeySource: 'none' },
       { kind: 'text', text: 'I will write the file.' },
       { kind: 'tool_use', id: 'toolu_1', toolName: 'Write', input: { file_path: 'hello.txt', content: 'hi' } },
       { kind: 'tool_result', toolUseId: 'toolu_1', isError: false, content: 'File created' },
       { kind: 'result', subtype: 'success', costUsd: 0.0421, numTurns: 3, durationMs: 1234, isError: false },
     ] satisfies EngineMessage[]));
+
+  it('an init message gives the session with its apiKeySource, whatever it is', () => {
+    expect(mapSdkMessage(initMsg)).toEqual([{ kind: 'session', sessionId: SESSION, apiKeySource: 'none' }]);
+    expect(mapSdkMessage({ ...initMsg, apiKeySource: 'ANTHROPIC_API_KEY' as const })).toEqual([
+      { kind: 'session', sessionId: SESSION, apiKeySource: 'ANTHROPIC_API_KEY' },
+    ]);
+  });
+
+  it('maps a rate_limit_event, passing utilization on as a fraction', () =>
+    expect(mapSdkMessage(rateLimitEvent({
+      status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.42, resetsAt: 1765300000, isUsingOverage: false,
+    }))).toEqual([
+      { kind: 'rate_limit', status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.42, resetsAt: 1765300000, overage: false },
+    ] satisfies EngineMessage[]));
+
+  it('either overage flag gives overage: true', () => {
+    expect(mapSdkMessage(rateLimitEvent({ status: 'allowed', rateLimitType: 'five_hour', overageInUse: true }))[0]).toMatchObject({ overage: true });
+    expect(mapSdkMessage(rateLimitEvent({ status: 'allowed', rateLimitType: 'five_hour', isUsingOverage: true }))[0]).toMatchObject({ overage: true });
+  });
+
+  it('missing optional rate limit fields give null', () =>
+    expect(mapSdkMessage(rateLimitEvent({ status: 'rejected' }))).toEqual([
+      { kind: 'rate_limit', status: 'rejected', rateLimitType: null, utilization: null, resetsAt: null, overage: false },
+    ]));
 
   it('joins text blocks of an array tool result and keeps is_error', () => {
     const m = {
@@ -508,7 +535,7 @@ describe('ClaudeAgentEngine', () => {
     });
     const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
     const it = e.run(params)[Symbol.asyncIterator]();
-    expect((await it.next()).value).toEqual({ kind: 'session', sessionId: SESSION });
+    expect((await it.next()).value).toEqual({ kind: 'session', sessionId: SESSION, apiKeySource: 'none' });
     const next = it.next();
     runAc.abort();
     await expect(next).rejects.toThrow(AbortError);

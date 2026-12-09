@@ -214,7 +214,14 @@ function toolResultText(content: unknown): string {
 export function mapSdkMessage(m: SDKMessage): EngineMessage[] {
   switch (m.type) {
     case 'system':
-      return m.subtype === 'init' ? [{ kind: 'session', sessionId: m.session_id }] : [];
+      return m.subtype === 'init' ? [{ kind: 'session', sessionId: m.session_id, apiKeySource: m.apiKeySource }] : [];
+    case 'rate_limit_event': {
+      const i = m.rate_limit_info;
+      return [{
+        kind: 'rate_limit', status: i.status, rateLimitType: i.rateLimitType ?? null, utilization: i.utilization ?? null,
+        resetsAt: i.resetsAt ?? null, overage: i.isUsingOverage === true || i.overageInUse === true,
+      }];
+    }
     case 'assistant': {
       // An API error arrives as a synthetic assistant message: its text is the error, not something the agent said.
       if (m.error) {

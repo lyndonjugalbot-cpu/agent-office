@@ -10,7 +10,7 @@ import { EventBus } from '../../src/events/bus.js';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
 import { Projects } from '../../src/projects/projects.js';
 import { FakeEngine, type FakeStep } from '../../src/runner/fake-engine.js';
-import { SIGN_IN_EXPIRED_MESSAGE } from '../../src/runner/explain-error.js';
+import { SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
 import { buildFirstPrompt } from '../../src/runner/persona.js';
 import { Runner } from '../../src/runner/runner.js';
 import { openStore } from '../../src/store/store.js';
@@ -321,6 +321,14 @@ describe('TaskScheduler', () => {
     expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SIGN_IN_EXPIRED_MESSAGE });
   });
 
+  it('a run not on the subscription fails and asks for a sign-in re-check', async () => {
+    build([[{ init: { apiKeySource: 'ANTHROPIC_API_KEY' } }, { say: 'hello' }, { result: { costUsd: 0 } }]]);
+    const t = sched.create(body());
+    await settle();
+    expect(onSignInFailed).toHaveBeenCalledTimes(1);
+    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SUBSCRIPTION_ONLY_MESSAGE });
+  });
+
   it('a rejecting runner.run becomes failed and the queue still pumps', async () => {
     build([HOLD]);
     vi.spyOn(runner, 'run').mockRejectedValueOnce(new Error('boom\nstack'));
@@ -487,7 +495,7 @@ describe('TaskScheduler', () => {
   it('round 2: a throw after an is_error 401 result is a sign-in failure', async () => {
     build([[]]);
     engine.run = async function* () {
-      yield { kind: 'session', sessionId: 'x' };
+      yield { kind: 'session', sessionId: 'x', apiKeySource: 'none' };
       yield { kind: 'error', code: 'authentication_failed', text: 'Invalid API key' };
       yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' };
       throw new Error('Claude Code returned an error result: Invalid API key');

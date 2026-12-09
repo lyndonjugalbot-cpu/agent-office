@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
-import { NOT_SIGNED_IN_MESSAGE, SIGN_IN_EXPIRED_MESSAGE, explainError, explainResultError, isSignInFailure } from '../../src/runner/explain-error.js';
+import { NOT_SIGNED_IN_MESSAGE, SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE, explainError, explainResultError, isSignInFailure } from '../../src/runner/explain-error.js';
 import { buildFirstPrompt, buildPersonaBlock } from '../../src/runner/persona.js';
 import { summarizeToolUse } from '../../src/runner/summarize.js';
 import type { AgentRow } from '../../src/store/types.js';
@@ -96,9 +96,11 @@ describe('sign-in messages', () => {
     expect(explainError('oauth_org_not_allowed')).toBe(SIGN_IN_EXPIRED_MESSAGE);
     expect(explainResultError({ text: 'Not logged in · Please run /login' })).toBe(NOT_SIGNED_IN_MESSAGE);
   });
-  it('isSignInFailure is true for the two sign-in messages only', () => {
+  it('isSignInFailure is true for the sign-in messages only (a run off the subscription is one)', () => {
     expect(isSignInFailure(SIGN_IN_EXPIRED_MESSAGE)).toBe(true);
     expect(isSignInFailure(NOT_SIGNED_IN_MESSAGE)).toBe(true);
+    expect(isSignInFailure(SUBSCRIPTION_ONLY_MESSAGE)).toBe(true);
+    expect(SUBSCRIPTION_ONLY_MESSAGE).toBe('Agent Office runs only on your Claude subscription. Run pnpm claude-login.');
     expect(isSignInFailure(null)).toBe(false);
     expect(isSignInFailure('x')).toBe(false);
   });
