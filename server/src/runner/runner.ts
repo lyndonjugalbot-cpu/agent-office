@@ -129,6 +129,8 @@ export class Runner {
     let sessionId = task.sessionId;
     // Set when the run turned out not to be on the Claude subscription (spec §4.5): it was aborted by us, not stopped.
     let refused = false;
+    // Set once a session on the Claude sign-in (apiKeySource 'none') has been seen (R14).
+    let sourceChecked = false;
     const sdkError = (): string =>
       explainResultError({ code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype });
     try {
@@ -150,15 +152,19 @@ export class Runner {
         abortSignal: controller.signal,
       });
       read: for await (const m of stream) {
+        // P16, R14: only the Claude sign-in may run, and the check fails closed. A session with any other credential
+        // source, or none given, ends the run at once: before its first model turn, and before its session is saved.
+        // So does any work (text, tools, a result) before a session said it is on the sign-in. Usage data and API
+        // errors may come first: an error still explains itself (e.g. "Not logged in").
+        const early = !sourceChecked && m.kind !== 'session' && m.kind !== 'rate_limit' && m.kind !== 'error';
+        if (early || (m.kind === 'session' && m.apiKeySource !== 'none')) {
+          refused = true;
+          controller.abort();
+          break read;
+        }
         switch (m.kind) {
           case 'session':
-            // P16: only the Claude sign-in may run. Any other credential source, or none given, ends the run at once:
-            // before its first model turn, and before its session is saved.
-            if (m.apiKeySource !== 'none') {
-              refused = true;
-              controller.abort();
-              break read;
-            }
+            sourceChecked = true;
             if (m.sessionId !== sessionId) {
               // Saved together at once: a stop before this session's first result must not leave the old total.
               lastSessionTotal = 0;

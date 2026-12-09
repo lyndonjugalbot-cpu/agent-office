@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
+import { NOT_SIGNED_IN_MESSAGE, SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerEvent } from '@agent-office/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { appPaths } from '../../src/config/paths.js';
 import { EventBus } from '../../src/events/bus.js';
@@ -159,12 +159,14 @@ describe('Runner', () => {
   it('I2: an assistant error code followed by a clean success result is still done', async () => {
     build([[]]);
     engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
       yield { kind: 'error', code: 'max_output_tokens', text: 'Output cut' };
       yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
     };
     expect((await runner.run(req)).status).toBe('done');
   });
 
+  // An error before any session (R14): it is not refused, so a sign-in error still explains itself.
   it('I2: an assistant error with no result after it still fails with that error', async () => {
     build([[]]);
     engine.run = async function* () {
@@ -280,6 +282,7 @@ describe('Runner fix round 1', () => {
   it('M12: a done run is left alone even if the folder has gone', async () => {
     build([[]]);
     engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
       rmSync(project.folderPath, { recursive: true });
       yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
     };
@@ -427,6 +430,7 @@ describe('Runner group C round 2', () => {
     for (const next of [{ kind: 'text', text: 'carrying on' }, { kind: 'tool_use', id: 't1', toolName: 'Read', input: { file_path: 'a.txt' } }] as const) {
       build([[]]);
       engine.run = async function* () {
+        yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
         yield { kind: 'error', code: 'rate_limit', text: 'Rate limited' };
         yield next;
         yield { kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: 1, durationMs: 1, isError: true };
@@ -492,12 +496,99 @@ describe('Runner subscription check and usage events (P16)', () => {
     ]);
   });
 
-  it('a throwing onRateLimit never fails the run', async () => {
-    onRateLimit = () => { throw new Error('usage store down'); };
-    expect((await runFake([{ rateLimit: { status: 'allowed' } }, { result: { costUsd: 0 } }])).status).toBe('done');
+  it('a throwing onRateLimit never fails the run; the error is logged', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      onRateLimit = () => { throw new Error('usage store down'); };
+      expect((await runFake([{ rateLimit: { status: 'allowed' } }, { result: { costUsd: 0 } }])).status).toBe('done');
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(logged).toHaveBeenCalledWith('Runner onRateLimit failed:', expect.any(Error));
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('an expired sign-in fails with the sign-in message', async () => {
     expect(await runFake([{ authError: true }])).toEqual({ status: 'failed', costUsd: 0, error: SIGN_IN_EXPIRED_MESSAGE });
+  });
+
+  it('a session without an apiKeySource is refused (fails closed)', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 'other', apiKeySource: undefined as never };
+      yield { kind: 'text', text: 'hello' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: SUBSCRIPTION_ONLY_MESSAGE });
+    expect(store.events.list(task.id)).toEqual([]);
+    expect(store.tasks.get(task.id)!.sessionId).toBe('s1');
+  });
+});
+
+describe('Runner: no work before the subscription check (R14)', () => {
+  it('text before any session is refused, and nothing is said', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'text', text: 'hello' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: SUBSCRIPTION_ONLY_MESSAGE });
+    expect(store.events.list(task.id).some((e) => e.kind === 'said')).toBe(false);
+  });
+
+  it('a result before any session is refused: no finished event, no cost, session unchanged', async () => {
+    const t = store.tasks.update(task.id, { sessionCostUsd: 0.4 });
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'result', subtype: 'success', costUsd: 0.9, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'failed', costUsd: 0, error: SUBSCRIPTION_ONLY_MESSAGE });
+    expect(store.events.list(task.id)).toEqual([]);
+    expect(store.tasks.get(task.id)).toMatchObject({ sessionId: 's1', sessionCostUsd: 0.4 });
+  });
+
+  it('a tool use or tool result before any session is refused, with no action event', async () => {
+    for (const early of [
+      { kind: 'tool_use', id: 't1', toolName: 'Read', input: { file_path: 'a.txt' } },
+      { kind: 'tool_result', toolUseId: 't1', isError: true, content: 'denied' },
+    ] as const) {
+      build([[]]);
+      engine.run = async function* () {
+        yield early;
+        yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+        yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+      };
+      expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: SUBSCRIPTION_ONLY_MESSAGE });
+    }
+    expect(store.events.list(task.id)).toEqual([]);
+  });
+
+  it('usage data before the session passes, and the run goes on', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'rate_limit', status: 'allowed', rateLimitType: 'five_hour', utilization: 0.1, resetsAt: null, overage: false };
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+      yield { kind: 'text', text: 'hello' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect((await runner.run(req)).status).toBe('done');
+    expect(rateLimits).toHaveLength(1);
+  });
+
+  it('an error before the session is not refused: a not-signed-in error explains itself', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'error', code: 'authentication_failed', text: 'Not logged in · Please run /login' };
+    };
+    expect((await runner.run(req)).error).toBe(NOT_SIGNED_IN_MESSAGE);
+  });
+
+  it('a throw before any message keeps the explained error', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      throw new Error('401 authentication_error');
+      yield undefined as never;
+    };
+    expect((await runner.run(req)).error).toBe(SIGN_IN_EXPIRED_MESSAGE);
   });
 });
