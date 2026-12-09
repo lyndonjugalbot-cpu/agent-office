@@ -26,7 +26,7 @@ executable. It stops with an error if Blender is missing or a script fails. Comm
 | File | Makes |
 |---|---|
 | `dimensions.json` | The sizes the models share with the app: the storey, band, corner radius, bays, lobby front, roof module height, street base, each tree species' height, crown width and crown base, and the cars' sizes. Keep them in step with the app's numbers in `web/src/office/`. |
-| `common.py` | Shared helpers: scene reset, named materials, boxes with rounded vertical edges, and the glTF export (optionally keeping named objects as separate nodes, and optionally with lossless WebP textures). |
+| `common.py` | Shared helpers: scene reset, named materials, boxes with rounded vertical edges, and the glTF export (optionally keeping named objects as separate nodes, optionally Draco-compressed at level 6, and optionally with WebP textures, lossy or lossless). |
 | `tower.py` | `storey.glb`, `lobby.glb` and `roof.glb`: the modules the tower is built from. |
 | `base.py` | `base.glb`: the street's ground as the top of a rounded slab, with a glowing violet strip round its edge. |
 | `props.py` | The street props: `bench.glb`, `bollard.glb`, `lamp.glb`, `flower-bed-round.glb`, `flower-bed-long.glb`, `hedge.glb`, `rock-a.glb`, `rock-b.glb` and `crossing.glb`. |
@@ -46,8 +46,8 @@ executable. It stops with an error if Blender is missing or a script fails. Comm
 - **One mesh per model.** The export applies every modifier and transform and joins the model into one object, so the
   app gets one draw call per material. A car is the exception: its two axles stay separate nodes.
 - **Material names** are what the app looks parts up by (for example `band`, `glass`, `recess`, `glow_warm` and
-  `glow_edge`), so keep them when changing a script. Colours are flat, with no textures, except on the trees. Glowing
-  parts are emissive, for the app's bloom.
+  `glow_edge`), so keep them when changing a script. Colours are flat, with no textures, except on the trees and the
+  cars' trim, lights and wheels. Glowing parts are emissive, for the app's bloom.
 - **Trees** have two materials, `bark` and `leaves`, each with a WebP texture. `leaves` is alpha-masked (cutoff 0.5)
   and two-sided, and its texture is pale: each leaf card's vertex colour (COLOR_0) gives its green. The trees are
   Draco-compressed (three's decoder is served at `/draco/`).

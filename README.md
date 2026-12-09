@@ -91,4 +91,4 @@ msitarzewski, MIT licensed.
 
 3D models by Kenney ([kenney.nl](https://kenney.nl)), CC0: Furniture Kit, Mini Characters, Car Kit, City Kit (Roads), Nature Kit.
 
-The building, street props and window pictures are made for this project by the Blender scripts in `art/blender/` (`pnpm art`, Blender 5.3).
+The building, street props, window pictures, trees and cars are made for this project by the Blender scripts in `art/blender/` (`pnpm art`, Blender 5.3): the trees by `trees.py` and the cars by `cars.py`.
