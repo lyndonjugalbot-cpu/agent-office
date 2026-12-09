@@ -1,4 +1,4 @@
-import type { Approval, Department, HiredAgent, Project, RosterStatus, SettingsView, Task, TaskEvent } from './schemas.js';
+import type { Approval, Department, HiredAgent, PlanUsage, Project, RosterStatus, SettingsView, Task, TaskEvent } from './schemas.js';
 
 export type ServerEvent =
   | { type: 'task.updated'; task: Task }
@@ -8,4 +8,5 @@ export type ServerEvent =
   | { type: 'team.updated'; team: HiredAgent[]; departments: Department[] }
   | { type: 'project.updated'; projects: Project[] }
   | { type: 'roster.updated'; roster: RosterStatus }
-  | { type: 'settings.updated'; settings: SettingsView };
+  | { type: 'settings.updated'; settings: SettingsView }
+  | { type: 'plan.usage'; usage: PlanUsage };

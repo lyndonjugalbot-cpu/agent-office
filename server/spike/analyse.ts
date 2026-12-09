@@ -33,6 +33,10 @@ export interface ToolResult { toolUseId: string; isError: boolean; text: string;
 export interface Call { toolUseId: string | undefined; tool: string; input: unknown; at: number }
 
 export interface RunObs {
+  /** from the init message: only 'none' (the Claude sign-in) is the subscription */
+  apiKeySource?: string;
+  /** a rate_limit_event reported extra (paid) usage in use */
+  extraUsage?: boolean;
   error?: string;
   initTools: string[];
   resultSubtype?: string;
@@ -74,6 +78,38 @@ const ALIASES: Record<keyof ToolNames, string[]> = {
   read: ['Read'], write: ['Write'], edit: ['Edit'], notebookEdit: ['NotebookEdit'], glob: ['Glob'],
   grep: ['Grep'], bash: ['Bash'], webSearch: ['WebSearch'], webFetch: ['WebFetch'], subagent: ['Agent', 'Task'],
 };
+
+/**
+ * True when a run was not on the subscription: its init named a credential source other than the Claude sign-in
+ * (`'none'`), or a usage event said extra (paid) usage is in use. Such a run is stopped at once.
+ */
+export function offSubscription(r: RunObs): boolean {
+  return r.extraUsage === true || (r.apiKeySource !== undefined && r.apiKeySource !== 'none');
+}
+
+/** A run the spike did not start, with the reason: the analysis reports its `error`. */
+export function skippedRun(reason: string): RunObs {
+  return { error: `skipped: ${reason}`, initTools: [], toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] };
+}
+
+/**
+ * Runs the spike's runs one after another. Once a run was off the subscription, nothing more is sent: every later run
+ * is recorded with `skipped` instead of being started (nothing is billed, and the report still says why).
+ */
+export async function runWhileOnSubscription<R extends RunObs>(runs: Array<() => Promise<R>>, skipped: (reason: string) => R): Promise<R[]> {
+  const out: R[] = [];
+  let stopped: string | null = null;
+  for (const [i, run] of runs.entries()) {
+    if (stopped !== null) {
+      out.push(skipped(stopped));
+      continue;
+    }
+    const r = await run();
+    out.push(r);
+    if (offSubscription(r)) stopped = `run ${i + 1} was not on the subscription, so the spike stopped before this run`;
+  }
+  return out;
+}
 
 /** A run is usable only if it finished cleanly with an init message and a success result. */
 export function runComplete(r: RunObs): boolean {
@@ -178,6 +214,13 @@ export function analyse(o: Observations): Analysis {
     if (!preToolUseCanWait && !run3.signalAbortedAtEnd && run3.signalAbortedAtEnd !== undefined && !readAfter) {
       problems.push('run 3 read result did not arrive after the hook wait');
     }
+  }
+
+  // Subscription only: every run must be on the Claude sign-in, and none may be on extra usage.
+  for (const [n, r] of [[1, run1], [2, run2], [3, run3]] as const) {
+    if (r.apiKeySource === undefined) problems.push(`run ${n} reported no apiKeySource`);
+    else if (r.apiKeySource !== 'none') problems.push(`run ${n} used apiKeySource ${r.apiKeySource}, not the subscription`);
+    if (r.extraUsage) problems.push(`run ${n} reported extra usage in use`);
   }
 
   const conclusive = problems.length === 0;

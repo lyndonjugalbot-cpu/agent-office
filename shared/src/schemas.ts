@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BUDGET_MAX_USD, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_MODEL, MODELS, TASK_STATUSES } from './constants.js';
+import { BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_MODEL, MODELS, TASK_STATUSES } from './constants.js';
 
 const ModelSchema = z.enum(MODELS);
 const TaskStatusSchema = z.enum(TASK_STATUSES);
@@ -82,7 +82,8 @@ export const Task = z.object({
 });
 export type Task = z.infer<typeof Task>;
 
-export const TaskEventKind = z.enum(['said', 'action', 'action_failed', 'approval', 'finished']);
+/** `waiting`: the task waits for the Claude plan's reset (P9). */
+export const TaskEventKind = z.enum(['said', 'action', 'action_failed', 'approval', 'finished', 'waiting']);
 export type TaskEventKind = z.infer<typeof TaskEventKind>;
 
 export const TaskEvent = z.object({
@@ -110,12 +111,39 @@ export const Approval = z.object({
 });
 export type Approval = z.infer<typeof Approval>;
 
+export const ClaudeStatus = z.object({
+  state: z.enum(CLAUDE_STATES),
+  email: z.string().nullable(),
+  plan: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  checkedAt: z.string().nullable(),
+});
+export type ClaudeStatus = z.infer<typeof ClaudeStatus>;
+
+/**
+ * The sign-in status as Settings and the plan pill show it. `held` is the refusal that holds the queue although the
+ * status check still says signed in (R22): new tasks wait until the owner presses Check again. Otherwise null.
+ */
+export const ClaudeView = ClaudeStatus.extend({ held: z.string().nullable() });
+export type ClaudeView = z.infer<typeof ClaudeView>;
+
 export const SettingsView = z.object({
-  apiKeySet: z.boolean(),
   defaultBudgetUsd: z.number(),
   concurrency: z.number(),
+  claude: ClaudeView,
 });
 export type SettingsView = z.infer<typeof SettingsView>;
+
+/** One rate-limit window of the Claude plan; utilization is a percentage, 0-100. */
+export const PlanWindow = z.object({ utilization: z.number(), resetsAt: z.string().nullable() });
+export type PlanWindow = z.infer<typeof PlanWindow>;
+
+export const PlanUsage = z.object({
+  windows: z.record(z.string(), PlanWindow),
+  limitedUntil: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+});
+export type PlanUsage = z.infer<typeof PlanUsage>;
 
 export const StateSnapshot = z.object({
   team: z.array(HiredAgent),
@@ -127,6 +155,7 @@ export const StateSnapshot = z.object({
   settings: SettingsView,
   todaySpendUsd: z.number(),
   roster: RosterStatus,
+  planUsage: PlanUsage,
 });
 export type StateSnapshot = z.infer<typeof StateSnapshot>;
 
@@ -182,10 +211,11 @@ export const ApprovalDecisionBody = z.object({
 });
 export type ApprovalDecisionBody = z.infer<typeof ApprovalDecisionBody>;
 
-export const SettingsPutBody = z.object({
-  // Trimmed before it is checked and saved; real keys are far longer than 20 characters.
-  apiKey: z.string().trim().min(20).optional(),
-  defaultBudgetUsd: money.optional(),
-  concurrency: z.number().int().min(CONCURRENCY_MIN).max(CONCURRENCY_MAX).optional(),
-});
+// Strict: any unknown field, an old `apiKey` included, is a 400 (P18).
+export const SettingsPutBody = z
+  .object({
+    defaultBudgetUsd: money.optional(),
+    concurrency: z.number().int().min(CONCURRENCY_MIN).max(CONCURRENCY_MAX).optional(),
+  })
+  .strict();
 export type SettingsPutBody = z.infer<typeof SettingsPutBody>;

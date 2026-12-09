@@ -10,6 +10,23 @@
       { "result": { "costUsd": 0.01 } }
     ]
   },
+  {
+    "match": "E2E-USAGE",
+    "steps": [
+      { "rateLimit": { "status": "allowed", "rateLimitType": "five_hour", "utilization": 0.42, "resetsInS": 3600 } },
+      { "rateLimit": { "status": "allowed", "rateLimitType": "seven_day", "utilization": 0.18, "resetsInS": 259200 } },
+      { "result": { "costUsd": 0.01 } }
+    ]
+  },
+  {
+    "match": "E2E-LIMIT",
+    "steps": [
+      { "say": "Starting" },
+      { "limit": { "resetsInS": 15 } },
+      { "say": "Back after the reset" },
+      { "result": { "costUsd": 0.01 } }
+    ]
+  },
   { "match": "E2E-WAIT", "steps": [{ "waitForAbort": true }] },
   { "match": "E2E-FAIL", "steps": [{ "say": "Starting" }, { "throw": "E2E failure" }] }
 ]

@@ -1,5 +1,5 @@
 import type {
-  Approval, ApprovalDecisionBody, CreateProjectBody, CreateTaskBody, EditAgentBody, EditProjectBody, HireBody, HiredAgent,
+  Approval, ApprovalDecisionBody, ClaudeStatus, CreateProjectBody, CreateTaskBody, EditAgentBody, EditProjectBody, HireBody, HiredAgent,
   Project, RosterAgent, RosterCard, RosterStatus, SettingsPutBody, SettingsView, StateSnapshot, Task, TaskEvent,
 } from '@agent-office/shared';
 
@@ -40,6 +40,7 @@ export const api = {
   state: () => get<StateSnapshot>('/api/state'),
   roster: (q?: string, division?: string) => get<RosterCard[]>(`/api/roster${qs({ q, division })}`),
   rosterAgent: (slug: string) => get<RosterAgent>(`/api/roster/${encodeURIComponent(slug)}`),
+  checkClaude: () => post<ClaudeStatus>('/api/claude/status'),
   updateRoster: () => post<RosterStatus>('/api/roster/update'),
   hire: (b: HireBody) => post<HiredAgent>('/api/team', b),
   editAgent: (id: number, b: EditAgentBody) => request<HiredAgent>('PATCH', `/api/team/${id}`, b),

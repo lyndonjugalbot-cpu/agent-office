@@ -9,7 +9,9 @@
     "test": "vitest run --exclude \"test/smoke/**\"",
     "test:smoke": "SMOKE=1 vitest run test/smoke",
     "typecheck": "tsc --noEmit",
-    "spike": "tsx spike/sdk-permissions.spike.ts"
+    "spike": "tsx spike/sdk-permissions.spike.ts",
+    "claude-login": "tsx src/claude/auth-cli.ts login",
+    "claude-logout": "tsx src/claude/auth-cli.ts logout"
   },
   "dependencies": {
     "@agent-office/shared": "workspace:*",

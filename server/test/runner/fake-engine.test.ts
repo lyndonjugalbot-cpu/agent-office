@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { RESUME_PROMPT } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AbortError } from '../../src/errors.js';
 import type { EngineMessage, EnginePermissions, EngineRunParams } from '../../src/runner/engine.js';
@@ -20,7 +21,7 @@ beforeEach(() => {
   };
   params = {
     prompt: 'do it', cwd: '/tmp', systemPromptAppend: '', model: 'claude-haiku-5-5', budgetUsd: 1,
-    apiKey: null, permissions: perms as unknown as EnginePermissions, abortSignal: ac.signal,
+    permissions: perms as unknown as EnginePermissions, abortSignal: ac.signal,
   };
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-engine-'));
   tmpJson = path.join(tmpDir, 'scripts.json');
@@ -36,10 +37,73 @@ async function collect(eng: FakeEngine, p: EngineRunParams): Promise<EngineMessa
 const texts = (ms: EngineMessage[]) => ms.flatMap((m) => (m.kind === 'text' ? [m.text] : []));
 
 describe('FakeEngine', () => {
-  it('yields the session first', async () =>
-    expect((await collect(new FakeEngine([[{ say: 'hi' }]]), params))[0]).toEqual({ kind: 'session', sessionId: 'fake-session-1' }));
+  it('yields the session first, on the subscription when the script does not say', async () =>
+    expect((await collect(new FakeEngine([[{ say: 'hi' }]]), params))[0]).toEqual({ kind: 'session', sessionId: 'fake-session-1', apiKeySource: 'none' }));
   it('reuses resumeSessionId', async () =>
-    expect((await collect(new FakeEngine([[{ say: 'hi' }]]), { ...params, resumeSessionId: 's9' }))[0]).toEqual({ kind: 'session', sessionId: 's9' }));
+    expect((await collect(new FakeEngine([[{ say: 'hi' }]]), { ...params, resumeSessionId: 's9' }))[0]).toEqual({ kind: 'session', sessionId: 's9', apiKeySource: 'none' }));
+  it('an init step sets the session apiKeySource and yields nothing itself', async () => {
+    const out = await collect(new FakeEngine([[{ say: 'hi' }, { init: { apiKeySource: 'ANTHROPIC_API_KEY' } }, { say: 'bye' }]]), params);
+    expect(out).toEqual([
+      { kind: 'session', sessionId: 'fake-session-1', apiKeySource: 'ANTHROPIC_API_KEY' },
+      { kind: 'text', text: 'hi' },
+      { kind: 'text', text: 'bye' },
+    ] satisfies EngineMessage[]);
+  });
+  it('a rateLimit step with resetsInS resets that many seconds after now', async () => {
+    const e = new FakeEngine([[{ rateLimit: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.42, resetsInS: 60 } }]], { now: () => 1_000_000 });
+    expect((await collect(e, params))[1]).toEqual({
+      kind: 'rate_limit', status: 'allowed', rateLimitType: 'five_hour', utilization: 0.42, resetsAt: 1060, overage: false,
+    } satisfies EngineMessage);
+  });
+  it('a rateLimit step passes resetsAt and the overage flags through, and missing fields are null', async () => {
+    const out = await collect(new FakeEngine([[
+      { rateLimit: { status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.9, resetsAt: 1765300000 } },
+      { rateLimit: { status: 'allowed', isUsingOverage: true } },
+      { rateLimit: { status: 'rejected', overageInUse: true } },
+    ]]), params);
+    expect(out.slice(1)).toEqual([
+      { kind: 'rate_limit', status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.9, resetsAt: 1765300000, overage: false },
+      { kind: 'rate_limit', status: 'allowed', rateLimitType: null, utilization: null, resetsAt: null, overage: true },
+      { kind: 'rate_limit', status: 'rejected', rateLimitType: null, utilization: null, resetsAt: null, overage: true },
+    ] satisfies EngineMessage[]);
+  });
+  it('a limit step yields a rejected usage event and ends the run; a resume of that session goes on after it (P8, R4)', async () => {
+    const e = new FakeEngine([[{ say: 'a' }, { limit: { resetsInS: 5 } }, { say: 'after' }, { result: { costUsd: 0.01 } }]], { now: () => 1_000_000 });
+    // Read the way the runner reads: it leaves the loop at the limit message, which closes the generator there.
+    const out: EngineMessage[] = [];
+    for await (const m of e.run(params)) {
+      out.push(m);
+      if (m.kind === 'rate_limit') break;
+    }
+    expect(out.at(-1)).toEqual({
+      kind: 'rate_limit', status: 'rejected', rateLimitType: 'five_hour', utilization: null, resetsAt: 1005, overage: false,
+    } satisfies EngineMessage);
+    const resumed = { ...params, prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-1' };
+    expect(await collect(e, resumed)).toEqual([
+      { kind: 'session', sessionId: 'fake-session-1', apiKeySource: 'none' },
+      { kind: 'text', text: 'after' },
+      { kind: 'result', subtype: 'success', costUsd: 0.01, numTurns: 1, durationMs: 1, isError: false },
+    ] satisfies EngineMessage[]);
+    // Used once: the same resume again has no script left.
+    await expect(collect(e, resumed)).rejects.toThrow('FakeEngine: no script for prompt');
+  });
+  it('a limit step ends the run even when the reader reads on, and takes resetsAt as given', async () => {
+    const out = await collect(new FakeEngine([[{ limit: { resetsAt: 1796846400 } }, { say: 'never' }]]), params);
+    expect(out.map((m) => m.kind)).toEqual(['session', 'rate_limit']);
+    expect(out[1]).toMatchObject({ status: 'rejected', resetsAt: 1796846400 });
+  });
+  it('a limit step in a reusable script keeps the script whole for the next match', async () => {
+    const e = new FakeEngine([{ match: 'LIMIT', steps: [{ limit: { resetsInS: 5 } }, { say: 'after' }] }], { now: () => 1_000_000 });
+    expect((await collect(e, { ...params, prompt: 'LIMIT' })).map((m) => m.kind)).toEqual(['session', 'rate_limit']);
+    expect((await collect(e, { ...params, prompt: 'LIMIT again' })).map((m) => m.kind)).toEqual(['session', 'rate_limit']);
+    expect(texts(await collect(e, { ...params, prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-1' }))).toEqual(['after']);
+    expect(texts(await collect(e, { ...params, prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-2' }))).toEqual(['after']);
+  });
+  it('an authError step yields an expired sign-in error and ends the run', async () => {
+    const out = await collect(new FakeEngine([[{ say: 'a' }, { authError: true }, { say: 'never' }, { result: { costUsd: 0 } }]]), params);
+    expect(out.map((m) => m.kind)).toEqual(['session', 'text', 'error']);
+    expect(out.at(-1)).toEqual({ kind: 'error', code: 'authentication_failed', text: 'Login expired' });
+  });
   it('preToolUse deny skips canUseTool and yields an error result', async () => {
     perms.preToolUse = vi.fn(async () => ({ behavior: 'deny' as const, message: 'no' }));
     const out = await collect(new FakeEngine([[{ tool: 'Bash', input: { command: 'ls' } }]]), params);

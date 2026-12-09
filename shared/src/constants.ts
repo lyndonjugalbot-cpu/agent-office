@@ -14,6 +14,8 @@ export const TASK_STATUSES = [
   'queued',
   'working',
   'waiting_for_you',
+  /** The Claude plan's limit was reached: the task resumes by itself, in its own session, at the reset (spec §6.2). */
+  'waiting_for_plan',
   'done',
   'failed',
   'stopped',
@@ -32,3 +34,7 @@ export const ROOMS_PER_ROW = 2;
 export const DONE_TICK_MS = 10_000;
 export const CAMERA_FLY_MS = 600;
 export const ACTIVITY_PAGE = 500;
+
+/** The state of the app's own Claude sign-in. */
+export const CLAUDE_STATES = ['signed_in', 'signed_out', 'wrong_method', 'unavailable'] as const;
+export type ClaudeState = (typeof CLAUDE_STATES)[number];

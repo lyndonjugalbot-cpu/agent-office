@@ -61,5 +61,7 @@ export function reduce(s: OfficeState, e: ServerEvent): OfficeState {
       return withSnap({ roster: e.roster });
     case 'settings.updated':
       return withSnap({ settings: e.settings });
+    case 'plan.usage':
+      return withSnap({ planUsage: e.usage });
   }
 }

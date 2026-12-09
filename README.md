@@ -15,17 +15,29 @@ Until then the app runs, but agents cannot do real work.
 
 - Node 22 or newer
 - [pnpm](https://pnpm.io/)
-- An Anthropic API key (entered on the first-run setup screen)
+- A Claude Pro, Max or Ultra subscription
 
 ## Run it
 
 ```sh
 pnpm install
+```
+
+Set up the real engine once, before you start the app:
+
+1. Sign in with `pnpm claude-login`.
+2. Run `pnpm spike` and `pnpm test:smoke`, and record their findings as the "Unlock conditions" in
+   [`docs/superpowers/spikes/2026-11-30-sdk-permissions.md`](docs/superpowers/spikes/2026-11-30-sdk-permissions.md)
+   describe. That unlocks the real engine.
+
+Start the app:
+
+```sh
 pnpm start
 ```
 
-Then open <http://localhost:7420>. `pnpm start` builds the web client and starts the server, which
-listens on this machine only.
+It builds the web client and starts the server, which listens on this machine only and keeps running in the
+foreground. Open <http://localhost:7420>.
 
 For development, `pnpm dev` runs the server and the Vite dev server together; open
 <http://localhost:7421>.
@@ -35,14 +47,24 @@ For development, `pnpm dev` runs the server and the Vite dev server together; op
 | Command | What it runs |
 | --- | --- |
 | `pnpm typecheck` | TypeScript checks for every package |
-| `pnpm test` | Unit and integration tests (no network, no API key) |
+| `pnpm test` | Unit and integration tests (no network, no Claude sign-in) |
 | `pnpm test:e2e` | Browser tests with a fake engine in a throwaway home. Stop the real app first: it uses port 7420 and fails if that is taken |
-| `pnpm test:smoke` | Opt-in. One real run against the Anthropic API, costing a few cents |
+| `pnpm test:smoke` | Opt-in. One real run on your Claude subscription, after `pnpm claude-login`. It uses a little of your plan |
+
+## Runs on your Claude subscription
+
+- Agent Office runs on your own Claude subscription through Claude Code's own sign-in, and never bills the API.
+- It's for your own use on your own machine. Don't host it for other people (see [Anthropic's usage policy](https://code.claude.com/docs/en/legal-and-compliance)).
+- Agents share your plan's limits with your own Claude Code use.
+- Keep extra usage turned off in your Claude account settings.
+- At the limit, work waits for the reset.
+
+`pnpm claude-logout` signs the app's Claude folder out. The sign-in lives in `~/.agent-office/claude`, separate from your own Claude Code. On macOS the credential itself is kept in the Keychain, tied to that folder.
 
 ## Where your data lives
 
-Everything is stored in `~/.agent-office` (database, settings, the cloned roster). Set
-`AGENT_OFFICE_HOME` to keep it under another folder instead.
+Everything is stored in `~/.agent-office` (database, settings, the cloned roster, and the app's Claude sign-in
+folder, `~/.agent-office/claude`). Set `AGENT_OFFICE_HOME` to keep it under another folder instead.
 
 ## How approvals work
 

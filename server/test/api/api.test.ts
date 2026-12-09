@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,10 @@ import { devMode } from '../../src/api/guards.js';
 import { buildServer } from '../../src/api/server.js';
 import { MAX_BUFFERED_BYTES, sendEvent } from '../../src/api/ws.js';
 import { createApp, type AppDeps } from '../../src/app.js';
+import type { AuthReading } from '../../src/claude/auth-status.js';
+import { appPaths, ensureAppDirs } from '../../src/config/paths.js';
+import { REMOVED_KEY_LOG } from '../../src/config/config-file.js';
+import { SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
 import { FakeEngine, type FakeScript } from '../../src/runner/fake-engine.js';
 
 const FIX = join(import.meta.dirname, '..', 'fixtures', 'agency-agents');
@@ -23,9 +27,14 @@ const SCRIPTS: FakeScript[] = [
   { match: 'QUICK', steps: [{ say: 'hi' }, { result: { costUsd: 0.01 } }] },
   { match: 'HOLD', steps: [{ waitForAbort: true }] },
   { match: 'ASK', steps: [{ tool: 'Bash', input: { command: 'npm install left-pad' } }, { result: { costUsd: 0 } }] },
+  { match: 'RATE', steps: [{ rateLimit: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.42 } }, { result: { costUsd: 0 } }] },
   { match: 'BADKEY', steps: [{ throw: '401 authentication_error' }] },
+  { match: 'OFFSUB', steps: [{ init: { apiKeySource: 'ANTHROPIC_API_KEY' } }, { say: 'hi' }, { result: { costUsd: 0 } }] },
 ];
 
+let auth: AuthReading;
+let probeCalls: number;
+let gate: Promise<void> | null;
 let repo: string; // a git repo holding the roster fixture, cloned over file://
 let base: string;
 let appHome: string;
@@ -136,17 +145,25 @@ beforeEach(async () => {
   realHome = join(base, 'real');
   folder = join(base, 'proj');
   for (const d of [appHome, realHome, folder]) mkdirSync(d);
-  deps = createApp({ home: appHome, realHome, engine: new FakeEngine(SCRIPTS) });
+  auth = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null };
+  probeCalls = 0;
+  gate = null;
+  deps = createApp({
+    home: appHome, realHome, engine: new FakeEngine(SCRIPTS),
+    authProbe: () => { probeCalls++; return (gate ?? Promise.resolve()).then(() => auth); },
+  });
   emitted = [];
   deps.events.subscribe((e) => emitted.push(e));
   await deps.roster.ensureCloned();
   app = await buildServer(deps, { port: PORT, dev: false });
-  await put('/api/settings', { apiKey: 'sk-test-key-0123456789' }); // without a usable key the queue starts paused
+  await deps.claude.check(); // nothing starts before the first sign-in check
   emitted = [];
+  probeCalls = 0;
 });
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   deps.scheduler.stopAll();
   await waitFor(() => deps.store.tasks.list({ statuses: ['working', 'waiting_for_you'] }).length === 0);
   for (const s of extraServers.splice(0)) await s.close();
@@ -201,17 +218,21 @@ describe('REST', () => {
   it('state has the snapshot shape', async () => {
     const body = (await get('/api/state')).json();
     expect(Object.keys(body).sort())
-      .toEqual(['approvals', 'departments', 'divisions', 'projects', 'roster', 'settings', 'tasks', 'team', 'todaySpendUsd']);
+      .toEqual(['approvals', 'departments', 'divisions', 'planUsage', 'projects', 'roster', 'settings', 'tasks', 'team', 'todaySpendUsd']);
     expect(StateSnapshot.safeParse(body).success).toBe(true);
     expect(body.roster.available).toBe(true);
   });
 
-  it('never returns the API key', async () => {
-    await put('/api/settings', { apiKey: 'sk-test-SECRET-0123456789' });
-    for (const u of ['/api/state', '/api/settings']) expect((await get(u)).body).not.toContain('sk-test-SECRET-0123456789');
-    expect((await put('/api/settings', { apiKey: 'sk-test-SECRET-0123456789' })).body).not.toContain('sk-test-SECRET-0123456789');
-    expect(JSON.stringify(emitted)).not.toContain('sk-test-SECRET-0123456789');
-    expect((await get('/api/settings')).json()).toEqual({ apiKeySet: true, defaultBudgetUsd: 5, concurrency: 3 });
+  it('plan usage from a rate-limit event shows in the state and is announced', async () => {
+    const t = await createTask(await hire(), await createProject(), 'RATE');
+    await waitStatus(t, 'done');
+    expect((await get('/api/state')).json().planUsage.windows.five_hour.utilization).toBe(42);
+    expect(emitted.some((e) => e.type === 'plan.usage')).toBe(true);
+  });
+
+  it('settings view has the limits and the sign-in status; an apiKey field is a 400', async () => {
+    expect((await get('/api/settings')).json()).toEqual({ defaultBudgetUsd: 5, concurrency: 3, claude: { ...auth, checkedAt: expect.any(String), held: null } });
+    expect((await put('/api/settings', { apiKey: 'sk-ant-api03-' + 'x'.repeat(20) })).statusCode).toBe(400);
   });
 
   it('invalid task body → 400', async () => expect((await post('/api/tasks', { agentId: 1 })).statusCode).toBe(400));
@@ -237,21 +258,6 @@ describe('REST', () => {
   });
 
   it('concurrency 5 → 400', async () => expect((await put('/api/settings', { concurrency: 5 })).statusCode).toBe(400));
-
-  it('M9: a blank or too-short API key → 400; a key is saved trimmed', async () => {
-    for (const apiKey of ['   ', 'x', ' sk-short ']) expect((await put('/api/settings', { apiKey })).statusCode).toBe(400);
-    expect(deps.settings.apiKey()).toBe('sk-test-key-0123456789');
-    expect((await put('/api/settings', { apiKey: '  sk-test-trim-0123456789  ' })).statusCode).toBe(200);
-    expect(deps.settings.apiKey()).toBe('sk-test-trim-0123456789');
-  });
-
-  it('rejected key reads as not set until replaced', async () => {
-    await put('/api/settings', { apiKey: 'sk-test-1-0123456789ab' });
-    deps.settings.markKeyRejected();
-    expect((await get('/api/settings')).json().apiKeySet).toBe(false);
-    await put('/api/settings', { apiKey: 'sk-test-2-0123456789ab' });
-    expect((await get('/api/settings')).json().apiKeySet).toBe(true);
-  });
 
   it('roster: list, filter, one agent with persona, unknown → 404, update emits roster.updated', async () => {
     const all = (await get('/api/roster')).json();
@@ -362,25 +368,117 @@ describe('decisions', () => {
     await waitStatus(t, 'done');
   });
 
-  it('D5/D6: a rejected key only marks settings; saving a new key clears it and resumes the queue', async () => {
-    await put('/api/settings', { apiKey: 'sk-test-1-0123456789ab' });
-    const kick = vi.spyOn(deps.scheduler, 'kick');
-    const keyChanged = vi.spyOn(deps.scheduler, 'apiKeyChanged');
-    const agentId = await hire();
+  it('POST /api/claude/status checks again, announces it, and the queue follows the sign-in', async () => {
+    auth = { state: 'signed_out', email: null, plan: null, expiresAt: null };
+    const r = await post('/api/claude/status', {});
+    expect(r.statusCode).toBe(200);
+    expect(r.json().state).toBe('signed_out');
+    expect(emitted.some((e) => e.type === 'settings.updated' && e.settings.claude.state === 'signed_out')).toBe(true);
+    const t = await createTask(await hire(), await createProject(), 'QUICK');
+    await new Promise((res) => setTimeout(res, 50));
+    expect(await taskStatus(t)).toBe('queued');
+    auth = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null };
+    expect((await post('/api/claude/status', {})).json().state).toBe('signed_in');
+    await waitStatus(t, 'done');
+  });
+
+  it('a bad key (sign-in failure) fails the task and checks the sign-in again', async () => {
+    const t = await createTask(await hire(), await createProject(), 'BADKEY');
+    await waitStatus(t, 'failed');
+    expect((await get(`/api/tasks/${t}`)).json().task.error).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    await waitFor(() => probeCalls >= 1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(probeCalls).toBe(1);
+  });
+
+  it('R13: after a sign-in failure the queue holds until the re-check resolves; a signed-out result holds it too', async () => {
+    let release: () => void = () => {};
+    gate = new Promise<void>((r) => { release = r; });
     const projectId = await createProject();
-    const bad = await createTask(agentId, projectId, 'BADKEY');
+    const bad = await createTask(await hire(), projectId, 'BADKEY');
     await waitStatus(bad, 'failed');
-    expect((await get('/api/settings')).json().apiKeySet).toBe(false);
-    expect(emitted.some((e) => e.type === 'settings.updated' && !e.settings.apiKeySet)).toBe(true);
-    const next = await createTask(agentId, projectId, 'QUICK');
+    const next = await createTask(await hire(SLUG2), projectId, 'QUICK');
     await new Promise((r) => setTimeout(r, 50));
     expect(await taskStatus(next)).toBe('queued');
-    expect(kick).not.toHaveBeenCalled();
-    expect(keyChanged).not.toHaveBeenCalled();
-    await put('/api/settings', { apiKey: 'sk-test-2-0123456789ab' });
-    expect(keyChanged).toHaveBeenCalledTimes(1);
+    auth = { state: 'signed_out', email: null, plan: null, expiresAt: null };
+    release();
+    gate = null;
+    await waitFor(() => deps.claude.status().state === 'signed_out');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    expect((await get('/api/settings')).json().claude.held).toBeNull(); // not latched: the sign-in itself holds the queue
+    auth = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null };
+    await deps.claude.check(); // e.g. the 10-minute check once the owner signed in again
     await waitStatus(next, 'done');
-    expect((await get('/api/settings')).json().apiKeySet).toBe(true);
+  });
+
+  it('R22: a refusal the status check cannot see latches the queue; only Check again opens it', async () => {
+    const projectId = await createProject();
+    const bad = await createTask(await hire(), projectId, 'BADKEY');
+    await waitStatus(bad, 'failed');
+    await waitFor(() => probeCalls >= 1); // the re-check ran, and still says signed in
+    await new Promise((r) => setTimeout(r, 50));
+    const next = await createTask(await hire(SLUG2), projectId, 'QUICK');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    expect(deps.claude.status().state).toBe('signed_in');
+    expect((await get('/api/settings')).json().claude.held).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    expect(emitted.some((e) => e.type === 'settings.updated' && e.settings.claude.held === SIGN_IN_EXPIRED_MESSAGE)).toBe(true);
+    // A check that is not the owner's (the 10-minute timer runs exactly this) finds signed in and changes nothing.
+    await deps.claude.check();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    expect(deps.signInHold.held()).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    // Check again (the owner) clears it and the task runs.
+    const r = await post('/api/claude/status', {});
+    expect(r.json().state).toBe('signed_in');
+    await waitStatus(next, 'done');
+    expect((await get('/api/settings')).json().claude.held).toBeNull();
+    expect(emitted.filter((e) => e.type === 'settings.updated').at(-1)).toMatchObject({ settings: { claude: { held: null } } });
+  });
+
+  it('R22: a run refused as not on the subscription latches the queue the same way', async () => {
+    const projectId = await createProject();
+    const bad = await createTask(await hire(), projectId, 'OFFSUB');
+    await waitStatus(bad, 'failed');
+    expect((await get(`/api/tasks/${bad}`)).json().task.error).toBe(SUBSCRIPTION_ONLY_MESSAGE);
+    await waitFor(() => deps.signInHold.held() === SUBSCRIPTION_ONLY_MESSAGE);
+    const next = await createTask(await hire(SLUG2), projectId, 'QUICK');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    await post('/api/claude/status', {});
+    await waitStatus(next, 'done');
+  });
+
+  it('R22: Check again that finds the sign-in gone keeps the latch', async () => {
+    const projectId = await createProject();
+    await waitStatus(await createTask(await hire(), projectId, 'BADKEY'), 'failed');
+    await waitFor(() => deps.signInHold.held() !== null);
+    auth = { state: 'signed_out', email: null, plan: null, expiresAt: null };
+    expect((await post('/api/claude/status', {})).json().state).toBe('signed_out');
+    expect(deps.signInHold.held()).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    auth = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null };
+    await deps.claude.check(); // the 10-minute check, armed while signed out
+    const next = await createTask(await hire(SLUG2), projectId, 'QUICK');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    await post('/api/claude/status', {});
+    await waitStatus(next, 'done');
+  });
+
+  it('createApp removes a stored API key and logs it once', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const home3 = join(base, 'app4');
+    const p = appPaths(home3);
+    ensureAppDirs(p);
+    writeFileSync(p.config, '{"apiKey":"sk-test"}');
+    const other = createApp({ home: home3, realHome, engine: new FakeEngine(SCRIPTS), authProbe: () => Promise.resolve(auth) });
+    try {
+      expect(JSON.parse(readFileSync(p.config, 'utf8'))).toEqual({});
+      expect(log.mock.calls.filter((c) => c[0] === REMOVED_KEY_LOG)).toHaveLength(1);
+    } finally {
+      other.store.close();
+    }
   });
 
   it('D6: raising concurrency kicks the queue; a new default budget applies to new tasks', async () => {
@@ -429,24 +527,39 @@ describe('decisions', () => {
     expect(r.json()).toHaveProperty('error');
   });
 
-  it('M3: without a usable key the queue starts paused; recovery leaves queued tasks queued until a key is saved', async () => {
+  it('M3: nothing starts before the first sign-in check', async () => {
     const home2 = join(base, 'app3');
-    const first = createApp({ home: home2, realHome, engine: new FakeEngine(SCRIPTS) });
-    await first.roster.ensureCloned();
-    const agent = first.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
-    const project = first.projects.create({ name: 'p', folderPath: folder, brief: '' });
-    const t = first.scheduler.create({ agentId: agent.id, projectId: project.id, instructions: 'QUICK' });
-    expect(first.scheduler.view(t.id).status).toBe('queued');
-    first.store.close();
-    const again = createApp({ home: home2, realHome, engine: new FakeEngine(SCRIPTS) });
+    const fresh = createApp({ home: home2, realHome, engine: new FakeEngine(SCRIPTS), authProbe: () => Promise.resolve(auth) });
     try {
-      again.scheduler.recoverOnStartup();
-      expect(again.scheduler.view(t.id).status).toBe('queued');
-      again.settings.update({ apiKey: 'sk-test-new-0123456789' });
-      await waitFor(() => again.scheduler.view(t.id).status === 'done');
+      await fresh.roster.ensureCloned();
+      const agent = fresh.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
+      const project = fresh.projects.create({ name: 'p', folderPath: folder, brief: '' });
+      const t = fresh.scheduler.create({ agentId: agent.id, projectId: project.id, instructions: 'QUICK' });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(fresh.scheduler.view(t.id).status).toBe('queued');
+      await fresh.claude.check();
+      await waitFor(() => fresh.scheduler.view(t.id).status === 'done');
     } finally {
-      again.store.close();
+      fresh.store.close();
     }
+  });
+
+  it('fake auth: AGENT_OFFICE_FAKE_AUTH and the fake-auth file pick the state; a bad value stops start-up', async () => {
+    vi.stubEnv('AGENT_OFFICE_ENGINE', 'fake');
+    vi.stubEnv('AGENT_OFFICE_FAKE_SCRIPT', join(base, 'unused.json'));
+    writeFileSync(join(base, 'unused.json'), '[]');
+    vi.stubEnv('AGENT_OFFICE_FAKE_AUTH', 'signed_out');
+    const home5 = join(base, 'app5');
+    const other = createApp({ home: home5, realHome });
+    try {
+      expect((await other.claude.check()).state).toBe('signed_out');
+      writeFileSync(join(other.paths.root, 'fake-auth'), 'signed_in');
+      expect((await other.claude.check()).state).toBe('signed_in');
+    } finally {
+      other.store.close();
+    }
+    vi.stubEnv('AGENT_OFFICE_FAKE_AUTH', 'maybe');
+    expect(() => createApp({ home: join(base, 'app6'), realHome })).toThrow(/AGENT_OFFICE_FAKE_AUTH/);
   });
 
   it('D4: AGENT_OFFICE_ENGINE=fake loads the script file', async () => {
@@ -456,7 +569,7 @@ describe('decisions', () => {
     vi.stubEnv('AGENT_OFFICE_FAKE_SCRIPT', script);
     const other = createApp({ home: join(base, 'app2'), realHome });
     try {
-      other.settings.update({ apiKey: 'sk-test-key-0123456789' });
+      expect((await other.claude.check()).state).toBe('signed_in');
       await other.roster.ensureCloned();
       const agent = other.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
       const project = other.projects.create({ name: 'p', folderPath: folder, brief: '' });

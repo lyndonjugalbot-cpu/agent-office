@@ -2,6 +2,7 @@ import type { Task } from '@agent-office/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
+import { usageText } from './budget';
 import { statusLabel } from './status';
 
 /**
@@ -44,7 +45,7 @@ export function HistoryTab({ agentId, onPick }: { agentId: number; onPick: (task
           <button data-testid={`history-task-${t.id}`} className="flex w-full items-center gap-2 rounded-lg bg-night-2 px-2 py-1 text-left hover:bg-surface"
             onClick={() => onPick(t.id)}>
             <span className="min-w-0 flex-1 truncate">{t.instructions}</span>
-            <span className="text-xs text-muted">{statusLabel(t.status)} · ${t.costUsd.toFixed(2)}</span>
+            <span className="text-xs text-muted">{`${statusLabel(t.status)} · ${usageText(t.costUsd)}`}</span>
           </button>
         </li>
       ))}

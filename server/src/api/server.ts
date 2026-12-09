@@ -7,6 +7,7 @@ import type { AppDeps } from '../app.js';
 import { AppError } from '../errors.js';
 import { registerGuards } from './guards.js';
 import { approvalRoutes } from './routes/approvals.js';
+import { claudeRoutes } from './routes/claude.js';
 import { fsRoutes } from './routes/fs.js';
 import { projectRoutes } from './routes/projects.js';
 import { rosterRoutes } from './routes/roster.js';
@@ -31,7 +32,7 @@ export const SECURITY_HEADERS = {
  * with an SPA fallback (production).
  */
 export async function buildServer(deps: AppDeps, o: { port: number; dev: boolean; webDist?: string }): Promise<FastifyInstance> {
-  // No request logging: request bodies (the API key on PUT /api/settings) must never reach a log.
+  // No request logging: request bodies (settings, task instructions) must never reach a log.
   const app = Fastify({ logger: false });
 
   // The websocket plugin first: its onRequest hook marks upgrade requests, so a socket refused by the guards below
@@ -67,7 +68,7 @@ export async function buildServer(deps: AppDeps, o: { port: number; dev: boolean
 
   registerWs(app, deps.events);
 
-  for (const routes of [stateRoutes, rosterRoutes, teamRoutes, projectRoutes, fsRoutes, taskRoutes, approvalRoutes, settingsRoutes]) {
+  for (const routes of [stateRoutes, rosterRoutes, teamRoutes, projectRoutes, fsRoutes, taskRoutes, approvalRoutes, settingsRoutes, claudeRoutes]) {
     routes(app, deps);
   }
 

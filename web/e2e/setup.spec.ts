@@ -1,13 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { E2E_API_KEY, setup } from './helpers';
+import { setup } from './helpers';
 
-// Runs first (the `first-run` project): it needs the fresh server that has no API key yet.
-test('first run asks for the API key, then shows the office', async ({ page }) => {
+// Runs first (the `first-run` project): it checks the fresh server opens the office with no setup step.
+test('the office opens straight away, with no setup screen', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByTestId('setup-message')).toContainText('to get started');
-  await page.getByTestId('setup-api-key').fill(E2E_API_KEY);
-  await page.getByTestId('setup-save').click();
-  await expect(page.getByTestId('topbar-spend')).toBeVisible();
+  await expect(page.getByRole('banner')).toBeVisible();
 });
 
 test('dropped connection shows the banner, then recovers', async ({ page }) => {

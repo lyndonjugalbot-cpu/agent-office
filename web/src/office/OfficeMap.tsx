@@ -29,7 +29,7 @@ import { Tower } from './scene/Tower';
 import { FLOOR_D, FLOOR_W } from './tiles';
 import { floorWindows, towerHeight } from './tower';
 import { floorIndexOf, useOfficeMoves } from './useOfficeMoves';
-import { agentVisual, nextTickExpiry, type AgentVisual } from './visual';
+import { agentVisual, isSeated, nextTickExpiry, type AgentVisual } from './visual';
 import { FAST_TIMING, NORMAL_TIMING, Wander, type Walker } from './wander';
 import { wheelState, wheelStep } from './wheel';
 
@@ -94,7 +94,7 @@ export function OfficeView() {
   );
   // Keyed on the ids, so the wander engine is only told when someone starts or stops being busy.
   const busyKey = [...visuals]
-    .filter(([, v]) => v.alert || v.status === 'queued' || v.status === 'working' || v.status === 'waiting_for_you')
+    .filter(([, v]) => isSeated(v))
     .map(([id]) => id).sort((a, b) => a - b).join(',');
 
   const [params] = useState(() => new URLSearchParams(window.location.search));

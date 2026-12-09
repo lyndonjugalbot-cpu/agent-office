@@ -14,13 +14,23 @@ export interface EngineRunParams {
   model: Model;
   budgetUsd: number;
   resumeSessionId?: string;
-  apiKey: string | null;
   permissions: EnginePermissions;
   abortSignal: AbortSignal;
 }
 
+/**
+ * The plan usage the SDK reported (its `rate_limit_event`). `utilization` is a fraction of the window, as the SDK gives
+ * it (P1); `resetsAt` is in epoch seconds; `overage` means the account has started on paid extra usage (spec §4.6).
+ */
+export type RateLimitMessage = {
+  kind: 'rate_limit'; status: 'allowed' | 'allowed_warning' | 'rejected'; rateLimitType: string | null;
+  utilization: number | null; resetsAt: number | null; overage: boolean;
+};
+
 export type EngineMessage =
-  | { kind: 'session'; sessionId: string }
+  /** `apiKeySource` is where the run's credential came from: only `'none'` (the Claude sign-in) may run (spec §4.5). */
+  | { kind: 'session'; sessionId: string; apiKeySource: string }
+  | RateLimitMessage
   | { kind: 'text'; text: string }
   | { kind: 'tool_use'; id: string; toolName: string; input: Record<string, unknown> }
   | { kind: 'tool_result'; toolUseId: string; isError: boolean; content: string }

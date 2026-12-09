@@ -5,7 +5,6 @@ import { ReconnectingBanner } from './panels/ReconnectingBanner';
 import { HiringScreen } from './panels/HiringScreen';
 import { SettingsPanel } from './panels/SettingsPanel';
 import { ProjectsScreen } from './panels/ProjectsScreen';
-import { SetupScreen } from './panels/SetupScreen';
 import { TeamList } from './panels/TeamList';
 import { TopBar } from './panels/TopBar';
 import { OfficeView } from './office/OfficeMap';
@@ -45,8 +44,6 @@ export function App() {
         <p className="p-6 text-muted">
           {loadFailed ? "Can't reach Agent Office. Is the server running?" : 'Loading…'}
         </p>
-      ) : !snapshot.settings.apiKeySet ? (
-        <SetupScreen />
       ) : (
         <div className="flex h-full flex-col">
           <TopBar />

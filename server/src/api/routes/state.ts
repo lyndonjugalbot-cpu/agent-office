@@ -14,5 +14,6 @@ export function stateRoutes(app: FastifyInstance, d: AppDeps): void {
     settings: d.settings.view(),
     todaySpendUsd: d.scheduler.todaySpendUsd(),
     roster: d.roster.status(),
+    planUsage: d.plan.view(),
   }));
 }

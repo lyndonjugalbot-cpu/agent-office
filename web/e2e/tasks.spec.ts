@@ -89,7 +89,7 @@ test('reply to a finished task', async ({ page }) => {
   await panel.getByTestId('reply-text').fill('Thanks, one more thing [e2e:quick]');
   await panel.getByTestId('reply-submit').click();
   await expect(panel.getByTestId('task-status')).toHaveText('Done');
-  await expect(panel.getByTestId('activity-line').filter({ hasText: /^Done · \$/ })).toHaveCount(2);
+  await expect(panel.getByTestId('activity-line').filter({ hasText: /^Done · ≈ \$/ })).toHaveCount(2);
 });
 
 test('an old task outside the snapshot shows its live status after a reply ends it again', async ({ page }) => {
