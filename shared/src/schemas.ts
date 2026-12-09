@@ -126,6 +126,17 @@ export const SettingsView = z.object({
 });
 export type SettingsView = z.infer<typeof SettingsView>;
 
+/** One rate-limit window of the Claude plan; utilization is a percentage, 0-100. */
+export const PlanWindow = z.object({ utilization: z.number(), resetsAt: z.string().nullable() });
+export type PlanWindow = z.infer<typeof PlanWindow>;
+
+export const PlanUsage = z.object({
+  windows: z.record(z.string(), PlanWindow),
+  limitedUntil: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+});
+export type PlanUsage = z.infer<typeof PlanUsage>;
+
 export const StateSnapshot = z.object({
   team: z.array(HiredAgent),
   departments: z.array(Department),
@@ -136,6 +147,7 @@ export const StateSnapshot = z.object({
   settings: SettingsView,
   todaySpendUsd: z.number(),
   roster: RosterStatus,
+  planUsage: PlanUsage,
 });
 export type StateSnapshot = z.infer<typeof StateSnapshot>;
 

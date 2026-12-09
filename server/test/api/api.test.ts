@@ -27,6 +27,7 @@ const SCRIPTS: FakeScript[] = [
   { match: 'QUICK', steps: [{ say: 'hi' }, { result: { costUsd: 0.01 } }] },
   { match: 'HOLD', steps: [{ waitForAbort: true }] },
   { match: 'ASK', steps: [{ tool: 'Bash', input: { command: 'npm install left-pad' } }, { result: { costUsd: 0 } }] },
+  { match: 'RATE', steps: [{ rateLimit: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.42 } }, { result: { costUsd: 0 } }] },
   { match: 'BADKEY', steps: [{ throw: '401 authentication_error' }] },
 ];
 
@@ -216,9 +217,16 @@ describe('REST', () => {
   it('state has the snapshot shape', async () => {
     const body = (await get('/api/state')).json();
     expect(Object.keys(body).sort())
-      .toEqual(['approvals', 'departments', 'divisions', 'projects', 'roster', 'settings', 'tasks', 'team', 'todaySpendUsd']);
+      .toEqual(['approvals', 'departments', 'divisions', 'planUsage', 'projects', 'roster', 'settings', 'tasks', 'team', 'todaySpendUsd']);
     expect(StateSnapshot.safeParse(body).success).toBe(true);
     expect(body.roster.available).toBe(true);
+  });
+
+  it('plan usage from a rate-limit event shows in the state and is announced', async () => {
+    const t = await createTask(await hire(), await createProject(), 'RATE');
+    await waitStatus(t, 'done');
+    expect((await get('/api/state')).json().planUsage.windows.five_hour.utilization).toBe(42);
+    expect(emitted.some((e) => e.type === 'plan.usage')).toBe(true);
   });
 
   it('settings view has the limits and the sign-in status; an apiKey field is a 400', async () => {

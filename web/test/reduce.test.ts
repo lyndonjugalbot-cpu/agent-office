@@ -18,10 +18,15 @@ const snapshot: StateSnapshot = {
   team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [],
   settings: { defaultBudgetUsd: 5, concurrency: 3, claude: { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: null } }, todaySpendUsd: 0,
   roster: { available: true, error: null, updatedAt: null },
+  planUsage: { windows: {}, limitedUntil: null, updatedAt: null },
 };
 const s: OfficeState = { ...initialState, snapshot };
 
 describe('reduce', () => {
+  it('plan.usage replaces the plan usage', () => {
+    const usage = { windows: { five_hour: { utilization: 42, resetsAt: null } }, limitedUntil: null, updatedAt: 'now' };
+    expect(reduce(s, { type: 'plan.usage', usage }).snapshot!.planUsage).toEqual(usage);
+  });
   it('upserts tasks', () => {
     const next = reduce(s, { type: 'task.updated', task: task(1, 'done') });
     expect(next.snapshot!.tasks).toHaveLength(1);

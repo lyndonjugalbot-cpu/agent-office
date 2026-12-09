@@ -6,6 +6,7 @@ import { appPaths, blockedRoots, ensureAppDirs, type AppPaths } from './config/p
 import { ClaudeAuth, binaryProbe, fakeProbe, FAKE_AUTH_FILE, type AuthProbe } from './claude/auth-status.js';
 import { resolveClaudeBinary } from './claude/binary.js';
 import { REMOVED_KEY_LOG, removeStoredApiKey } from './config/config-file.js';
+import { PlanUsageStore } from './claude/plan-usage.js';
 import { createSettings, type SettingsService } from './config/settings.js';
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS } from './gate/findings.js';
@@ -38,6 +39,7 @@ export interface AppDeps {
   runner: Runner;
   scheduler: TaskScheduler;
   settings: SettingsService;
+  plan: PlanUsageStore;
   claude: ClaudeAuth;
 }
 
@@ -116,6 +118,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     onLimitsChanged: () => sched().kick(),
   });
   settingsRef = settings;
+  const plan = new PlanUsageStore({ store, events });
   const runner = new Runner({
     engine: pickEngine(o, paths, realHome),
     store,
@@ -125,6 +128,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     home: realHome,
     findings: SPIKE_FINDINGS,
     onTaskChanged: (taskId) => events.emit({ type: 'task.updated', task: sched().view(taskId) }),
+    onRateLimit: (m) => plan.record(m),
   });
   scheduler = new TaskScheduler({
     store,
@@ -149,7 +153,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     },
   });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, claude };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, plan, claude };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */
