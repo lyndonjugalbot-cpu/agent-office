@@ -21,6 +21,9 @@ describe('toPercent', () => {
     expect(toPercent(0.42)).toBe(42);
     expect(toPercent(1.04)).toBe(100);
     expect(toPercent(-0.1)).toBe(0);
+    expect(toPercent(NaN)).toBe(0);
+    expect(toPercent(Infinity)).toBe(100);
+    expect(toPercent(-Infinity)).toBe(0);
   });
 });
 
@@ -41,6 +44,26 @@ describe('PlanUsageStore windows', () => {
     expect(emitted).toHaveLength(4);
     expect(emitted.every((e) => e.type === 'plan.usage')).toBe(true);
     expect(emitted[3]).toEqual({ type: 'plan.usage', usage: plan.view() });
+  });
+});
+
+describe('PlanUsageStore malformed and special events', () => {
+  it('ignores non-finite utilization and bad resetsAt', () => {
+    const { plan } = setup();
+    plan.record(msg({ rateLimitType: 'five_hour', utilization: NaN, resetsAt: 1765300000 }));
+    expect(plan.view().windows).toEqual({});
+    plan.record(msg({ rateLimitType: 'five_hour', utilization: 0.5 }));
+    expect(() => plan.record(msg({ rateLimitType: 'five_hour', utilization: NaN, resetsAt: NaN }))).not.toThrow();
+    expect(() => plan.record(msg({ rateLimitType: 'five_hour', resetsAt: 1e20 }))).not.toThrow();
+    expect(plan.view().windows.five_hour).toEqual({ utilization: 50, resetsAt: null });
+  });
+  it('records rejected and overage events like any other', () => {
+    const { plan, emitted } = setup();
+    plan.record(msg({ status: 'rejected', rateLimitType: 'five_hour', utilization: 1, resetsAt: 1765300000 }));
+    plan.record(msg({ overage: true, rateLimitType: 'seven_day', utilization: 0.3 }));
+    expect(plan.view().windows.five_hour!.utilization).toBe(100);
+    expect(plan.view().windows.seven_day!.utilization).toBe(30);
+    expect(emitted).toHaveLength(2);
   });
 });
 
@@ -67,6 +90,14 @@ describe('PlanUsageStore limit', () => {
     expect(setup(store).plan.limitedUntil()).toBeNull();
     store.settings.set('limitedUntil', 'garbage');
     expect(setup(store).plan.limitedUntil()).toBeNull();
+  });
+  it('an invalid time changes nothing and does not throw', () => {
+    const { plan } = setup();
+    expect(() => plan.limit(new Date(NaN))).not.toThrow();
+    expect(plan.limitedUntil()).toBeNull();
+    plan.limit(t1);
+    expect(plan.limit(new Date(NaN))).toEqual(t1);
+    expect(plan.limitedUntil()).toEqual(t1);
   });
   it('emits on every change', () => {
     const { plan, emitted } = setup();

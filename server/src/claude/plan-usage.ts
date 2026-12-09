@@ -7,6 +7,7 @@ const LIMIT_KEY = 'limitedUntil';
 
 /** Claude reports usage as a fraction of the window (above 1 when it runs past); the office shows 0-100. */
 export function toPercent(utilization: number): number {
+  if (Number.isNaN(utilization)) return 0;
   return Math.min(100, Math.max(0, Math.round(utilization * 100)));
 }
 
@@ -31,11 +32,11 @@ export class PlanUsageStore {
   record(m: RateLimitMessage): void {
     if (m.rateLimitType !== null) {
       const prev = this.windows[m.rateLimitType];
-      if (prev || m.utilization !== null) {
-        this.windows[m.rateLimitType] = {
-          utilization: m.utilization !== null ? toPercent(m.utilization) : prev!.utilization,
-          resetsAt: m.resetsAt !== null ? new Date(m.resetsAt * 1000).toISOString() : prev?.resetsAt ?? null,
-        };
+      const u = m.utilization !== null && Number.isFinite(m.utilization) ? toPercent(m.utilization) : null;
+      const reset = m.resetsAt !== null ? new Date(m.resetsAt * 1000) : null;
+      const resetIso = reset && !Number.isNaN(reset.getTime()) ? reset.toISOString() : null;
+      if (prev || u !== null) {
+        this.windows[m.rateLimitType] = { utilization: u ?? prev!.utilization, resetsAt: resetIso ?? prev?.resetsAt ?? null };
       }
     }
     this.updatedAt = (this.d.now ?? (() => new Date()))().toISOString();
@@ -48,6 +49,7 @@ export class PlanUsageStore {
 
   /** Never shortens an existing limit. Returns the limit now in force. */
   limit(until: Date): Date {
+    if (Number.isNaN(until.getTime())) return this.until ?? until; // an invalid time changes nothing
     if (!this.until || until.getTime() > this.until.getTime()) {
       this.until = until;
       this.d.store.settings.set(LIMIT_KEY, until.toISOString());
