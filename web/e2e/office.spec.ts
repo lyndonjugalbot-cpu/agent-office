@@ -2,7 +2,8 @@ import type { Approval, StateSnapshot, Task } from '@agent-office/shared';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { treeSpots } from '../src/office/street';
 import {
-  createProject, enterFloor, enterFloorOf, floorOf, hire, look, setup, stopOwnTasks, street, waitUntilStill, type LookReading,
+  createProject, enterFloor, enterFloorOf, floorOf, hire, look, renderInfo, setup, stopOwnTasks, street, waitUntilStill,
+  type LookReading,
 } from './helpers';
 
 const SLUG = 'engineering-frontend-developer';
@@ -932,12 +933,18 @@ async function waitingFloor(page: Page): Promise<{ storey: number; approve: () =
 }
 
 test.describe('the office look', () => {
-  test('the trees and cars load', async ({ page }) => {
+  test('the trees and cars load, within the draw budget', async ({ page }) => {
     await setup(page);
     await officeReady(page);
     await expect.poll(async () => (await look(page)).settled.trees).toBe('loaded');
     await expect.poll(async () => (await look(page)).settled.cars).toBe('loaded');
     await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+    // The building overview, every pass of one frame, within spec §7's budgets of 600 draw calls and 2.5 M triangles.
+    // 0.8 M or more shows the trees are drawn, not all culled.
+    let info = { calls: 0, triangles: 0 };
+    await expect.poll(async () => (info = await renderInfo(page)).triangles).toBeGreaterThanOrEqual(800_000);
+    expect(info.calls).toBeLessThanOrEqual(600);
+    expect(info.triangles).toBeLessThanOrEqual(2_500_000);
   });
 
   test("with the Draco decoder blocked, today's trees and cars stand in", async ({ page }) => {
