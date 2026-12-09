@@ -129,16 +129,19 @@ export function ownLook(meshes: readonly Mesh[]): void {
   for (const m of meshes) m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
 }
 
+/** Frees what bakeLook made: its geometry copies and its own materials. The loaded model and its textures stay. */
+export function freeBaked(p: Prepared): void {
+  const mats = new Set<Material>();
+  for (const m of p.meshes) {
+    m.geometry.dispose();
+    (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => mats.add(x));
+  }
+  mats.forEach((x) => x.dispose());
+}
+
 export function useBakedLook(model: Model, castShadow = true): Prepared {
   const prepared = useMemo(() => bakeLook(model, castShadow), [model, castShadow]);
-  useEffect(() => () => {
-    const mats = new Set<Material>();
-    for (const m of prepared.meshes) {
-      m.geometry.dispose();
-      (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => mats.add(x));
-    }
-    mats.forEach((x) => x.dispose());
-  }, [prepared]);
+  useEffect(() => () => freeBaked(prepared), [prepared]);
   return prepared;
 }
 

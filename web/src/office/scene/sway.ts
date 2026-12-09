@@ -6,7 +6,7 @@ import { MeshDepthMaterial, RGBADepthPacking, type Material, type Texture } from
 import { BREEZE, PHASE } from '../breeze';
 
 export interface Breeze {
-  /** The street clock (`streetTime`), shared by every material the breeze patched. */
+  /** The street clock (`streetTime`, wrapped to BREEZE_PERIOD), shared by every material the breeze patched. */
   uniform: { value: number };
   /**
    * Makes `m` sway; `leaf` adds the leaf cards' flutter, and keeps the leaves cut out by their texture alone while the

@@ -10,6 +10,12 @@
  */
 export const BREEZE = { amp: 0.0888, flutter: 0.03, slow: 1.3, fast: 2.9, rate: 7, dir: [0.8, 0.6] } as const;
 
+/**
+ * The breeze repeats every 20π seconds (slow, fast and rate times 20π are whole turns), so the shader's float32 clock
+ * is wrapped to it and stays precise however long the page is open.
+ */
+export const BREEZE_PERIOD = 20 * Math.PI;
+
 /** How a tree's phase grows with where it stands: per tile of x and of app y (three's z). */
 export const PHASE = { x: 0.37, y: 0.61 } as const;
 

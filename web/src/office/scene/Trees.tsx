@@ -5,12 +5,15 @@
 import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, type JSX } from 'react';
-import { DoubleSide, type Material, type Mesh, type MeshDepthMaterial, type MeshStandardMaterial } from 'three';
+import { DoubleSide, type Mesh, type MeshDepthMaterial, type MeshStandardMaterial } from 'three';
 import { LOOK_PARTS, lookTree, STREET_PROPS } from '../art';
+import { BREEZE_PERIOD } from '../breeze';
 import type { Model, Prepared } from '../models';
 import { TREE_SPECIES, treeSpots, type TreeSpecies } from '../street';
 import { makeBreeze, type Breeze } from './sway';
-import { bakeLook, Instanced, InstancedPart, standOn, usePreparedProp, type DrawnRef, type FrameRef, type Spot } from './streetModels';
+import {
+  bakeLook, freeBaked, Instanced, InstancedPart, standOn, usePreparedProp, type DrawnRef, type FrameRef, type Spot,
+} from './streetModels';
 
 /** The ten look models, each species' two variants, with the spots each stands at. */
 const LOOK_TREES: readonly { path: string; at: readonly Spot[] }[] = (Object.keys(TREE_SPECIES) as TreeSpecies[]).flatMap((s) =>
@@ -51,21 +54,15 @@ export function LookTrees({ frame, drawn }: { frame: FrameRef; drawn: DrawnRef }
   // Frees what lookTreeSet made: the geometry and material copies and the depth materials. The loaded models (drei's
   // cache) and their textures stay.
   useEffect(() => () => {
-    const mats = new Set<Material>();
-    for (const p of set.models) {
-      for (const m of p.meshes) {
-        m.geometry.dispose();
-        (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => mats.add(x));
-      }
-    }
-    mats.forEach((x) => x.dispose());
+    set.models.forEach(freeBaked);
     set.breeze.dispose();
     drawn.current.wind = null;
   }, [set, drawn]);
 
   useFrame(() => {
     const t = frame.current.t;
-    set.breeze.uniform.value = t;
+    // The GPU gets the clock wrapped to the breeze's period (seamless, see BREEZE_PERIOD); the dev hook reads it raw.
+    set.breeze.uniform.value = t % BREEZE_PERIOD;
     drawn.current.wind = t;
   });
 
