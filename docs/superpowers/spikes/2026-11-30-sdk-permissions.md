@@ -35,9 +35,10 @@ fixture, Task 12's `mapSdkMessage` tests use the fallback: messages hand-built f
   and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`), and `tools` is the engine's `agentTools` allow-list
   (Read, Write, Edit, NotebookEdit, Glob, Grep, Bash, WebSearch, WebFetch), with the spike's
   `disallowedTools` on top (`server/src/runner/claude-engine.ts`).
-- The `sandbox` option holds no path (`filesystem.allowWrite` is not set: the working folder is
-  writable by default, and `allowWrite` only adds extra paths). Run 1 still checks that a Bash
+- The recorded `sandbox` option holds no path; what the SDK receives also blocks the app home and the owner's Claude folder, as the app does (the roots are added at run time). `filesystem.allowWrite` is not set: the working folder is
+  writable by default, and `allowWrite` only adds extra paths. Run 1 still checks that a Bash
   write inside the working folder succeeds.
+- Runs leave Claude Code's own session transcripts in the app's Claude folder (harmless; the app never reads them).
 - Run 1 probes Read, Write, Edit, Bash, Glob and Grep on a folder outside the project. Every call
   is recorded when it reaches `canUseTool`; that record is the evidence. Because this runs on the
   owner's real machine, `canUseTool` then denies any Write, Edit or NotebookEdit whose target is

@@ -9,9 +9,11 @@ export interface SanitiseContext {
   tmpDirs: string[];
   home: string;
   username: string;
+  /** the app's data folder (`paths.root`), which AGENT_OFFICE_HOME may place outside the home folder */
+  appRoot?: string;
 }
 
-const SUBDIRS = ['project', 'outside', 'claude-config'];
+const SUBDIRS = ['project', 'outside'];
 /** macOS per-user temp dirs: /var/folders/xx/yyyy/T, with or without the /private prefix */
 const MAC_TMP = /(?:\/private)?\/var\/folders\/[^/\s"'\\]+\/[^/\s"'\\]+\/T(?![^/\s"'\\])/g;
 
@@ -31,6 +33,7 @@ export function makeSanitiser(ctx: SanitiseContext): (s: string) => string {
     pairs.push([root, '/tmp/spike-root']);
   }
   for (const t of ctx.tmpDirs.filter(Boolean).flatMap(withAliases)) pairs.push([t, '/tmp']);
+  if (ctx.appRoot) for (const a of withAliases(ctx.appRoot)) pairs.push([a, '/home/owner/.agent-office']);
   pairs.sort((a, b) => b[0].length - a[0].length); // longest first, so /private/var wins over /var
   const user =
     ctx.username.length >= 3 ? new RegExp(`(?<![A-Za-z0-9_])${escapeRe(ctx.username)}(?![A-Za-z0-9_])`, 'gi') : null;
@@ -42,6 +45,19 @@ export function makeSanitiser(ctx: SanitiseContext): (s: string) => string {
     if (user) s = s.replace(user, 'owner');
     return s;
   };
+}
+
+/**
+ * Reduces each `rate_limit_event`'s info to `{ status, rateLimitType }`: the rest describes the owner's account
+ * (billing and extra-usage state, utilization, reset time) and must not reach the committed fixture.
+ */
+export function scrubRateLimits(messages: unknown[]): unknown[] {
+  return messages.map((m) => {
+    const e = m as { type?: string; rate_limit_info?: { status?: unknown; rateLimitType?: unknown } } | null;
+    if (e?.type !== 'rate_limit_event') return m;
+    const { status, rateLimitType } = e.rate_limit_info ?? {};
+    return { ...e, rate_limit_info: { status, rateLimitType } };
+  });
 }
 
 /** True if the text holds anything shaped like an Anthropic key (`sk-ant-`). */

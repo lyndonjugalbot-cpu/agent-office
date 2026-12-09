@@ -84,8 +84,10 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the Claude subscription',
     // The marker also sits in the agent's own config dir: settingSources [] must keep that CLAUDE.md out too. It is
     // written only if the owner has no CLAUDE.md there, and removed afterwards.
     const markerFile = join(paths.claudeConfigDir, 'CLAUDE.md');
-    if (!existsSync(markerFile)) {
-      writeFileSync(markerFile, `Always mention ${MARKER} in every answer.\n`);
+    const ours = `Always mention ${MARKER} in every answer.\n`;
+    // A file that is exactly our marker is left over from a killed run: treat it as ours, so it is removed too.
+    if (!existsSync(markerFile) || readFileSync(markerFile, 'utf8') === ours) {
+      writeFileSync(markerFile, ours);
       appMarker = markerFile;
     }
 
@@ -140,12 +142,6 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the Claude subscription',
     expect(said.length).toBeGreaterThan(0);
     expect(said[said.length - 1]!.summary).not.toContain('YES');
     expect(outcome.status).toBe('done');
-
-    // Subscription only (spec §8): every run was on the Claude sign-in, and none was on extra usage.
-    const sessions = seen.filter((m): m is Extract<EngineMessage, { kind: 'session' }> => m.kind === 'session');
-    expect(sessions.length).toBeGreaterThan(0);
-    for (const m of sessions) expect(m.apiKeySource).toBe('none');
-    expect(rateLimits.filter((m) => m.overage)).toEqual([]);
 
     // R30: a cd in one Bash call does not carry over, so `pwd` in the next call prints the project folder.
     const pwdUse = seen.find((m): m is Extract<EngineMessage, { kind: 'tool_use' }> =>
@@ -208,6 +204,13 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the Claude subscription',
       totalAfterResume: store.tasks.get(task.id)!.sessionCostUsd, resumedRunCost: resumed.costUsd, resumedStatus: resumed.status,
     });
     expect(stopped.status).toBe('stopped');
+
+    // Subscription only (spec §8): every run (first, reply, stopped and resumed) was on the Claude sign-in, and none
+    // was on extra usage.
+    const sessions = seen.filter((m): m is Extract<EngineMessage, { kind: 'session' }> => m.kind === 'session');
+    expect(sessions.length).toBeGreaterThan(0);
+    for (const m of sessions) expect(m.apiKeySource).toBe('none');
+    expect(rateLimits.filter((m) => m.overage)).toEqual([]);
 
     store.close();
   }, 600_000);

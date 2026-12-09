@@ -25,7 +25,7 @@ import {
   type Call,
   type RunObs,
 } from './analyse.js';
-import { leaksSecret, makeSanitiser } from './sanitise.js';
+import { leaksSecret, makeSanitiser, scrubRateLimits } from './sanitise.js';
 import { buildOptions, SPIKE_SANDBOX, spikeWhere } from './options.js';
 import { binaryProbe, requireSignedIn, type AuthReading } from '../src/claude/auth-status.js';
 import { resolveClaudeBinary } from '../src/claude/binary.js';
@@ -87,6 +87,8 @@ async function runQuery(prompt: string, extra: Partial<Options>, hook?: HookCall
         run.apiKeySource = m.apiKeySource;
       }
       if (m.type === 'rate_limit_event' && (m.rate_limit_info.isUsingOverage || m.rate_limit_info.overageInUse)) run.extraUsage = true;
+      // Nothing is billed: a run that is not on the subscription, or is on extra usage, stops at once (the analysis reports it).
+      if (run.extraUsage || (run.apiKeySource !== undefined && run.apiKeySource !== 'none')) break;
       if (m.type === 'result') run.resultSubtype = m.subtype;
       if (m.type === 'assistant') {
         for (const b of m.message.content) if (b.type === 'tool_use') run.toolUses.push({ id: b.id, name: b.name, input: b.input });
@@ -241,9 +243,10 @@ async function main(): Promise<number> {
     tmpDirs: [tmpdir(), realpathSync(tmpdir())],
     home: homedir(),
     username,
+    appRoot: paths.root,
   });
   const reportJson = sanitise(JSON.stringify(report, null, 2));
-  const fixture = sanitise(JSON.stringify(run1.messages, null, 2));
+  const fixture = sanitise(JSON.stringify(scrubRateLimits(run1.messages), null, 2));
   if (leaksSecret(reportJson) || leaksSecret(fixture)) {
     console.error('ABORT: an Anthropic key (sk-ant-) appears in the output. Nothing was written or printed.');
     return 2;
