@@ -1,0 +1,51 @@
+import { formatResetTime, type ClaudeStatus, type PlanUsage } from '@agent-office/shared';
+
+export interface PlanPill {
+  text: string;
+  name: string;
+  tone: 'neutral' | 'accent';
+  title: string;
+}
+
+const LABELS: Record<string, string> = {
+  five_hour: '5-hour',
+  seven_day: 'Weekly',
+  seven_day_opus: 'Weekly Opus',
+  seven_day_sonnet: 'Weekly Sonnet',
+};
+const ORDER = ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet'];
+
+const pct = (n: number): string => `${Math.round(n)}%`;
+
+/** What the top bar's plan pill says: usage of the 5-hour and weekly windows, the limit, or a sign-in prompt. */
+export function planPill(usage: PlanUsage, claude: ClaudeStatus, now: Date, timeZone?: string): PlanPill {
+  if (claude.state !== 'signed_in') {
+    return { text: 'Sign in to Claude', name: 'Sign in to Claude', tone: 'accent', title: 'Sign in to Claude' };
+  }
+  const keys = Object.keys(usage.windows).sort((a, b) => {
+    const ia = ORDER.indexOf(a);
+    const ib = ORDER.indexOf(b);
+    if (ia >= 0 || ib >= 0) return (ia < 0 ? ORDER.length : ia) - (ib < 0 ? ORDER.length : ib);
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+  const lines = keys.map((key) => {
+    const win = usage.windows[key]!;
+    const reset = win.resetsAt ? `, resets ${formatResetTime(new Date(win.resetsAt), now, timeZone)}` : '';
+    return `${LABELS[key] ?? key}: ${pct(win.utilization)}${reset}`;
+  });
+  const title = lines.length > 0 ? lines.join('\n') : 'Plan usage not known yet';
+
+  if (usage.limitedUntil && new Date(usage.limitedUntil).getTime() > now.getTime()) {
+    const at = formatResetTime(new Date(usage.limitedUntil), now, timeZone);
+    return { text: `Limit · resets ${at}`, name: `Plan limit reached, resets at ${at}`, tone: 'neutral', title };
+  }
+  const five = usage.windows.five_hour;
+  const week = usage.windows.seven_day;
+  if (!five && !week) return { text: 'Plan —', name: 'Plan usage: not known yet', tone: 'neutral', title };
+  return {
+    text: `Plan ${five ? pct(five.utilization) : '—'} · Week ${week ? pct(week.utilization) : '—'}`,
+    name: `Plan usage: ${five ? `${pct(five.utilization)} of 5-hour limit` : '5-hour limit not known yet'}, ${week ? `${pct(week.utilization)} of weekly limit` : 'weekly limit not known yet'}`,
+    tone: 'neutral',
+    title,
+  };
+}

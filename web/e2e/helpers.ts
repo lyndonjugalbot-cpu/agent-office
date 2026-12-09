@@ -7,7 +7,7 @@ import { prepareE2eEnv } from './prepare';
 /** Opens the office. The e2e server runs with fake auth signed in, so nothing needs setting up first. */
 export async function setup(page: Page): Promise<void> {
   await page.goto('/');
-  await expect(page.getByTestId('topbar-spend')).toBeVisible();
+  await expect(page.getByTestId('topbar-plan')).toBeVisible();
 }
 
 const API_HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
