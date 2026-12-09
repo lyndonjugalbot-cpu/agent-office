@@ -68,8 +68,7 @@ export function Instanced({ model, at }: { model: Pick<Prepared, 'meshes'>; at: 
   return <>{model.meshes.map((m) => <InstancedPart key={m.uuid} mesh={m} at={at} />)}</>;
 }
 
-/** `customDepth`, if given, draws the part's shadow (see sway.ts). */
-export function InstancedPart({ mesh, at, customDepth }: { mesh: Mesh; at: readonly Spot[]; customDepth?: Material }): JSX.Element {
+export function InstancedPart({ mesh, at }: { mesh: Mesh; at: readonly Spot[] }): JSX.Element {
   const ref = useRef<InstancedMesh>(null);
   useLayoutEffect(() => {
     const m = ref.current;
@@ -86,8 +85,7 @@ export function InstancedPart({ mesh, at, customDepth }: { mesh: Mesh; at: reado
     m.computeBoundingSphere();
   }, [at]);
   return (
-    <instancedMesh key={at.length} ref={ref} args={[mesh.geometry, mesh.material, at.length]} customDepthMaterial={customDepth}
-      castShadow receiveShadow />
+    <instancedMesh key={at.length} ref={ref} args={[mesh.geometry, mesh.material, at.length]} castShadow receiveShadow />
   );
 }
 
