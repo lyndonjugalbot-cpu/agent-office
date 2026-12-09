@@ -7,14 +7,14 @@ import { useGLTF } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, type JSX } from 'react';
 import {
-  AdditiveBlending, CanvasTexture, Group, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, Vector3,
-  type Material, type MeshStandardMaterial, type Object3D, type Texture,
+  AdditiveBlending, Group, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Vector3,
+  type Material, type MeshStandardMaterial, type Object3D,
 } from 'three';
 import { AXLES, CAR_FORWARD_YAW, CAR_MODELS, LOOK_PARTS, lookCar } from '../art';
 import { boxOf, prepareModel, type Model } from '../models';
 import { CAR_KINDS, CAR_LEN, CAR_SIZES, carKindOf, carPaint, carsAt, WHEEL_R, wheelTurn } from '../street';
 import { makeCarEnv } from './carEnv';
-import { setOpacity } from './Floor';
+import { glowTexture, setOpacity } from './Floor';
 import { ownMaterials, ROAD_Y, type DrawnRef, type FrameRef, type LiveRef } from './streetModels';
 
 const LOOK_CARS: readonly string[] = CAR_KINDS.map(lookCar);
@@ -73,22 +73,6 @@ function drawPart(parent: Object3D, p: Part): void {
   parent.add(mesh);
 }
 
-/** A soft round spot, white in the middle fading to nothing at the edge (stretched to an ellipse by the pool's plane). */
-function poolTexture(): Texture | null {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-  g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  const t = new CanvasTexture(canvas);
-  t.colorSpace = SRGBColorSpace;
-  return t;
-}
-
 interface LookSlot { group: Group; axles: Group[]; shown: number }
 
 /**
@@ -108,7 +92,8 @@ export function LookCars({ frame, live, drawn }: { frame: FrameRef; live: LiveRe
     const parent = holder.current;
     if (!parent) return;
     const env = makeCarEnv(gl);
-    const spot = poolTexture();
+    // White, so the pool takes its material's colour.
+    const spot = glowTexture('255,255,255');
     const spotGeometry = new PlaneGeometry(POOL_W, POOL_L).rotateX(-Math.PI / 2);
     const owned: Material[] = [];
     const slots: LookSlot[] = [];

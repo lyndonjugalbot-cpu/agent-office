@@ -8,7 +8,7 @@ import { useFrame } from '@react-three/fiber';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from 'react';
 import {
   AdditiveBlending, BoxGeometry, CanvasTexture, Color, Object3D, PlaneGeometry, SRGBColorSpace,
-  type BufferGeometry, type Group, type InstancedMesh, type Material, type Mesh,
+  type BufferGeometry, type Group, type InstancedMesh, type Material, type Mesh, type Texture,
 } from 'three';
 import { WALL_HIGH } from '../iso';
 import {
@@ -191,23 +191,29 @@ function EdgeGlow({ accent }: { accent: string }): JSX.Element {
   );
 }
 
+/**
+ * A soft round glow for additive light decals: `rgb` ("r,g,b", 0-255) at full alpha in the middle, fading to nothing at
+ * the edge. Null if the browser gives no 2D canvas. The caller owns (and disposes) the texture.
+ */
+export function glowTexture(rgb: string): Texture | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, `rgba(${rgb},1)`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const t = new CanvasTexture(canvas);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
+
 /** Soft warm light on the floor at each of `at`: one instanced plane with a radial-gradient texture, added to what is under it. */
 function LightPools({ at }: { at: readonly Placed[] }): JSX.Element | null {
   const ref = useRef<InstancedMesh>(null);
-  const texture = useMemo(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 128;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-    g.addColorStop(0, 'rgba(255,207,153,1)');
-    g.addColorStop(1, 'rgba(255,207,153,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 128, 128);
-    const t = new CanvasTexture(canvas);
-    t.colorSpace = SRGBColorSpace;
-    return t;
-  }, []);
+  const texture = useMemo(() => glowTexture('255,207,153'), []);
   const geometry = useMemo(() => new PlaneGeometry(POOL_SIZE, POOL_SIZE).rotateX(-Math.PI / 2), []);
   useEffect(() => () => { texture?.dispose(); geometry.dispose(); }, [texture, geometry]);
   useLayoutEffect(() => {
