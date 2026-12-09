@@ -35,7 +35,7 @@ export async function stopOwnTasks(page: Page): Promise<void> {
   hiredByThisTest.clear();
   if (agents.size === 0) return;
   const state = (await (await page.request.get('/api/state', { headers: API_HEADERS })).json()) as StateSnapshot;
-  const unfinished: TaskStatus[] = ['queued', 'working', 'waiting_for_you'];
+  const unfinished: TaskStatus[] = ['queued', 'working', 'waiting_for_you', 'waiting_for_plan'];
   const live = state.tasks.filter((t) => agents.has(t.agentId) && unfinished.includes(t.status));
   live.sort((a, b) => (a.status === 'queued' ? 0 : 1) - (b.status === 'queued' ? 0 : 1));
   // A task can finish between the read and the stop; that 409 is fine.

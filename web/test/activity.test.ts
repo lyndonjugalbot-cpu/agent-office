@@ -9,12 +9,14 @@ const ap = (id: number, status: Approval['status']): Approval =>
 
 describe('eventLine', () => {
   it('shows other kinds as their summary', () => expect(eventLine(ev('action', 'Read a.ts'))).toBe('Read a.ts'));
+  it('waiting reads as its summary', () =>
+    expect(eventLine(ev('waiting', 'Waiting for your Claude plan · resets 3:45pm'))).toBe('Waiting for your Claude plan · resets 3:45pm'));
   it('finished: cost and one turn', () =>
-    expect(eventLine(ev('finished', 'Finished', { subtype: 'success', costUsd: 0.01, numTurns: 1 }))).toBe('Done · $0.01 · 1 turn'));
+    expect(eventLine(ev('finished', 'Finished', { subtype: 'success', costUsd: 0.01, numTurns: 1 }))).toBe('Done · ≈ $0.01 usage · 1 turn'));
   it('finished: plural turns', () =>
-    expect(eventLine(ev('finished', 'Finished', { subtype: 'success', costUsd: 1.5, numTurns: 12 }))).toBe('Done · $1.50 · 12 turns'));
+    expect(eventLine(ev('finished', 'Finished', { subtype: 'success', costUsd: 1.5, numTurns: 12 }))).toBe('Done · ≈ $1.50 usage · 12 turns'));
   it('finished: a non-success subtype keeps the summary', () =>
-    expect(eventLine(ev('finished', 'Ended: error_max_turns', { subtype: 'error_max_turns', costUsd: 0.2, numTurns: 3 }))).toBe('Ended: error_max_turns · $0.20 · 3 turns'));
+    expect(eventLine(ev('finished', 'Ended: error_max_turns', { subtype: 'error_max_turns', costUsd: 0.2, numTurns: 3 }))).toBe('Ended: error_max_turns · ≈ $0.20 usage · 3 turns'));
   it('finished: missing cost and turns', () => expect(eventLine(ev('finished', 'Finished', { subtype: 'success' }))).toBe('Done'));
   it('finished: no detail at all', () => expect(eventLine(ev('finished', 'Finished'))).toBe('Done'));
 });

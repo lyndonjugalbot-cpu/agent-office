@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createProject, hire, setFakeAuth, setup, stopOwnTasks } from './helpers';
+import { createProject, enterFloorOf, hire, setFakeAuth, setup, stopOwnTasks } from './helpers';
 
 const HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
 
@@ -61,4 +61,42 @@ test('a scripted rate-limit step updates the pill', async ({ page }) => {
   await setup(page);
   await createTask(page, 'Report usage E2E-USAGE');
   await expect(page.getByTestId('topbar-plan')).toHaveText('Plan 42% · Week 18%');
+});
+
+// The limit is global to the server: while it is in force no other task starts. Specs run one at a time on one
+// worker (playwright.config.ts), and this test only ends after the pill has dropped the limit, so it cannot stall the rest.
+test('a scripted limit makes the work wait, then both tasks run', async ({ page }) => {
+  test.setTimeout(90_000);
+  await setup(page);
+  const pill = page.getByTestId('topbar-plan');
+  try {
+    const a = await hire(page, 'engineering-frontend-developer');
+    const b = await hire(page, 'design-ui-designer');
+    const projectId = await createProject(page, `Limit ${Date.now()}`);
+    const post = async (agentId: number, instructions: string): Promise<number> => {
+      const res = await page.request.post('/api/tasks', { headers: HEADERS, data: { agentId, projectId, instructions } });
+      expect(res.ok()).toBeTruthy();
+      return (await res.json()).id as number;
+    };
+    const taskA = await post(a, 'Hit the limit E2E-LIMIT');
+
+    const rowA = page.getByTestId(`team-row-${a}`);
+    await expect(rowA).toHaveAttribute('data-status', 'waiting_for_plan');
+    await expect(rowA).toContainText('Waiting for plan · ');
+    await expect(pill).toHaveText(/^Limit · resets /);
+
+    await enterFloorOf(page, a);
+    await expect(page.getByTestId(`agent-plan-clock-${a}`)).toBeVisible();
+
+    const taskB = await post(b, '[e2e:quick] after the limit');
+    await page.waitForTimeout(1000);
+    await expect(page.getByTestId(`team-row-${b}`)).toHaveAttribute('data-status', 'queued');
+
+    await expect.poll(() => statusOf(page, taskA), { timeout: 40_000 }).toBe('done');
+    await expect.poll(() => statusOf(page, taskB), { timeout: 40_000 }).toBe('done');
+    await expect(pill).not.toHaveText(/^Limit/);
+  } finally {
+    // Never leave the server limited for the next spec.
+    await expect(pill).not.toHaveText(/^Limit/, { timeout: 30_000 });
+  }
 });

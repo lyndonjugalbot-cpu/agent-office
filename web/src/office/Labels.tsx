@@ -131,6 +131,7 @@ const AgentLabel = memo(function AgentLabel({ agent, x, y, status, action, alert
           <StatusIcon testId={`agent-flag-${id}`} title="Waiting for you" name="iconFlag" className="motion-safe:animate-pulse" />
         )}
         {status === 'queued' && <StatusIcon testId={`agent-clock-${id}`} title="Queued" name="iconClock" />}
+        {status === 'waiting_for_plan' && <StatusIcon testId={`agent-plan-clock-${id}`} title="Waiting for your Claude plan" name="iconClock" />}
         {alert && <StatusIcon testId={`agent-alert-${id}`} title="Needs a look" name="iconAlert" />}
         {tick && <StatusIcon testId={`agent-tick-${id}`} title="Done" name="iconTick" />}
         <button
