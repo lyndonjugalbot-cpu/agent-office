@@ -380,7 +380,7 @@ Write out the "grove trunks" test with real assertions: roads and pavements 2 or
 - Consumes: `treeSpots()`, `TREE_SPECIES` and `streetTime` (Task 4 and existing), and the tree files (Task 3).
 - Produces:
   - **`breeze.ts`:**
-    - `BREEZE = { amp: 0.0889, flutter: 0.03, slow: 1.3, fast: 2.9, rate: 7, dir: [0.8, 0.6] }`;
+    - `BREEZE = { amp: 0.0888, flutter: 0.03, slow: 1.3, fast: 2.9, rate: 7, dir: [0.8, 0.6] }`;
     - `phaseOf(x: number, y: number): number`, which is `0.37x + 0.61y`;
     - `swayAt(weight: number, t: number, phase: number, flutterPhase: number, leaf: boolean): number`, the pure mirror of the shader's offset length.
   - **`sway.ts`:** `makeBreeze(): Breeze`, where `interface Breeze { uniform: { value: number }; patch(m: Material, leaf: boolean): void; depth(map: Texture | null, leaf: boolean): MeshDepthMaterial; dispose(): void }`.
@@ -417,7 +417,10 @@ describe('the breeze', () => {
       expect(Math.abs(swayAt(1, t, 0.7, 0.3, true))).toBeLessThanOrEqual(0.15 + 1e-9);
     }
   });
-  it('stands still under the frozen clock', () => expect(swayAt(1, FROZEN_T, 2, 0.4, true)).toBe(swayAt(1, FROZEN_T, 2, 0.4, true)));
+  it('flutters only the leaves', () => {
+    expect(swayAt(1, 3.3, 0.7, 0.1, false)).toBe(swayAt(1, 3.3, 0.7, 0.9, false));
+    expect(swayAt(1, 3.3, 0.7, 0.1, true)).not.toBeCloseTo(swayAt(1, 3.3, 0.7, 0.6, true), 3);
+  });
   it('puts neighbours out of step', () => expect(phaseOf(0, 0)).not.toBeCloseTo(phaseOf(6, 0), 1));
 });
 ```
@@ -570,7 +573,7 @@ describe('paint and wheels', () => {
 ```
 
 - [ ] **Step 2: Run them and check they fail.** Run `pnpm --filter @agent-office/web exec vitest run test/street.test.ts`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Today's `Cars` in `Street.tsx` picks its Kenney model by `slot % CAR_MODELS.length`, not by `m.model`, so the fallback is unchanged.
+- [ ] **Step 3: Implement.** Today's `Cars` in `Street.tsx` picks its Kenney model by `mover.model`. Change it to pick by `mover.slot % CAR_MODELS.length`, so the fallback keeps using all 7 Kenney cars exactly as today now that `model` counts six kinds.
 - [ ] **Step 4: Run the tests and typecheck.** Run `pnpm --filter @agent-office/web test && pnpm typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** — `feat(web): car paint, wheel turn and distance driven`
 
