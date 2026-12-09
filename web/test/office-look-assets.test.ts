@@ -45,7 +45,7 @@ describe('the base, street props and window pictures', () => {
   it('lamp and bollard glow', () => ['lamp.glb', 'bollard.glb'].forEach((f) => expect(materialNames(readGlb(LOOK(f)))).toContain('glow_warm')));
   it.each(['office-a', 'office-b', 'office-c', 'office-d', 'reception-a', 'reception-b'])('%s.png is 512 x 384', (n) =>
     expect(pngSize(LOOK(`${n}.png`))).toEqual({ w: 512, h: 384 }));
-  it('the folder is at most 3 MB', () => expect(folderBytes(LOOK(''))).toBeLessThanOrEqual(3 * 1024 * 1024));
+  it('the folder is at most 6 MB', () => expect(folderBytes(LOOK(''))).toBeLessThanOrEqual(6 * 1024 * 1024));
 });
 
 describe('every model', () => {

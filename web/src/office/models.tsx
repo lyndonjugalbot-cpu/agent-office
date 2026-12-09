@@ -24,6 +24,9 @@ export const WINDOW_SCALE = 1;
 /** How far a seated figure is lifted so the sit clip (which sits on the ground) lands on the chair seat. */
 export const SEAT_HEIGHT = 0.35;
 
+// Draco decoder from our own server (see web/draco.ts), never the CDN default.
+useGLTF.setDecoderPath('/draco/');
+
 export interface Model { scene: Object3D; animations: AnimationClip[] }
 export interface OfficeModels { furniture: Record<FurnitureName, Model>; characters: ReadonlyMap<string, Model> }
 

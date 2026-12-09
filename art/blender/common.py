@@ -232,7 +232,41 @@ def beam(name, a, b, size, mat):
     return mesh_object(name, bm, mat)
 
 
-def export(path):
+def _write(path, draco, textures, colours):
+    """Writes the scene to a GLB. The defaults write no UVs, colours or attributes, and no compression."""
+    options = {}
+    if draco:
+        options.update(export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6)
+    if textures:
+        options.update(export_texcoords=True, export_image_format="WEBP")
+    if colours:
+        options.update(export_vertex_color="ACTIVE")
+    bpy.ops.export_scene.gltf(
+        filepath=path,
+        export_format="GLB",
+        use_selection=False,
+        export_apply=True,
+        export_yup=True,
+        export_materials="EXPORT",
+        export_normals=True,
+        **{
+            "export_texcoords": False,
+            "export_vertex_color": "NONE",
+            **options,
+        },
+        export_tangents=False,
+        export_attributes=False,
+        export_extras=False,
+        export_cameras=False,
+        export_lights=False,
+        export_animations=False,
+        export_skins=False,
+        export_morph=False,
+    )
+    print(f"wrote {path} ({os.path.getsize(path)} bytes)")
+
+
+def export(path, draco=False, textures=False, colours=False):
     """Applies every modifier and transform, joins the scene into one object named after the file, and writes a GLB."""
     objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     for o in objs:
@@ -245,23 +279,29 @@ def export(path):
         bpy.ops.object.join()
     obj = bpy.context.view_layer.objects.active
     obj.name = obj.data.name = os.path.splitext(os.path.basename(path))[0]
-    bpy.ops.export_scene.gltf(
-        filepath=path,
-        export_format="GLB",
-        use_selection=False,
-        export_apply=True,
-        export_yup=True,
-        export_materials="EXPORT",
-        export_normals=True,
-        export_texcoords=False,
-        export_tangents=False,
-        export_vertex_color="NONE",
-        export_attributes=False,
-        export_extras=False,
-        export_cameras=False,
-        export_lights=False,
-        export_animations=False,
-        export_skins=False,
-        export_morph=False,
-    )
-    print(f"wrote {path} ({os.path.getsize(path)} bytes)")
+    _write(path, draco, textures, colours)
+
+
+def export_parts(path, keep, draco=True, textures=True, colours=False):
+    """Joins every mesh object except those named in `keep` into one object named after the file, and writes a GLB.
+    The kept objects stay separate nodes: they keep their location but have rotation and scale applied."""
+    objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    for o in objs:
+        apply_modifiers(o)
+    kept = [o for o in objs if o.name in keep]
+    joined = [o for o in objs if o.name not in keep]
+    for o in bpy.context.scene.objects:
+        o.select_set(o in kept)
+    if kept:
+        bpy.context.view_layer.objects.active = kept[0]
+        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    for o in bpy.context.scene.objects:
+        o.select_set(o in joined)
+    if joined:
+        bpy.context.view_layer.objects.active = joined[0]
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        if len(joined) > 1:
+            bpy.ops.object.join()
+        obj = bpy.context.view_layer.objects.active
+        obj.name = obj.data.name = os.path.splitext(os.path.basename(path))[0]
+    _write(path, draco, textures, colours)
