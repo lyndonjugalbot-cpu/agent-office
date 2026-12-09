@@ -90,7 +90,11 @@ export async function enterFloorOf(page: Page, agentId: number): Promise<string>
   return floor;
 }
 
-export interface StreetReading { opacity: number; cars: number; people: number; frozen: boolean; t: number; wind: number | null; wheels: number[] }
+export interface StreetReading {
+  opacity: number; cars: number; people: number; frozen: boolean; t: number; wind: number | null; wheels: number[];
+  /** How many of today's trees stand in for the look's: 0 unless the look's trees failed. */
+  standInTrees: number;
+}
 
 /** The street's live state from the dev hook (polls until the office is up). Counts are 0 while models still load. */
 export async function street(page: Page): Promise<StreetReading> {

@@ -1,5 +1,6 @@
 import type { Approval, StateSnapshot, Task } from '@agent-office/shared';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { treeSpots } from '../src/office/street';
 import {
   createProject, enterFloor, enterFloorOf, floorOf, hire, look, setup, stopOwnTasks, street, waitUntilStill, type LookReading,
 } from './helpers';
@@ -948,6 +949,8 @@ test.describe('the office look', () => {
     await expect.poll(async () => (await look(page)).settled.tower).toBe('loaded');
     await expect.poll(async () => (await look(page)).settled.props).toBe('loaded');
     await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
+    // One of today's trees stands at every tree spot.
+    await expect.poll(async () => (await street(page)).standInTrees).toBe(treeSpots().length);
     expect((await street(page)).wind).toBeNull();
   });
 

@@ -65,7 +65,11 @@ const LAMP_DARK = '#16181c';
 const ROADS: readonly Road[] = ['front', 'side'];
 
 /** What the street drew last frame, for the dev hook. */
-export interface StreetState { opacity: number; cars: number; people: number; frozen: boolean; t: number; wind: number | null; wheels: number[] }
+export interface StreetState {
+  opacity: number; cars: number; people: number; frozen: boolean; t: number; wind: number | null; wheels: number[];
+  /** How many of today's trees stand in for the look's: 0 unless the look's trees failed. */
+  standInTrees: number;
+}
 
 const NO_WHEELS: number[] = [];
 /**
@@ -365,8 +369,9 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   const statics = useRef<Group>(null);
   const frame = useRef<Frame>({ alpha: 0, t: 0, frozen: false, cars: [], people: [] });
   const live = useRef({ cars: false, people: false });
-  // What the look's trees and cars drew, for the dev hook.
+  // What the look's trees and cars drew, and how many of today's trees stand in, for the dev hook.
   const drawn = useRef<DrawnRef['current']>({ wind: null, wheels: [] });
+  const standInTrees = useRef(0);
   const shown = useRef(1);
   // The base's top is the grass once it has loaded; the look's lamps, trees and cars give way to today's if they fail.
   const [baseLoaded, setBaseLoaded] = useState(false);
@@ -403,7 +408,9 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
     g.visible = alpha > 0;
     if (alpha <= 0) {
       frame.current = { alpha: 0, t, frozen, cars: [], people: [] };
-      stateRef.current = { opacity: 0, cars: 0, people: 0, frozen, t, wind: drawn.current.wind, wheels: wheelsForHook(drawn.current.wheels) };
+      stateRef.current = {
+        opacity: 0, cars: 0, people: 0, frozen, t, wind: drawn.current.wind, wheels: wheelsForHook(drawn.current.wheels), standInTrees: 0,
+      };
       return;
     }
     // Like the plot it replaces, the street sinks with the tower, so the tower stays standing on it.
@@ -424,6 +431,7 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
       t,
       wind: drawn.current.wind,
       wheels: wheelsForHook(drawn.current.wheels),
+      standInTrees: standInTrees.current,
     };
   }, -0.5);
 
@@ -439,7 +447,7 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
           ? <Kind key="today" name="lamps"><Lamps /></Kind>
           : <Kind key="look" name="lamps" warning="The street's lamps failed to load; today's lamps stand in:" onSettle={onLamps}><LookLamps /></Kind>}
         {treesFailed
-          ? <Kind key="today-trees" name="trees"><KenneyTrees /></Kind>
+          ? <Kind key="today-trees" name="trees"><KenneyTrees placed={standInTrees} /></Kind>
           : (
             <Kind key="look-trees" name="trees" warning="The street's trees failed to load; today's trees stand in:" onSettle={onTrees}>
               <LookTrees frame={frame} drawn={drawn} />

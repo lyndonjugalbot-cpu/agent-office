@@ -174,7 +174,7 @@ export function OfficeView() {
   const walkersRef = useRef<readonly Walker[]>([]);
   const reducedRef = useRef(prefersReducedMotion());
   /** What the street drew last frame (Street writes it; the dev hook reads it). */
-  const streetState = useRef<StreetState>({ opacity: 0, cars: 0, people: 0, frozen: false, t: 0, wind: null, wheels: [] });
+  const streetState = useRef<StreetState>({ opacity: 0, cars: 0, people: 0, frozen: false, t: 0, wind: null, wheels: [], standInTrees: 0 });
   /** What the office look has loaded, its storeys and their band glow (the tower writes it). */
   const lookRef = useRef<LookState>(newLookState());
   /** What the last whole frame drew, every pass included (RenderInfo writes it; the dev hook reads it). */

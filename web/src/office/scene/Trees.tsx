@@ -171,9 +171,15 @@ const KENNEY_OF: Record<TreeSpecies, number> = { plane: 0, birch: 0, maple: 0, p
 const KENNEY_SPOTS: readonly (readonly Spot[])[] = KENNEY.map((_, v) =>
   treeSpots().filter((t) => KENNEY_OF[t.species] === v).map((t): Spot => ({ x: t.x, y: t.y, h: standOn(t.x, t.y), yaw: t.yaw })));
 
-export function KenneyTrees(): JSX.Element {
+/** `placed` gets how many trees stand in once they are drawn, for the dev hook, and 0 again when they go. */
+export function KenneyTrees({ placed }: { placed: { current: number } }): JSX.Element {
   const names = KENNEY.filter((n) => STREET_PROPS[n] !== null);
   const models = useGLTF(names.map((n) => STREET_PROPS[n] as string)) as unknown as Model[];
+  const count = names.reduce((n, name) => n + KENNEY_SPOTS[KENNEY.indexOf(name)].length, 0);
+  useEffect(() => {
+    placed.current = count;
+    return () => { placed.current = 0; };
+  }, [placed, count]);
   return <>{names.map((n, i) => <KenneyTree key={n} name={n} model={models[i]} />)}</>;
 }
 
