@@ -179,6 +179,14 @@ describe('buildQueryOptions', () => {
     expect(Object.values(env)).not.toContain('owner');
   });
 
+  it('M7: agentEnv drops those variables whatever their letter case', () => {
+    for (const k of ['Anthropic_Api_Key', 'anthropic_base_url', 'Claude_Code_Oauth_Token', 'ccr_x', 'ClaudeCode', 'ai_agent', 'aws_bearer_token_bedrock'])
+      vi.stubEnv(k, 'owner');
+    const env = agentEnv('/app/claude');
+    expect(Object.values(env)).not.toContain('owner');
+    expect(env.CLAUDE_CONFIG_DIR).toBe('/app/claude');
+  });
+
   it('lists every credential variable it removes', () =>
     expect(OWNER_CREDENTIAL_ENV).toEqual(expect.arrayContaining([
       'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK',

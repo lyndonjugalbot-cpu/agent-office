@@ -60,9 +60,9 @@ const deny = (message: string): PermissionDecision => ({ behavior: 'deny', messa
 
 /**
  * Variables never inherited from the server: all of Claude's own settings, credentials and routing, plus the
- * markers a Claude Code session sets for the processes it starts (CLAUDECODE, AI_AGENT, CCR_*).
+ * markers a Claude Code session sets for the processes it starts (CLAUDECODE, AI_AGENT, CCR_*). Any letter case (M7).
  */
-const OWNER_ENV_PATTERN = /^(ANTHROPIC_|CLAUDE_|CCR_)|^CLAUDECODE$|^AI_AGENT$/;
+const OWNER_ENV_PATTERN = /^(ANTHROPIC_|CLAUDE_|CCR_)|^CLAUDECODE$|^AI_AGENT$/i;
 
 /**
  * The agent process environment: the server's environment without any ANTHROPIC_*, CLAUDE_* or CCR_* variable,
@@ -71,7 +71,7 @@ const OWNER_ENV_PATTERN = /^(ANTHROPIC_|CLAUDE_|CCR_)|^CLAUDECODE$|^AI_AGENT$/;
 export function agentEnv(claudeConfigDir: string): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (!OWNER_ENV_PATTERN.test(k) && !(OWNER_CREDENTIAL_ENV as readonly string[]).includes(k)) env[k] = v;
+    if (!OWNER_ENV_PATTERN.test(k) && !(OWNER_CREDENTIAL_ENV as readonly string[]).includes(k.toUpperCase())) env[k] = v;
   }
   return {
     ...env,
