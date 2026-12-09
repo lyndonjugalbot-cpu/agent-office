@@ -9,20 +9,21 @@ import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
 import {
-  BoxGeometry, Color, Group, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3,
+  BoxGeometry, Color, Group, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3,
   type InstancedMesh, type Material,
 } from 'three';
-import { CAR_FORWARD_YAW, CAR_MODELS, CHARACTERS, LOOK, STREET_PROPS } from '../art';
+import { CHARACTERS, LOOK, STREET_PROPS } from '../art';
 import { FALLBACK_COLOUR } from '../colour';
-import { boxOf, cloneCharacter, prepareModel, useOfficeModels, type CharacterRig, type Model } from '../models';
+import { boxOf, cloneCharacter, useOfficeModels, type CharacterRig, type Model } from '../models';
 import type { LookState } from '../lookState';
 import { prefersReducedMotion } from '../motion';
 import {
-  CAR_LEN, carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, lookProps, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime,
+  carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, lookProps, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime,
   type LightState, type LookPropKind, type Mover, type Road, type StreetProp,
 } from '../street';
 import type { TileRect } from '../tiles';
 import type { Staging } from '../transition';
+import { KenneyCars } from './Cars';
 import { setOpacity } from './Floor';
 import { Kind, type Outcome } from './Kind';
 import {
@@ -41,7 +42,7 @@ const MARKING_Y = 0;
 /** Centre-line dashes: 1 tile long with 1-tile gaps, this wide. */
 const DASH = 1, DASH_GAP = 1, DASH_W = 0.15;
 
-/** Heights once scaled (a figure is 0.9 tall, a storey 3). Cars are scaled so their length is CAR_LEN. */
+/** Heights once scaled (a figure is 0.9 tall, a storey 3). */
 const LAMP_H = 2.2;
 const TRAFFIC_LIGHT_H = 1.8;
 
@@ -284,67 +285,6 @@ function TrafficLightShapes({ lampsAt }: { lampsAt: LampsAt }): JSX.Element {
   );
 }
 
-interface CarSlot { group: Group; shown: number }
-
-/** A pool of one car per slot, each slot's model fixed and its materials its own. Built in an effect (StrictMode-safe). */
-function Cars({ frame, live }: { frame: FrameRef; live: LiveRef }): JSX.Element {
-  const models = useGLTF(CAR_MODELS as string[]) as unknown as Model[];
-  const holder = useRef<Group>(null);
-  const pool = useRef<CarSlot[] | null>(null);
-
-  useEffect(() => {
-    const parent = holder.current;
-    if (!parent) return;
-    const prepared = models.map((m) => {
-      const length = boxOf(m).getSize(new Vector3()).z;
-      return prepareModel(m, length > 0 ? CAR_LEN / length : 1);
-    });
-    const owned: Material[] = [];
-    const slots: CarSlot[] = [];
-    for (const mover of carsAt(0)) {
-      const group = new Group();
-      for (const src of prepared[mover.slot % CAR_MODELS.length].meshes) {
-        const mesh = new Mesh(src.geometry, src.material);
-        mesh.castShadow = true;
-        group.add(mesh);
-      }
-      owned.push(...ownMaterials(group));
-      group.visible = false;
-      parent.add(group);
-      slots[mover.slot] = { group, shown: 1 };
-    }
-    pool.current = slots;
-    live.current.cars = true;
-    return () => {
-      live.current.cars = false;
-      pool.current = null;
-      for (const s of slots) s.group.removeFromParent();
-      owned.forEach((m) => m.dispose());
-      prepared.forEach((p) => p.meshes.forEach((m) => m.geometry.dispose()));
-    };
-  }, [models, live]);
-
-  useFrame(() => {
-    const f = frame.current, slots = pool.current;
-    if (f.alpha <= 0 || !slots) return;
-    for (const m of f.cars) {
-      const s = slots[m.slot];
-      if (!s) continue;
-      const a = m.opacity * f.alpha;
-      s.group.visible = a > 0;
-      if (a <= 0) continue;
-      s.group.position.set(m.x, ROAD_Y, m.y);
-      s.group.rotation.y = m.heading + CAR_FORWARD_YAW; // every model checked to face +z, the truck included
-      if (a !== s.shown) {
-        setOpacity(s.group, a);
-        s.shown = a;
-      }
-    }
-  });
-
-  return <group ref={holder} />;
-}
-
 interface Person { rig: CharacterRig; owned: Material[]; shown: number }
 /** How far apart the people's walk cycles start, in seconds, so they don't step in time. */
 const STEP_STAGGER = 0.37;
@@ -493,7 +433,7 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
           )}
         <Kind name="traffic lights"><TrafficLights frame={frame} /></Kind>
       </group>
-      <Kind name="cars"><Cars frame={frame} live={live} /></Kind>
+      <Kind name="cars"><KenneyCars frame={frame} live={live} /></Kind>
       <Kind name="people"><People frame={frame} live={live} /></Kind>
     </group>
   );
