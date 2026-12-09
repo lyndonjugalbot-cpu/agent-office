@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BUDGET_MAX_USD, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_MODEL, MODELS, TASK_STATUSES } from './constants.js';
+import { BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_MODEL, MODELS, TASK_STATUSES } from './constants.js';
 
 const ModelSchema = z.enum(MODELS);
 const TaskStatusSchema = z.enum(TASK_STATUSES);
@@ -189,3 +189,12 @@ export const SettingsPutBody = z.object({
   concurrency: z.number().int().min(CONCURRENCY_MIN).max(CONCURRENCY_MAX).optional(),
 });
 export type SettingsPutBody = z.infer<typeof SettingsPutBody>;
+
+export const ClaudeStatus = z.object({
+  state: z.enum(CLAUDE_STATES),
+  email: z.string().nullable(),
+  plan: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  checkedAt: z.string().nullable(),
+});
+export type ClaudeStatus = z.infer<typeof ClaudeStatus>;

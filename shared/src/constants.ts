@@ -32,3 +32,7 @@ export const ROOMS_PER_ROW = 2;
 export const DONE_TICK_MS = 10_000;
 export const CAMERA_FLY_MS = 600;
 export const ACTIVITY_PAGE = 500;
+
+/** The state of the app's own Claude sign-in. */
+export const CLAUDE_STATES = ['signed_in', 'signed_out', 'wrong_method', 'unavailable'] as const;
+export type ClaudeState = (typeof CLAUDE_STATES)[number];
