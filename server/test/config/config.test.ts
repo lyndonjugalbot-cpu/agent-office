@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appPaths, blockedRoots, ensureAppDirs } from '../../src/config/paths.js';
-import { readApiKey, writeApiKey } from '../../src/config/api-key.js';
+import { REMOVED_KEY_LOG, removeStoredApiKey } from '../../src/config/config-file.js';
 
 let tmp: string;
 const savedHome = process.env.AGENT_OFFICE_HOME;
@@ -55,36 +55,34 @@ describe('blockedRoots (R31)', () => {
   });
 });
 
-describe('api key', () => {
-  it('writeApiKey is 0600 and round-trips', () => {
+describe('removeStoredApiKey', () => {
+  it('removes the key, keeps the rest, and the file is 0600', () => {
     const p = appPaths(tmp);
     ensureAppDirs(p);
-    writeApiKey(p, 'k');
+    writeFileSync(p.config, '{"apiKey":"k","other":1}');
+    chmodSync(p.config, 0o644);
+    expect(removeStoredApiKey(p)).toBe(true);
+    expect(JSON.parse(readFileSync(p.config, 'utf8'))).toEqual({ other: 1 });
     expect(statSync(p.config).mode & 0o777).toBe(0o600);
-    expect(readApiKey(p)).toBe('k');
-    expect(JSON.parse(readFileSync(p.config, 'utf8'))).toEqual({ apiKey: 'k' });
   });
-  it('overwrites an existing wide-open file with 0600', () => {
+  it('returns false and leaves the file alone when there is no key', () => {
     const p = appPaths(tmp);
     ensureAppDirs(p);
     writeFileSync(p.config, '{}');
-    chmodSync(p.config, 0o644);
-    writeApiKey(p, 'k2');
-    expect(statSync(p.config).mode & 0o777).toBe(0o600);
-    expect(readApiKey(p)).toBe('k2');
+    expect(removeStoredApiKey(p)).toBe(false);
+    expect(readFileSync(p.config, 'utf8')).toBe('{}');
   });
-  it('writeApiKey creates missing dirs', () => {
-    const p = appPaths(tmp);
-    writeApiKey(p, 'k');
-    expect(readApiKey(p)).toBe('k');
+  it('returns false for a missing file', () => {
+    expect(removeStoredApiKey(appPaths(tmp))).toBe(false);
   });
-  it('is null when missing', () => {
-    expect(readApiKey(appPaths(tmp))).toBeNull();
-  });
-  it.each(['not json', '{}', '{"apiKey":""}', '{"apiKey":5}', 'null', '[]'])('is null for malformed content %s', (c) => {
+  it('leaves a file that is not JSON unchanged (P22)', () => {
     const p = appPaths(tmp);
     ensureAppDirs(p);
-    writeFileSync(p.config, c);
-    expect(readApiKey(p)).toBeNull();
+    writeFileSync(p.config, 'not json');
+    expect(removeStoredApiKey(p)).toBe(false);
+    expect(readFileSync(p.config, 'utf8')).toBe('not json');
+  });
+  it('has the log line', () => {
+    expect(REMOVED_KEY_LOG).toBe('Removed the stored API key: Agent Office now runs on your Claude subscription.');
   });
 });

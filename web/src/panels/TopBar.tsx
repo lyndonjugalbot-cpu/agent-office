@@ -1,8 +1,9 @@
 import { ACTIVE_STATUSES } from '@agent-office/shared';
 import { Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
 import { useOffice } from '../state/store';
+import { planPill } from './planPill';
 
-/** Project selector, working count, pending approvals, today's spend and the navigation buttons. */
+/** Project selector, working count, pending approvals, the plan pill and the navigation buttons. */
 export function TopBar() {
   const snapshot = useOffice((s) => s.snapshot)!;
   const selectedProjectId = useOffice((s) => s.selectedProjectId);
@@ -14,6 +15,7 @@ export function TopBar() {
   const base = 'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm backdrop-blur-md';
   const pill = `${base} border-line bg-surface`;
   const btn = `${pill} hover:border-accent`;
+  const plan = planPill(snapshot.planUsage, snapshot.settings.claude, new Date());
   const icon = { size: 16, 'aria-hidden': true } as const;
 
   return (
@@ -50,7 +52,16 @@ export function TopBar() {
       <button data-testid="topbar-approvals" title="Pending approvals" aria-label={`⚑ ${snapshot.approvals.length}`} className={btn} onClick={() => setScreen('approvals')}>
         <Flag {...icon} /> {snapshot.approvals.length}
       </button>
-      <span data-testid="topbar-spend" className="rounded-full bg-money-bg px-3 py-1.5 text-sm font-medium text-money">${snapshot.todaySpendUsd.toFixed(2)}</span>
+      <button
+        data-testid="topbar-plan"
+        data-tone={plan.tone}
+        aria-label={plan.name}
+        title={plan.title}
+        className={plan.tone === 'accent' ? `${base} border-accent bg-accent-strong text-white` : btn}
+        onClick={() => setScreen('settings')}
+      >
+        {plan.text}
+      </button>
       <span className="flex-1" />
       <button data-testid="open-projects" className={btn} onClick={() => setScreen('projects')}><Folder {...icon} />Projects</button>
       <button data-testid="open-hiring" className={btn} onClick={() => setScreen('hiring')}><UserPlus {...icon} />Hire</button>

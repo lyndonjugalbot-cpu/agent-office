@@ -1,6 +1,6 @@
 import { DONE_TICK_MS, type Task } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { agentVisual, nextTickExpiry } from '../src/office/visual';
+import { agentVisual, isSeated, nextTickExpiry, type AgentVisual } from '../src/office/visual';
 
 const T0 = Date.parse('2026-01-01T00:00:00Z');
 const iso = (ms: number): string => new Date(T0 + ms).toISOString();
@@ -66,4 +66,11 @@ describe('nextTickExpiry', () => {
     const tasks = [task(1, 'done', { finishedAt: iso(3000) }), task(2, 'done', { finishedAt: iso(1000), agentId: 2 })];
     expect(nextTickExpiry(tasks, T0 + 2000)).toBe(T0 + 1000 + DONE_TICK_MS);
   });
+});
+
+describe('isSeated', () => {
+  const v = (status: AgentVisual['status'], alert = false): AgentVisual => ({ status, action: null, alert, tick: false });
+  it.each(['waiting_for_plan', 'queued', 'working', 'waiting_for_you'] as const)('%s is seated', (s) => expect(isSeated(v(s))).toBe(true));
+  it('an alert is seated', () => expect(isSeated(v('failed', true))).toBe(true));
+  it.each(['idle', 'done'] as const)('%s is not seated', (s) => expect(isSeated(v(s))).toBe(false));
 });

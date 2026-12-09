@@ -5,8 +5,9 @@ import { initialState, reduce, type OfficeState } from '../src/state/reduce';
 
 const base: StateSnapshot = {
   team: [], departments: [], divisions: [], projects: [], tasks: [], approvals: [],
-  settings: { apiKeySet: true, defaultBudgetUsd: 5, concurrency: 3 }, todaySpendUsd: 0,
+  settings: { defaultBudgetUsd: 5, concurrency: 3, claude: { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: null, held: null } }, todaySpendUsd: 0,
   roster: { available: true, error: null, updatedAt: null },
+  planUsage: { windows: {}, limitedUntil: null, updatedAt: null },
 };
 const approval: Approval = {
   id: 1, taskId: 1, toolName: 'Bash', input: {}, summary: 's', rule: 1, status: 'pending', note: null,

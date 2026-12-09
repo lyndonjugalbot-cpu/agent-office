@@ -7,6 +7,7 @@ import type {
   query,
   SDKAssistantMessage,
   SDKMessage,
+  SDKRateLimitInfo,
 } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AbortError } from '../../src/errors.js';
@@ -19,7 +20,6 @@ import {
   EngineNotVerifiedError,
   mapSdkMessage,
   PRE_TOOL_USE_TIMEOUT_MESSAGE,
-  NO_API_KEY_MESSAGE,
   OWNER_CREDENTIAL_ENV,
 } from '../../src/runner/claude-engine.js';
 import type { EngineMessage, EnginePermissions, EngineRunParams, PermissionDecision } from '../../src/runner/engine.js';
@@ -33,7 +33,7 @@ const UUID_ = '00000000-0000-4000-8000-000000000000' as const;
 
 const assistantUsage = {} as SDKAssistantMessage['message']['usage']; // not read by mapSdkMessage
 const initMsg = {
-  type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', claude_code_version: '0.0.0', cwd: '/proj',
+  type: 'system', subtype: 'init', apiKeySource: 'none', claude_code_version: '0.0.0', cwd: '/proj',
   tools: ['Read', 'Write', 'Bash'], mcp_servers: [], model: 'claude-haiku-5-5', permissionMode: 'default',
   slash_commands: [], output_style: 'default', skills: [], plugins: [], uuid: UUID_, session_id: SESSION,
 } satisfies SDKMessage;
@@ -60,6 +60,8 @@ const resultMsg = {
   permission_denials: [], uuid: UUID_, session_id: SESSION,
 } satisfies SDKMessage;
 const fixtureMessages: SDKMessage[] = [initMsg, assistantMsg, userMsg, resultMsg];
+const rateLimitEvent = (info: SDKRateLimitInfo) =>
+  ({ type: 'rate_limit_event', rate_limit_info: info, uuid: UUID_, session_id: SESSION }) satisfies SDKMessage;
 
 // ---- shared params ----
 
@@ -78,7 +80,7 @@ beforeEach(() => {
   };
   params = {
     prompt: 'go', cwd: '/proj', systemPromptAppend: 'You are Vid.', model: 'claude-haiku-5-5', budgetUsd: 2.5,
-    apiKey: 'sk-ant-test-key', permissions: perms as unknown as EnginePermissions, abortSignal: runAc.signal,
+    permissions: perms as unknown as EnginePermissions, abortSignal: runAc.signal,
   };
   deps = { findings, claudeConfigDir: '/app/.agent-office/claude', abortController: new AbortController(), blockedRoots: ROOTS };
 });
@@ -135,7 +137,6 @@ describe('buildQueryOptions', () => {
     }));
 
   it("never passes the owner's own Claude credentials or routing", () => {
-    vi.stubEnv('ANTHROPIC_API_KEY', 'owner-key');
     vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'owner-token');
     vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'owner-oauth');
     vi.stubEnv('ANTHROPIC_BASE_URL', 'https://proxy.example');
@@ -148,9 +149,7 @@ describe('buildQueryOptions', () => {
       'CLAUDE_CODE_USE_VERTEX', 'AWS_BEARER_TOKEN_BEDROCK']) {
       expect(Object.keys(env)).not.toContain(k);
     }
-    expect(env.ANTHROPIC_API_KEY).toBe(params.apiKey);
     expect(env.CLAUDE_CONFIG_DIR).toBe(deps.claudeConfigDir);
-    expect(Object.values(env)).not.toContain('owner-key');
     expect(process.env.ANTHROPIC_AUTH_TOKEN).toBe('owner-token'); // the server's own env is untouched
   });
 
@@ -159,7 +158,7 @@ describe('buildQueryOptions', () => {
       'ANTHROPIC_VERTEX_BASE_URL', 'CLAUDECODE', 'AI_AGENT', 'CCR_X']) vi.stubEnv(k, 'owner');
     const env = buildQueryOptions(params, deps).env!;
     expect(Object.keys(env).filter((k) => /^(ANTHROPIC_|CLAUDE_)/.test(k)).sort()).toEqual([
-      'ANTHROPIC_API_KEY', 'CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+      'CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
       'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', 'CLAUDE_CONFIG_DIR',
     ]);
     expect(Object.values(env)).not.toContain('owner');
@@ -167,16 +166,32 @@ describe('buildQueryOptions', () => {
   });
 
   it('agentEnv is the env buildQueryOptions passes', () =>
-    expect(buildQueryOptions(params, deps).env).toEqual(agentEnv(params.apiKey!, deps.claudeConfigDir)));
+    expect(buildQueryOptions(params, deps).env).toEqual(agentEnv(deps.claudeConfigDir)));
+
+  it('agentEnv never passes on a credential or a provider switch (§10.1)', () => {
+    for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK',
+      'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'ANTHROPIC_ANYTHING', 'CLAUDE_ANYTHING']) vi.stubEnv(k, 'owner');
+    const env = agentEnv('/app/claude');
+    expect(Object.fromEntries(Object.entries(env).filter(([k]) => /^(ANTHROPIC_|CLAUDE_)/.test(k)))).toEqual({
+      CLAUDE_CONFIG_DIR: '/app/claude', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+      CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
+    });
+    expect(Object.values(env)).not.toContain('owner');
+  });
+
+  it('M7: agentEnv drops those variables whatever their letter case', () => {
+    for (const k of ['Anthropic_Api_Key', 'anthropic_base_url', 'Claude_Code_Oauth_Token', 'ccr_x', 'ClaudeCode', 'ai_agent', 'aws_bearer_token_bedrock'])
+      vi.stubEnv(k, 'owner');
+    const env = agentEnv('/app/claude');
+    expect(Object.values(env)).not.toContain('owner');
+    expect(env.CLAUDE_CONFIG_DIR).toBe('/app/claude');
+  });
 
   it('lists every credential variable it removes', () =>
     expect(OWNER_CREDENTIAL_ENV).toEqual(expect.arrayContaining([
       'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK',
       'CLAUDE_CODE_USE_VERTEX', 'AWS_BEARER_TOKEN_BEDROCK', 'CLAUDE_CONFIG_DIR',
     ])));
-
-  it('refuses to build options without an API key', () =>
-    expect(() => buildQueryOptions({ ...params, apiKey: null }, deps)).toThrow(NO_API_KEY_MESSAGE));
 
   it('sets a blocking PreToolUse hook with the spike timeout', () => {
     const o = buildQueryOptions(params, { ...deps, findings: { ...findings, preToolUseTimeoutS: 120 } });
@@ -389,12 +404,36 @@ describe('mapSdkMessage', () => {
 
   it('maps every field', () =>
     expect(fixtureMessages.flatMap(mapSdkMessage)).toEqual([
-      { kind: 'session', sessionId: SESSION },
+      { kind: 'session', sessionId: SESSION, apiKeySource: 'none' },
       { kind: 'text', text: 'I will write the file.' },
       { kind: 'tool_use', id: 'toolu_1', toolName: 'Write', input: { file_path: 'hello.txt', content: 'hi' } },
       { kind: 'tool_result', toolUseId: 'toolu_1', isError: false, content: 'File created' },
       { kind: 'result', subtype: 'success', costUsd: 0.0421, numTurns: 3, durationMs: 1234, isError: false },
     ] satisfies EngineMessage[]));
+
+  it('an init message gives the session with its apiKeySource, whatever it is', () => {
+    expect(mapSdkMessage(initMsg)).toEqual([{ kind: 'session', sessionId: SESSION, apiKeySource: 'none' }]);
+    expect(mapSdkMessage({ ...initMsg, apiKeySource: 'ANTHROPIC_API_KEY' as const })).toEqual([
+      { kind: 'session', sessionId: SESSION, apiKeySource: 'ANTHROPIC_API_KEY' },
+    ]);
+  });
+
+  it('maps a rate_limit_event, passing utilization on as a fraction', () =>
+    expect(mapSdkMessage(rateLimitEvent({
+      status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.42, resetsAt: 1765300000, isUsingOverage: false,
+    }))).toEqual([
+      { kind: 'rate_limit', status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.42, resetsAt: 1765300000, overage: false },
+    ] satisfies EngineMessage[]));
+
+  it('either overage flag gives overage: true', () => {
+    expect(mapSdkMessage(rateLimitEvent({ status: 'allowed', rateLimitType: 'five_hour', overageInUse: true }))[0]).toMatchObject({ overage: true });
+    expect(mapSdkMessage(rateLimitEvent({ status: 'allowed', rateLimitType: 'five_hour', isUsingOverage: true }))[0]).toMatchObject({ overage: true });
+  });
+
+  it('missing optional rate limit fields give null', () =>
+    expect(mapSdkMessage(rateLimitEvent({ status: 'rejected' }))).toEqual([
+      { kind: 'rate_limit', status: 'rejected', rateLimitType: null, utilization: null, resetsAt: null, overage: false },
+    ]));
 
   it('joins text blocks of an array tool result and keeps is_error', () => {
     const m = {
@@ -483,12 +522,6 @@ describe('ClaudeAgentEngine', () => {
     expect(q.calls).toHaveLength(0);
   });
 
-  it('refuses to run without an API key, before calling the SDK', async () => {
-    const q = fakeQuery(async function* () {});
-    const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
-    await expect(collect(e.run({ ...params, apiKey: null }))).rejects.toThrow(NO_API_KEY_MESSAGE);
-    expect(q.calls).toHaveLength(0);
-  });
 
   it('runs the query with the built options and yields mapped messages', async () => {
     const q = fakeQuery(async function* () {
@@ -510,7 +543,7 @@ describe('ClaudeAgentEngine', () => {
     });
     const e = new ClaudeAgentEngine({ findings, claudeConfigDir: deps.claudeConfigDir, blockedRoots: ROOTS, queryFn: q.fn });
     const it = e.run(params)[Symbol.asyncIterator]();
-    expect((await it.next()).value).toEqual({ kind: 'session', sessionId: SESSION });
+    expect((await it.next()).value).toEqual({ kind: 'session', sessionId: SESSION, apiKeySource: 'none' });
     const next = it.next();
     runAc.abort();
     await expect(next).rejects.toThrow(AbortError);

@@ -44,6 +44,7 @@ describe('floorWindows', () => {
     expect(floorWindows([1, 2, 3], tasks, {}, now)).toBe('alert');
     expect(floorWindows([1, 2, 3], tasks, { [failed.id]: failed.finishedAt! }, now)).toBe('waiting');
   });
+  it('counts waiting for the plan as idle (P17)', () => expect(floorWindows([1], [task(1, 1, 'waiting_for_plan')], {}, now)).toBe('idle'));
   it('counts queued as working', () => expect(floorWindows([1], [task(1, 1, 'queued')], {}, now)).toBe('working'));
 });
 

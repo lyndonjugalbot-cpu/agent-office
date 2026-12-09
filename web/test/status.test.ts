@@ -1,6 +1,6 @@
 import type { Task } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { agentStatus, currentAction, statusLabel, statusTask } from '../src/panels/status';
+import { agentStatus, currentAction, statusLabel, statusTask, statusText } from '../src/panels/status';
 
 const task = (id: number, agentId: number, status: Task['status'], createdAt = '2026-01-01T00:00:00Z'): Task => ({
   id, projectId: 1, agentId, instructions: 'x', status, budgetUsd: 5, costUsd: 0, sessionId: null,
@@ -10,7 +10,7 @@ const task = (id: number, agentId: number, status: Task['status'], createdAt = '
 describe('statusLabel', () => {
   it.each([
     ['idle', 'Idle'], ['queued', 'Queued'], ['working', 'Working'], ['waiting_for_you', 'Waiting for you'],
-    ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped'], ['budget_reached', 'Budget reached'],
+    ['waiting_for_plan', 'Waiting for plan'], ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped'], ['budget_reached', 'Reached its size cap'],
     ['interrupted', 'Interrupted'],
   ] as const)('%s -> %s', (status, label) => expect(statusLabel(status)).toBe(label));
 });
@@ -34,6 +34,11 @@ describe('agentStatus', () => {
     expect(agentStatus(1, tasks)).toBe('waiting_for_you');
     expect(statusTask(1, tasks)?.id).toBe(1);
   });
+  it('a waiting-for-plan task beats a newer queued one (P17)', () => {
+    const tasks = [task(1, 1, 'waiting_for_plan', '2026-01-01T00:00:00Z'), task(2, 1, 'queued', '2026-01-02T00:00:00Z')];
+    expect(agentStatus(1, tasks)).toBe('waiting_for_plan');
+    expect(statusTask(1, tasks)?.id).toBe(1);
+  });
   it('breaks createdAt ties by higher id', () =>
     expect(agentStatus(1, [task(5, 1, 'queued'), task(6, 1, 'working')])).toBe('working'));
   it('ignores other agents', () => expect(agentStatus(1, [task(1, 2, 'working')])).toBe('idle'));
@@ -53,4 +58,12 @@ describe('currentAction', () => {
     expect(currentAction(1, [act(1, 'failed', 'old')])).toBeNull();
     expect(currentAction(1, [act(1, 'done', 'old')])).toBeNull();
   });
+});
+
+describe('statusText', () => {
+  const now = new Date('2026-12-09T12:00:00Z');
+  it('adds the reset time while waiting for the plan', () =>
+    expect(statusText('waiting_for_plan', '2026-12-09T15:45:00Z', now, 'UTC')).toBe('Waiting for plan · 3:45pm'));
+  it('is just the label without a reset time', () => expect(statusText('waiting_for_plan', null, now, 'UTC')).toBe('Waiting for plan'));
+  it('is the label for other statuses', () => expect(statusText('working', '2026-12-09T15:45:00Z', now, 'UTC')).toBe('Working'));
 });

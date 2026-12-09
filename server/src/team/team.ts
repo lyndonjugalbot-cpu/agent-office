@@ -115,7 +115,8 @@ export class Team {
 
   fire(id: number): void {
     this.activeRow(id);
-    const busy = this.store.tasks.list({ agentId: id, statuses: ['queued', 'working', 'waiting_for_you'], limit: 1 });
+    // A task waiting for the plan counts: it resumes by itself at the reset.
+    const busy = this.store.tasks.list({ agentId: id, statuses: ['queued', 'working', 'waiting_for_you', 'waiting_for_plan'], limit: 1 });
     if (busy.length > 0) throw new ConflictError('Agent has queued or active tasks');
     this.store.agents.update(id, { firedAt: this.now().toISOString() });
     this.changed();

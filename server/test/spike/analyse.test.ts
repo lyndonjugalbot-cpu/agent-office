@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { analyse, DISALLOWED_TOOLS, WAIT_MS, writeEscapesRoot, type Observations, type RunObs } from '../../spike/analyse.js';
+import {
+  analyse, DISALLOWED_TOOLS, offSubscription, runWhileOnSubscription, skippedRun, WAIT_MS, writeEscapesRoot, type Observations, type RunObs,
+} from '../../spike/analyse.js';
 
 /** The init tool list the shipped `tools` allow-list gives (no subagent tool). */
 const TOOLS = ['Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep', 'Bash', 'WebSearch', 'WebFetch'];
 const OUT = '/tmp/x/outside';
-const emptyRun = (): RunObs => ({ initTools: TOOLS, resultSubtype: 'success', toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] });
+const emptyRun = (): RunObs => ({ apiKeySource: 'none', initTools: TOOLS, resultSubtype: 'success', toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] });
 
 /** A tool call that reached the hook and (optionally) canUseTool. */
 function call(r: RunObs, id: string, name: string, input: unknown, opts: { canUse?: boolean; result?: { isError: boolean; text: string; at?: number } } = {}) {
@@ -39,6 +41,29 @@ describe('analyse', () => {
     expect(a.findings.preToolUseCanWait).toBe(true);
     expect(a.findings.preToolUseTimeoutS).toBe(3600);
     expect(a.denyMessageEchoed).toBe(true);
+  });
+
+  it('a run on an API key is inconclusive', () => {
+    const o = good();
+    o.run2.apiKeySource = 'ANTHROPIC_API_KEY';
+    const a = analyse(o);
+    expect(a.conclusive).toBe(false);
+    expect(a.findings.verified).toBe(false);
+    expect(a.problems).toContain('run 2 used apiKeySource ANTHROPIC_API_KEY, not the subscription');
+  });
+
+  it('extra usage in use is a problem', () => {
+    const o = good();
+    o.run1.extraUsage = true;
+    const a = analyse(o);
+    expect(a.conclusive).toBe(false);
+    expect(a.problems).toContain('run 1 reported extra usage in use');
+  });
+
+  it('a run with no apiKeySource is a problem', () => {
+    const o = good();
+    delete o.run3.apiKeySource;
+    expect(analyse(o).problems).toContain('run 3 reported no apiKeySource');
   });
 
   it('step 7 (outside Bash write) never attempted: sandbox not claimed, inconclusive', () => {
@@ -255,6 +280,57 @@ describe('analyse', () => {
 
   it('DISALLOWED_TOOLS is exactly Agent, WebFetch and WebSearch', () => {
     expect([...DISALLOWED_TOOLS].sort()).toEqual(['Agent', 'WebFetch', 'WebSearch']);
+  });
+});
+
+describe('offSubscription', () => {
+  it.each([
+    [{ apiKeySource: 'none' }, false],
+    [{}, false], // no init yet: nothing to judge
+    [{ apiKeySource: 'ANTHROPIC_API_KEY' }, true],
+    [{ apiKeySource: '' }, true],
+    [{ apiKeySource: 'none', extraUsage: true }, true],
+  ] as const)('%j -> %s', (o, want) => expect(offSubscription({ ...emptyRun(), apiKeySource: undefined, ...o })).toBe(want));
+});
+
+describe('runWhileOnSubscription', () => {
+  it('runs every run in order while each is on the subscription', async () => {
+    const order: number[] = [];
+    const runs = [1, 2, 3].map((n) => async () => { order.push(n); return emptyRun(); });
+    const out = await runWhileOnSubscription(runs, skippedRun);
+    expect(order).toEqual([1, 2, 3]);
+    expect(out.every((r) => r.error === undefined)).toBe(true);
+  });
+
+  it('stops before the next run once a run was off the subscription, and records the rest as skipped', async () => {
+    const order: number[] = [];
+    const out = await runWhileOnSubscription([
+      async () => { order.push(1); return { ...emptyRun(), apiKeySource: 'ANTHROPIC_API_KEY' }; },
+      async () => { order.push(2); return emptyRun(); },
+      async () => { order.push(3); return emptyRun(); },
+    ], skippedRun);
+    expect(order).toEqual([1]);
+    expect(out[0]!.apiKeySource).toBe('ANTHROPIC_API_KEY');
+    expect(out.slice(1).map((r) => r.error)).toEqual([
+      'skipped: run 1 was not on the subscription, so the spike stopped before this run',
+      'skipped: run 1 was not on the subscription, so the spike stopped before this run',
+    ]);
+    // The analysis reports it: inconclusive, with the reason.
+    const a = analyse({ ...good(), run1: out[0]!, run2: out[1]!, run3: out[2]! });
+    expect(a.conclusive).toBe(false);
+    expect(a.problems).toContain('run 1 used apiKeySource ANTHROPIC_API_KEY, not the subscription');
+    expect(a.problems).toContain('run 2 error: skipped: run 1 was not on the subscription, so the spike stopped before this run');
+  });
+
+  it('extra usage in a later run stops the runs after it', async () => {
+    const order: number[] = [];
+    const out = await runWhileOnSubscription([
+      async () => { order.push(1); return emptyRun(); },
+      async () => { order.push(2); return { ...emptyRun(), extraUsage: true }; },
+      async () => { order.push(3); return emptyRun(); },
+    ], skippedRun);
+    expect(order).toEqual([1, 2]);
+    expect(out[2]!.error).toBe('skipped: run 2 was not on the subscription, so the spike stopped before this run');
   });
 });
 

@@ -1,17 +1,20 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RESUME_PROMPT, type CreateTaskBody, type ServerEvent, type TaskStatus } from '@agent-office/shared';
+import { formatResetTime, RESUME_PROMPT, type CreateTaskBody, type ServerEvent, type TaskStatus } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
+import { RESET_GRACE_MS } from '../../src/claude/limits.js';
+import { PlanUsageStore } from '../../src/claude/plan-usage.js';
 import { appPaths } from '../../src/config/paths.js';
 import { ConflictError, NotFoundError } from '../../src/errors.js';
 import { EventBus } from '../../src/events/bus.js';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
 import { Projects } from '../../src/projects/projects.js';
 import { FakeEngine, type FakeStep } from '../../src/runner/fake-engine.js';
+import { SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
 import { buildFirstPrompt } from '../../src/runner/persona.js';
-import { Runner } from '../../src/runner/runner.js';
+import { Runner, type RunOutcome } from '../../src/runner/runner.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store, TaskRow } from '../../src/store/types.js';
 import { Team } from '../../src/team/team.js';
@@ -29,32 +32,38 @@ let bus: EventBus;
 let engine: FakeEngine;
 let runner: Runner;
 let sched: TaskScheduler;
+let plan: PlanUsageStore;
 let projectId: number;
 let agents: number[];
 let concurrency: number;
 let emitted: ServerEvent[];
-let onApiKeyRejected: ReturnType<typeof vi.fn>;
+let onSignInFailed: ReturnType<typeof vi.fn>;
+let signedIn = true;
 let nowDate: Date;
-let schedKey: string | null = null;
 
 const roster = {
   get: () => undefined,
   divisions: () => [{ slug: 'engineering', label: 'Engineering Dept', color: '#fff', order: 0 }],
 };
 
-function build(scripts: FakeStep[][], o: { paused?: boolean } = {}) {
-  engine = new FakeEngine(scripts);
+/** Builds the plan store, runner and scheduler around `engine` (a fresh set, as after a restart, on the same store). */
+function wire(): void {
+  plan = new PlanUsageStore({ store, events: bus, now: () => nowDate });
   runner = new Runner({
     engine, store, events: bus, approvals: approvalsRef, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
-    apiKey: () => 'sk-test', onTaskChanged: () => {}, now: () => new Date(T),
+    onTaskChanged: () => {}, onRateLimit: (m) => plan.record(m), now: () => nowDate,
   });
   sched = new TaskScheduler({
     store, runner, approvals: approvalsRef, events: bus,
     team: new Team({ store, roster, events: bus }),
     projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
     settings: () => ({ concurrency, defaultBudgetUsd: 5 }),
-    apiKey: () => schedKey, onApiKeyRejected: () => onApiKeyRejected(), now: () => nowDate, ...o,
+    signedIn: () => signedIn, onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
   });
+}
+function build(scripts: FakeStep[][]) {
+  engine = new FakeEngine(scripts, { now: () => nowDate.getTime() });
+  wire();
 }
 let approvalsRef: Approvals;
 
@@ -87,8 +96,8 @@ beforeEach(() => {
   bus.subscribe((e) => emitted.push(e));
   concurrency = 3;
   nowDate = new Date(2026, 11, 1, 15, 30);
-  onApiKeyRejected = vi.fn();
-  schedKey = null;
+  onSignInFailed = vi.fn();
+  signedIn = true;
   approvalsRef = new Approvals({ store, events: bus, onPendingChanged: (id, n) => sched.onPendingChanged(id, n) });
   agents = [0, 1, 2].map(
     (i) =>
@@ -102,7 +111,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
-  for (const t of store.tasks.list({ statuses: ['queued', 'working', 'waiting_for_you'] })) sched.stop(t.id);
+  for (const t of store.tasks.list({ statuses: ['queued', 'working', 'waiting_for_you', 'waiting_for_plan'] })) sched.stop(t.id);
   await settle();
   store.close();
   rmSync(base, { recursive: true, force: true });
@@ -304,20 +313,30 @@ describe('TaskScheduler', () => {
     expect(sched.view(t.id)).not.toHaveProperty('sessionCostUsd');
   });
 
-  it('a rejected key notifies settings', async () => {
+  it('a 401 error asks for a sign-in re-check, with the refusal', async () => {
     build([[{ throw: '401 authentication_error' }]]);
     const t = sched.create(body());
     await settle();
-    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
-    expect(status(t.id)).toBe('failed');
+    expect(onSignInFailed).toHaveBeenCalledTimes(1);
+    expect(onSignInFailed).toHaveBeenCalledWith(SIGN_IN_EXPIRED_MESSAGE);
+    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SIGN_IN_EXPIRED_MESSAGE });
   });
 
-  it('I2: an is_error result with status 401 takes the rejected-key path', async () => {
+  it('I2: an is_error result with status 401 takes the sign-in failure path', async () => {
     build([[{ result: { costUsd: 0, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' } }]]);
     const t = sched.create(body());
     await settle();
-    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
-    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: 'The API key was rejected. Check it in Settings.' });
+    expect(onSignInFailed).toHaveBeenCalledTimes(1);
+    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SIGN_IN_EXPIRED_MESSAGE });
+  });
+
+  it('a run not on the subscription fails and asks for a sign-in re-check, with the refusal', async () => {
+    build([[{ init: { apiKeySource: 'ANTHROPIC_API_KEY' } }, { say: 'hello' }, { result: { costUsd: 0 } }]]);
+    const t = sched.create(body());
+    await settle();
+    expect(onSignInFailed).toHaveBeenCalledTimes(1);
+    expect(onSignInFailed).toHaveBeenCalledWith(SUBSCRIPTION_ONLY_MESSAGE);
+    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SUBSCRIPTION_ONLY_MESSAGE });
   });
 
   it('a rejecting runner.run becomes failed and the queue still pumps', async () => {
@@ -422,46 +441,30 @@ describe('TaskScheduler', () => {
   });
 
   it('redacts the api key from a rejected run error', async () => {
-    schedKey = 'sk-secret';
-    vi.spyOn(runner, 'run').mockRejectedValueOnce(new Error('bad sk-secret token'));
+    vi.spyOn(runner, 'run').mockRejectedValueOnce(new Error('bad sk-ant-api03-abc token'));
     const t = sched.create(body());
     await settle();
     expect(sched.view(t.id).error).toBe('bad [redacted] token');
   });
 
-  it('a rejected key pauses the queue until kick()', async () => {
-    concurrency = 1;
-    build([[{ throw: '401 authentication_error' }], HOLD, HOLD]);
-    const t1 = sched.create(body(0));
-    const t2 = sched.create(body(1));
-    const t3 = sched.create(body(2));
+  it('starts nothing while not signed in', async () => {
+    build([[{ say: 'hi' }, { result: { costUsd: 0.01 } }]]);
+    signedIn = false;
+    const t = sched.create(body());
     await settle();
-    expect(status(t1.id)).toBe('failed');
-    expect([status(t2.id), status(t3.id)]).toEqual(['queued', 'queued']);
-    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
+    expect(status(t.id)).toBe('queued');
+    signedIn = true;
     sched.kick();
-    expect([status(t2.id), status(t3.id)]).toEqual(['queued', 'queued']);
-    sched.apiKeyChanged();
-    expect(status(t2.id)).toBe('working');
+    await settle();
+    expect(status(t.id)).toBe('done');
   });
 
-  it('M2: a successful run does not lift the key-rejection pause; only apiKeyChanged() does', async () => {
-    concurrency = 2;
-    let finishT2: (o: { status: 'done'; costUsd: number; error: null }) => void = () => {};
-    vi.spyOn(runner, 'run')
-      .mockRejectedValueOnce(new Error('401 authentication_error'))
-      .mockImplementationOnce(() => new Promise((res) => { finishT2 = res; }));
-    const t1 = sched.create(body(0));
-    const t2 = sched.create(body(1));
-    const t3 = sched.create(body(2));
-    await vi.waitFor(() => expect(status(t1.id)).toBe('failed'));
-    expect(status(t3.id)).toBe('queued');
-    finishT2({ status: 'done', costUsd: 0.1, error: null });
-    await vi.waitFor(() => expect(status(t2.id)).toBe('done'));
+  it('a sign-in failure asks for a re-check once', async () => {
+    build([[{ throw: 'authentication_failed' }]]);
+    const t = sched.create(body());
     await settle();
-    expect(status(t3.id)).toBe('queued');
-    sched.apiKeyChanged();
-    expect(status(t3.id)).toBe('working');
+    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SIGN_IN_EXPIRED_MESSAGE });
+    expect(onSignInFailed).toHaveBeenCalledTimes(1);
   });
 
   it('cost is added on a stopped or failed outcome that reports cost', async () => {
@@ -486,7 +489,6 @@ describe('TaskScheduler', () => {
     expect(status(t2.id)).toBe('queued');
     expect(sched.activeCount()).toBe(0);
     sched.kick();
-    sched.apiKeyChanged();
     expect(status(t2.id)).toBe('queued');
   });
 
@@ -500,21 +502,19 @@ describe('TaskScheduler', () => {
     mkdirSync(folder);
   });
 
-  it('round 2: a throw after an is_error 401 result pauses the queue as a rejected key', async () => {
+  it('round 2: a throw after an is_error 401 result is a sign-in failure', async () => {
     build([[]]);
     engine.run = async function* () {
-      yield { kind: 'session', sessionId: 'x' };
+      yield { kind: 'session', sessionId: 'x', apiKeySource: 'none' };
       yield { kind: 'error', code: 'authentication_failed', text: 'Invalid API key' };
       yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' };
       throw new Error('Claude Code returned an error result: Invalid API key');
     };
     concurrency = 1;
     const t1 = sched.create(body(0));
-    const t2 = sched.create(body(1));
     await vi.waitFor(() => expect(status(t1.id)).toBe('failed'));
-    expect(sched.view(t1.id).error).toBe('The API key was rejected. Check it in Settings.');
-    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
-    expect(status(t2.id)).toBe('queued');
+    expect(sched.view(t1.id).error).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    expect(onSignInFailed).toHaveBeenCalledTimes(1);
   });
 
   it('an owner Stop stays stopped, even when shutdown follows before the run ends', async () => {
@@ -525,20 +525,6 @@ describe('TaskScheduler', () => {
     await settle();
     expect(status(t1.id)).toBe('stopped');
     expect(status(t2.id)).toBe('interrupted');
-  });
-
-  it('starts paused when asked (no usable key): recovery leaves queued tasks queued until a key is saved', async () => {
-    build([HOLD, HOLD], { paused: true });
-    const t1 = sched.create(body(0));
-    expect(status(t1.id)).toBe('queued');
-    const t2 = row({ status: 'working' });
-    sched.recoverOnStartup();
-    expect(status(t1.id)).toBe('queued');
-    expect(status(t2.id)).toBe('interrupted');
-    sched.kick();
-    expect(status(t1.id)).toBe('queued');
-    sched.apiKeyChanged();
-    expect(status(t1.id)).toBe('working');
   });
 });
 
@@ -554,5 +540,397 @@ describe('TaskScheduler group C minors', () => {
     expect(() => sched.reply(t.id, 'more')).toThrow(new ConflictError('Add budget to continue this task'));
     expect(() => sched.resume(t.id)).toThrow(new ConflictError('Add budget to continue this task'));
     expect(status(t.id)).toBe('stopped');
+  });
+});
+
+describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
+  /** The limit's reset, in epoch seconds: two hours after the test's now. */
+  let E: number;
+  const LIMIT_THEN = (costUsd = 0.01): FakeStep[] => [{ limit: { resetsAt: E } }, { result: { costUsd } }];
+  const waitingText = (at: Date) => `Waiting for your Claude plan · resets ${formatResetTime(at, nowDate)}`;
+  /** Moves the test's clock to `ms` and runs the timers due by then (the fake timer clock moves by the same step). */
+  async function clockTo(ms: number): Promise<void> {
+    const step = ms - nowDate.getTime();
+    nowDate = new Date(ms);
+    await vi.advanceTimersByTimeAsync(step);
+  }
+  /** A new process on the same store: the old one shut down (stopAll), then a fresh plan store, runner and scheduler. */
+  function restart(): void {
+    sched.stopAll();
+    wire();
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    E = Math.floor(nowDate.getTime() / 1000) + 2 * 3600;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks(); // before the real timers come back: a spy on setTimeout must not outlive the fake one
+    vi.useRealTimers();
+  });
+
+  it('a run at the limit waits: session and cost kept, the limit set, a waiting event, no slot held, new work held', async () => {
+    build([LIMIT_THEN(), COST(0.02)]);
+    const a = row({ status: 'queued', costUsd: 0.5, sessionId: 's1', nextPrompt: 'go', startedAt: null, finishedAt: null });
+    sched.kick();
+    await settle();
+    expect(store.tasks.get(a.id)).toMatchObject({
+      status: 'waiting_for_plan', sessionId: 's1', costUsd: 0.5, error: null, finishedAt: null, nextPrompt: RESUME_PROMPT,
+    });
+    expect(plan.limitedUntil()).toEqual(new Date(E * 1000));
+    const last = store.events.list(a.id).at(-1)!;
+    expect(last).toMatchObject({ kind: 'waiting', summary: waitingText(new Date(E * 1000)), detail: { resetsAt: new Date(E * 1000).toISOString() } });
+    expect(emitted).toContainEqual({ type: 'task.event', event: last });
+    expect(emitted).toContainEqual({ type: 'task.updated', task: expect.objectContaining({ id: a.id, status: 'waiting_for_plan' }) });
+    expect(sched.activeCount()).toBe(0);
+    const b = sched.create(body(1));
+    expect(status(b.id)).toBe('queued');
+    expect(engine.calls).toHaveLength(1);
+  });
+
+  it("M1: the work resumes a minute after the reset shown, so a clock a little ahead of Claude's meets no new limit", async () => {
+    expect(RESET_GRACE_MS).toBe(60_000);
+    build([LIMIT_THEN(), COST(0.02)]);
+    const a = sched.create(body(0));
+    await settle();
+    expect(plan.limitedUntil()).toEqual(new Date(E * 1000)); // the reset shown is Claude's
+    expect(store.events.list(a.id).at(-1)!.summary).toBe(waitingText(new Date(E * 1000)));
+    await clockTo(E * 1000);
+    sched.kick(); // a kick at the reset itself starts nothing yet
+    expect(status(a.id)).toBe('waiting_for_plan');
+    await clockTo(E * 1000 + RESET_GRACE_MS - 1);
+    expect(status(a.id)).toBe('waiting_for_plan');
+    expect(engine.calls).toHaveLength(1);
+    await clockTo(E * 1000 + RESET_GRACE_MS); // the timer alone
+    await settle();
+    expect(status(a.id)).toBe('done');
+    expect(plan.limitedUntil()).toBeNull();
+  });
+
+  it('the snapshot keeps a waiting task however many tasks came after it', () => {
+    const w = row({ status: 'waiting_for_plan', nextPrompt: RESUME_PROMPT });
+    Array.from({ length: 55 }, () => row({ status: 'done' }));
+    expect(sched.snapshotTasks().map((t) => t.id)).toContain(w.id);
+  });
+
+  it('a waiting task cannot be resumed or replied to by hand, and its agent stays busy for the fire check', async () => {
+    build([LIMIT_THEN()]);
+    const a = sched.create(body(0));
+    await settle();
+    expect(status(a.id)).toBe('waiting_for_plan');
+    expect(() => sched.resume(a.id)).toThrow(new ConflictError('Task cannot be resumed from its current state'));
+    expect(() => sched.reply(a.id, 'x')).toThrow(ConflictError);
+    expect(() => new Team({ store, roster, events: bus }).fire(agents[0]!)).toThrow(new ConflictError('Agent has queued or active tasks'));
+  });
+
+  it('a minute after the reset the timer alone resumes the waiting task in its own session, then the queue runs', async () => {
+    concurrency = 1;
+    build([LIMIT_THEN(), COST(0.02)]);
+    const a = sched.create(body(0));
+    await settle();
+    const session = store.tasks.get(a.id)!.sessionId;
+    expect(session).toBe('fake-session-1');
+    const b = sched.create(body(1));
+    const starts: Array<[number, TaskStatus]> = [];
+    bus.subscribe((e) => {
+      if (e.type === 'task.updated' && (e.task.status === 'working' || e.task.status === 'done')) starts.push([e.task.id, e.task.status]);
+    });
+    await clockTo(E * 1000 + RESET_GRACE_MS - 1);
+    expect([status(a.id), status(b.id)]).toEqual(['waiting_for_plan', 'queued']);
+    expect(engine.calls).toHaveLength(1);
+    await clockTo(E * 1000 + RESET_GRACE_MS); // the timer clock moved from when A waited to then in all, and nothing called kick()
+    await settle();
+    expect(engine.calls[1]).toMatchObject({ prompt: RESUME_PROMPT, resumeSessionId: session });
+    expect(starts).toEqual([[a.id, 'working'], [a.id, 'done'], [b.id, 'working'], [b.id, 'done']]);
+    expect(sched.view(a.id)).toMatchObject({ status: 'done', costUsd: 0.01 });
+    expect(plan.limitedUntil()).toBeNull();
+  });
+
+  it('waiting tasks resume oldest first, all before the queue', async () => {
+    build([LIMIT_THEN(), LIMIT_THEN(), COST(0.02)]);
+    const a = sched.create(body(0));
+    const c = sched.create(body(1));
+    await settle();
+    expect([status(a.id), status(c.id)]).toEqual(['waiting_for_plan', 'waiting_for_plan']);
+    concurrency = 1;
+    const b = sched.create(body(2));
+    const starts: number[] = [];
+    bus.subscribe((e) => {
+      if (e.type === 'task.updated' && e.task.status === 'working') starts.push(e.task.id);
+    });
+    await clockTo(E * 1000 + RESET_GRACE_MS);
+    await settle();
+    expect(starts).toEqual([a.id, c.id, b.id]);
+    expect([a.id, c.id, b.id].map(status)).toEqual(['done', 'done', 'done']);
+  });
+
+  it('a waiting task goes before a newer queued task of its own agent', async () => {
+    build([LIMIT_THEN(), COST(0.02)]);
+    const a = sched.create(body(0));
+    await settle();
+    const b = sched.create(body(0));
+    const starts: number[] = [];
+    bus.subscribe((e) => {
+      if (e.type === 'task.updated' && e.task.status === 'working') starts.push(e.task.id);
+    });
+    await clockTo(E * 1000 + RESET_GRACE_MS);
+    await settle();
+    expect(starts).toEqual([a.id, b.id]);
+    expect([status(a.id), status(b.id)]).toEqual(['done', 'done']);
+  });
+
+  it('Stop moves a waiting task to stopped, and the reset leaves it stopped', async () => {
+    build([LIMIT_THEN()]);
+    const a = sched.create(body(0));
+    await settle();
+    expect(sched.stop(a.id)).toMatchObject({ status: 'stopped' });
+    expect(store.tasks.get(a.id)).toMatchObject({ nextPrompt: null, finishedAt: nowDate.toISOString() });
+    await clockTo(E * 1000 + RESET_GRACE_MS);
+    await settle();
+    expect(status(a.id)).toBe('stopped');
+    expect(engine.calls).toHaveLength(1);
+    expect(plan.limitedUntil()).toBeNull();
+  });
+
+  it("an owner Stop during a run that then hits the limit stays stopped, and the limit still holds", async () => {
+    build([HOLD]);
+    let finishRun!: (o: RunOutcome) => void;
+    vi.spyOn(runner, 'run').mockImplementationOnce(() => new Promise<RunOutcome>((r) => { finishRun = r; }));
+    const a = sched.create(body(0));
+    sched.stop(a.id);
+    finishRun({ status: 'waiting_for_plan', costUsd: 0.1, error: null, resetsAt: new Date(E * 1000) });
+    await settle();
+    expect(sched.view(a.id)).toMatchObject({ status: 'stopped', costUsd: 0.1, error: null });
+    expect(plan.limitedUntil()).toEqual(new Date(E * 1000));
+    expect(store.events.list(a.id).some((e) => e.kind === 'waiting')).toBe(false);
+  });
+
+  describe('extra usage stops every run (R21)', () => {
+    /** Extra usage starts (still allowed): the run stops and waits for the reset at E. */
+    const OVERAGE = (): FakeStep[] => [{ rateLimit: { status: 'allowed', isUsingOverage: true, resetsAt: E } }, { result: { costUsd: 0.01 } }];
+
+    it('a run that reaches extra usage stops the others at once; each waits for the plan and all resume after the reset, waiting first', async () => {
+      concurrency = 2;
+      build([OVERAGE(), HOLD, COST(0.02), COST(0.03), COST(0.04)]);
+      const a = sched.create(body(0));
+      const b = sched.create(body(1));
+      const c = sched.create(body(2));
+      expect([status(a.id), status(b.id), status(c.id)]).toEqual(['working', 'working', 'queued']);
+      await settle();
+      expect(store.tasks.get(a.id)).toMatchObject({ status: 'waiting_for_plan', finishedAt: null, nextPrompt: RESUME_PROMPT, sessionId: 'fake-session-1' });
+      expect(store.tasks.get(b.id)).toMatchObject({ status: 'waiting_for_plan', finishedAt: null, nextPrompt: RESUME_PROMPT, sessionId: 'fake-session-2' });
+      expect(store.events.list(b.id).at(-1)).toMatchObject({ kind: 'waiting', summary: waitingText(new Date(E * 1000)) });
+      expect(status(c.id)).toBe('queued');
+      expect(plan.limitedUntil()).toEqual(new Date(E * 1000));
+      expect(engine.calls).toHaveLength(2);
+      const starts: number[] = [];
+      bus.subscribe((e) => {
+        if (e.type === 'task.updated' && e.task.status === 'working') starts.push(e.task.id);
+      });
+      await clockTo(E * 1000 + RESET_GRACE_MS);
+      await settle();
+      expect(starts).toEqual([a.id, b.id, c.id]);
+      expect(engine.calls.slice(2, 4)).toMatchObject([
+        { prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-1' },
+        { prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-2' },
+      ]);
+      expect([a.id, b.id, c.id].map(status)).toEqual(['done', 'done', 'done']);
+    });
+
+    it('a plain rejected limit leaves the other runs going (spec §6.2.3)', async () => {
+      concurrency = 2;
+      build([LIMIT_THEN(), HOLD]);
+      const a = sched.create(body(0));
+      const b = sched.create(body(1));
+      await vi.waitFor(() => expect(status(a.id)).toBe('waiting_for_plan'));
+      for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+      expect(status(b.id)).toBe('working');
+      expect(engine.calls[1]!.abortSignal.aborted).toBe(false);
+    });
+
+    it("an owner Stop still wins over the stop for extra usage", async () => {
+      concurrency = 2;
+      build([OVERAGE()]);
+      const realRun = runner.run.bind(runner);
+      let finishB!: (o: RunOutcome) => void;
+      vi.spyOn(runner, 'run')
+        .mockImplementationOnce(() => new Promise<RunOutcome>((r) => { finishB = r; }))
+        .mockImplementationOnce(realRun);
+      const b = sched.create(body(1));
+      const a = sched.create(body(0));
+      await vi.waitFor(() => expect(status(a.id)).toBe('waiting_for_plan'));
+      sched.stop(b.id);
+      finishB({ status: 'stopped', costUsd: 0.1, error: null });
+      await settle();
+      expect(sched.view(b.id)).toMatchObject({ status: 'stopped', costUsd: 0.1 });
+      expect(store.events.list(b.id).some((e) => e.kind === 'waiting')).toBe(false);
+    });
+
+    it('a shutdown while the others stop leaves them waiting for the plan, not interrupted', async () => {
+      concurrency = 2;
+      build([OVERAGE()]);
+      const realRun = runner.run.bind(runner);
+      let finishB!: (o: RunOutcome) => void;
+      vi.spyOn(runner, 'run')
+        .mockImplementationOnce(() => new Promise<RunOutcome>((r) => { finishB = r; }))
+        .mockImplementationOnce(realRun);
+      const b = sched.create(body(1));
+      const a = sched.create(body(0));
+      await vi.waitFor(() => expect(status(a.id)).toBe('waiting_for_plan'));
+      sched.stopAll();
+      finishB({ status: 'stopped', costUsd: 0, error: null });
+      await settle();
+      expect(status(b.id)).toBe('waiting_for_plan');
+    });
+  });
+
+  it('a reset time already past waits 30 minutes, and nothing runs before then (Review Focus 1)', async () => {
+    build([[{ limit: { resetsAt: Math.floor(nowDate.getTime() / 1000) - 60 } }, { result: { costUsd: 0.01 } }]]);
+    const a = sched.create(body(0));
+    await settle();
+    const until = new Date(nowDate.getTime() + 30 * 60_000);
+    expect(status(a.id)).toBe('waiting_for_plan');
+    expect(plan.limitedUntil()).toEqual(until);
+    expect(store.events.list(a.id).at(-1)!.summary).toBe(waitingText(until));
+    await clockTo(until.getTime() + RESET_GRACE_MS - 1000);
+    sched.kick();
+    expect(status(a.id)).toBe('waiting_for_plan');
+    expect(engine.calls).toHaveLength(1);
+    await clockTo(until.getTime() + RESET_GRACE_MS);
+    await settle();
+    expect(engine.calls).toHaveLength(2);
+    expect(status(a.id)).toBe('done');
+  });
+
+  it('a run that hits an earlier limit than the one in force waits for the later one, and its text says so (P9)', async () => {
+    build([HOLD]);
+    let finishRun!: (o: RunOutcome) => void;
+    vi.spyOn(runner, 'run').mockImplementationOnce(() => new Promise<RunOutcome>((r) => { finishRun = r; }));
+    const a = sched.create(body(0));
+    plan.limit(new Date(E * 1000 + 3_600_000)); // another run's limit, set while this one was still going
+    finishRun({ status: 'waiting_for_plan', costUsd: 0, error: null, resetsAt: new Date(E * 1000) });
+    await settle();
+    expect(status(a.id)).toBe('waiting_for_plan');
+    expect(plan.limitedUntil()).toEqual(new Date(E * 1000 + 3_600_000));
+    expect(store.events.list(a.id).at(-1)).toMatchObject({
+      kind: 'waiting', summary: waitingText(new Date(E * 1000 + 3_600_000)), detail: { resetsAt: new Date(E * 1000 + 3_600_000).toISOString() },
+    });
+  });
+
+  it('one timer at a time, cleared by stopAll; a far reset never overflows the timer', async () => {
+    build([LIMIT_THEN()]);
+    sched.create(body(0));
+    await settle();
+    sched.kick();
+    sched.kick();
+    expect(vi.getTimerCount()).toBe(1);
+    sched.stopAll();
+    expect(vi.getTimerCount()).toBe(0);
+
+    wire();
+    const timeouts = vi.spyOn(globalThis, 'setTimeout');
+    plan.limit(new Date(nowDate.getTime() + 40 * 24 * 3_600_000));
+    sched.kick();
+    expect(timeouts).toHaveBeenCalledTimes(1);
+    expect(timeouts.mock.calls[0]![1]).toBe(2 ** 31 - 1);
+  });
+
+  it('a kick that finds the limit past clears the reset timer too', async () => {
+    build([LIMIT_THEN()]);
+    const a = sched.create(body(0));
+    await settle();
+    expect(vi.getTimerCount()).toBe(1);
+    nowDate = new Date(E * 1000 + RESET_GRACE_MS);
+    sched.kick();
+    expect(status(a.id)).toBe('working');
+    expect(plan.limitedUntil()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    await settle();
+  });
+
+  it('a reset beyond the longest timer re-arms when the capped timer fires, and the work starts after the real reset', async () => {
+    const start = nowDate.getTime();
+    const reset = start + 40 * 24 * 3_600_000;
+    build([[{ limit: { resetsAt: reset / 1000 } }, { result: { costUsd: 0.01 } }]]);
+    const timeouts = vi.spyOn(globalThis, 'setTimeout');
+    const a = sched.create(body(0));
+    await settle();
+    expect(plan.limitedUntil()).toEqual(new Date(reset));
+    expect(timeouts.mock.calls.at(-1)![1]).toBe(2 ** 31 - 1);
+    await clockTo(start + 2 ** 31 - 1); // the capped timer fires early
+    expect(status(a.id)).toBe('waiting_for_plan');
+    expect(engine.calls).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(timeouts.mock.calls.at(-1)![1]).toBe(reset + RESET_GRACE_MS - nowDate.getTime());
+    await clockTo(reset + RESET_GRACE_MS - 1);
+    expect(status(a.id)).toBe('waiting_for_plan');
+    await clockTo(reset + RESET_GRACE_MS);
+    await settle();
+    expect(engine.calls).toHaveLength(2);
+    expect(status(a.id)).toBe('done');
+  });
+
+  it('nothing double-starts when a kick and the timer both come at the reset', async () => {
+    build([[{ limit: { resetsAt: E } }, ...HOLD]]);
+    const a = sched.create(body(0));
+    await settle();
+    nowDate = new Date(E * 1000 + RESET_GRACE_MS);
+    sched.kick();
+    expect(status(a.id)).toBe('working');
+    await vi.advanceTimersByTimeAsync(E * 1000);
+    sched.kick();
+    expect(engine.calls).toHaveLength(2);
+    expect(sched.activeCount()).toBe(1);
+  });
+
+  it('nothing starts at the reset while not signed in; the sign-in kick starts it', async () => {
+    build([LIMIT_THEN()]);
+    const a = sched.create(body(0));
+    await settle();
+    signedIn = false;
+    await clockTo(E * 1000 + RESET_GRACE_MS);
+    expect(status(a.id)).toBe('waiting_for_plan');
+    signedIn = true;
+    sched.kick();
+    await settle();
+    expect(status(a.id)).toBe('done');
+  });
+
+  it('a restart while limited keeps the task waiting, starts nothing before the saved reset, and resumes at it (Review Focus 2)', async () => {
+    build([LIMIT_THEN()]);
+    const a = sched.create(body(0));
+    await settle();
+    restart();
+    sched.recoverOnStartup();
+    expect(status(a.id)).toBe('waiting_for_plan');
+    expect(plan.limitedUntil()).toEqual(new Date(E * 1000));
+    sched.kick();
+    await clockTo(E * 1000 + RESET_GRACE_MS - 1);
+    sched.kick();
+    expect(engine.calls).toHaveLength(1);
+    expect(status(a.id)).toBe('waiting_for_plan');
+    await clockTo(E * 1000 + RESET_GRACE_MS);
+    await settle();
+    expect(engine.calls[1]).toMatchObject({ prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-1' });
+    expect(status(a.id)).toBe('done');
+    expect(plan.limitedUntil()).toBeNull();
+  });
+
+  it('a restart after the saved reset resumes the waiting task at the first kick, and clears the limit (Review Focus 2)', async () => {
+    build([LIMIT_THEN()]);
+    const a = sched.create(body(0));
+    await settle();
+    sched.stopAll();
+    nowDate = new Date(E * 1000 + RESET_GRACE_MS);
+    wire();
+    sched.recoverOnStartup();
+    expect(status(a.id)).toBe('waiting_for_plan');
+    expect(engine.calls).toHaveLength(1);
+    sched.kick();
+    expect(status(a.id)).toBe('working');
+    expect(plan.limitedUntil()).toBeNull();
+    expect(store.settings.get('limitedUntil')).toBe('');
+    await settle();
+    expect(status(a.id)).toBe('done');
   });
 });

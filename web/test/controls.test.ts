@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { taskControls } from '../src/panels/controls';
 
 describe('taskControls', () => {
-  it.each(['queued', 'working', 'waiting_for_you'] as const)('%s can be stopped only', (s) => {
+  it.each(['queued', 'working', 'waiting_for_you', 'waiting_for_plan'] as const)('%s can be stopped only', (s) => {
     expect(taskControls(s)).toEqual({ stop: true, resume: null, continueWithBudget: false, reply: false });
   });
   it('failed can be retried and replied to', () => {

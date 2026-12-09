@@ -17,7 +17,7 @@ export default defineConfig({
   // Reduced motion: agents sit still and the office holds steady, so clicks land on what the tests aim at.
   use: { baseURL: 'http://localhost:7421', reducedMotion: 'reduce' },
   projects: [
-    // The "first run" test needs a server that has no API key yet, so it goes first.
+    // The "first run" test checks that the fresh server opens the office, so it goes first.
     { name: 'first-run', testMatch: 'setup.spec.ts', use: { browserName: 'chromium' } },
     { name: 'office', testIgnore: 'setup.spec.ts', dependencies: ['first-run'], use: { browserName: 'chromium' } },
   ],
@@ -36,6 +36,7 @@ export default defineConfig({
         AGENT_OFFICE_DEV: '1',
         AGENT_OFFICE_ROSTER_URL: `file://${env.rosterRepo}`,
         AGENT_OFFICE_ENGINE: 'fake',
+        AGENT_OFFICE_FAKE_AUTH: 'signed_in',
         AGENT_OFFICE_FAKE_SCRIPT: env.fakeScript,
       },
     },

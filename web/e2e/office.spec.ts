@@ -1126,5 +1126,7 @@ test.describe('the office look', () => {
     for (const name of ['Projects', 'Hire', 'Settings']) {
       await expect(bar.getByRole('button', { name, exact: true })).toBeVisible();
     }
+    // The plan pill is the only new name (it replaced the spend pill).
+    await expect(bar.getByRole('button', { name: /^(Plan usage: |Plan limit reached, resets at )/ })).toBeVisible();
   });
 });

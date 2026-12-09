@@ -9,6 +9,8 @@
     "test:e2e": "pnpm --filter @agent-office/web test:e2e",
     "test:smoke": "pnpm --filter @agent-office/server test:smoke",
     "spike": "pnpm --filter @agent-office/server spike",
+    "claude-login": "pnpm --dir server claude-login",
+    "claude-logout": "pnpm --dir server claude-logout",
     "start": "pnpm --filter @agent-office/web build && pnpm --filter @agent-office/server start",
     "art": "bash art/blender/build.sh"
   },

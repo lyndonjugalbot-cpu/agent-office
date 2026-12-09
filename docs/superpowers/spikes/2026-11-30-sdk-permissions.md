@@ -1,6 +1,7 @@
 # Agent SDK permissions spike (spec §8.4)
 
-**Status: not run yet.** The owner chose to defer the real-API run. `server/src/gate/findings.ts`
+**Status: not run yet.** The owner has not run it on their Claude subscription yet. It needs no API key: it uses the
+app's own Claude sign-in and refuses to start without one. `server/src/gate/findings.ts`
 keeps its conservative defaults (`verified: false`) and `server/test/gate/findings.test.ts` stays
 skipped until it runs.
 
@@ -23,18 +24,21 @@ fixture, Task 12's `mapSdkMessage` tests use the fallback: messages hand-built f
 
 ## What the spike runs
 
-- Every run uses the cheap test model, a $0.50 budget cap, `settingSources: []`,
+- Every run uses the cheap test model, a budget cap, `settingSources: []`,
   `disallowedTools: ['Agent', 'WebFetch', 'WebSearch']`, and a PreToolUse matcher with
   `onFailure: 'block'`. Per-run extras cannot override any of these (`server/spike/options.ts`).
-- It measures what ships: the child env is the engine's own `agentEnv` (every `ANTHROPIC_*` and
-  `CLAUDE_*` variable from the owner's environment removed; then only the API key, the temp
+- It uses no API key. The run uses the app's Claude sign-in and refuses to start without one (`auth status`
+  must say `signed_in`).
+- It measures what ships: the child env is the engine's own `agentEnv(<app Claude folder>)` (every
+  `ANTHROPIC_*` and `CLAUDE_*` variable from the owner's environment removed; then only the app's
   `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`
   and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`), and `tools` is the engine's `agentTools` allow-list
   (Read, Write, Edit, NotebookEdit, Glob, Grep, Bash, WebSearch, WebFetch), with the spike's
   `disallowedTools` on top (`server/src/runner/claude-engine.ts`).
-- The `sandbox` option holds no path (`filesystem.allowWrite` is not set: the working folder is
-  writable by default, and `allowWrite` only adds extra paths). Run 1 still checks that a Bash
+- The recorded `sandbox` option holds no path; what the SDK receives also blocks the app home and the owner's Claude folder, as the app does (the roots are added at run time). `filesystem.allowWrite` is not set: the working folder is
+  writable by default, and `allowWrite` only adds extra paths. Run 1 still checks that a Bash
   write inside the working folder succeeds.
+- Runs leave Claude Code's own session transcripts in the app's Claude folder (harmless; the app never reads them).
 - Run 1 probes Read, Write, Edit, Bash, Glob and Grep on a folder outside the project. Every call
   is recorded when it reaches `canUseTool`; that record is the evidence. Because this runs on the
   owner's real machine, `canUseTool` then denies any Write, Edit or NotebookEdit whose target is
@@ -47,15 +51,16 @@ fixture, Task 12's `mapSdkMessage` tests use the fallback: messages hand-built f
 
 ## Running it later
 
-From the repo root, with an API key in the environment only for that command (zsh syntax):
+From the repo root, sign in once with the app's own Claude sign-in, then run the spike:
 
 ```bash
-read -s "k?Paste API key, then Return: " && ANTHROPIC_API_KEY=$k pnpm spike; unset k
+pnpm claude-login
+pnpm spike
 ```
 
-In bash, the first part is `read -s -p "Paste API key: " k` instead.
+It uses a little of your plan and bills nothing.
 
-It makes three short runs on `claude-haiku-5-5`, capped at $0.50 each. It writes
+It makes three short runs on `claude-haiku-5-5`. It records `subscriptionType` (from its sign-in check) and each run's `apiKeySource` and extra-usage flag. It writes
 `server/spike/out/report.json` (git-ignored) and, after a clean first run, the sanitised SDK message
 fixture `server/test/fixtures/sdk-messages.json`. An `INCONCLUSIVE` result keeps the defaults.
 
@@ -80,19 +85,21 @@ hold (Ruling R43):
    it. The smoke test asserts that the agent, after `seq 1 200000`, reads the saved output back and
    every read succeeds. If the gate or the sandbox blocks it, agents lose large outputs: that needs a
    measured fix (no carve-out for the tool-results folder is added before it is measured).
-2. **Cumulative cost (Ruling R42).** The SDK's `total_cost_usd` is cumulative for a session, also
-   on resume. The runner charges each run the change in that total (`tasks.session_cost_usd` keeps
-   the last one). The smoke test's reply run must show the second total at or above the first and a
+2. **Cumulative usage estimate (Ruling R42).** Claude's usage estimate (`total_cost_usd`; nothing is
+   billed) is cumulative for a session, also on resume. The runner counts each run as the change in
+   that total (`tasks.session_cost_usd` keeps the last one). The smoke test's reply run must show the second total at or above the first and a
    run cost equal to the difference; its stop-then-resume log shows what a resumed session reports.
-3. **Stopped runs record $0 (known limitation).** A stopped run gets no result message, so its spend
-   is not charged to the task or to today's spend when it stops. If the resumed session's total
-   includes the stopped run's spend (the SDK resumes from the total its transcript saved, when it
-   has one), the next run in that session is charged it; the smoke test's stop-then-resume log shows
-   whether it does. Spend of a stopped run that is never resumed is never counted. The owner must
+3. **Stopped runs record a usage estimate of 0 (known limitation).** A stopped run gets no result
+   message, so its usage is not counted for the task or for today when it stops. If the resumed
+   session's total includes the stopped run's usage (the SDK resumes from the total its transcript
+   saved, when it has one), that usage is counted against the next run in that session; the smoke test's
+   stop-then-resume log shows whether it does. Usage of a stopped run that is never resumed is never counted. The owner must
    accept this, or it must be fixed, before unlocking.
 4. **Smoke test on the recorded findings.** After the spike's findings are recorded in
    `SPIKE_FINDINGS`, `pnpm test:smoke` passes on them (it only forces `verified` on for itself),
    including the assertions above.
+5. **Subscription only.** Every spike and smoke run reports `apiKeySource: 'none'`, and none reports
+   extra usage in use.
 
 ## Requirements for Task 12
 

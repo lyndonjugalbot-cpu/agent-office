@@ -4,9 +4,9 @@ import { api } from '../api';
 import { useOffice } from '../state/store';
 import { ApprovalCard } from './ApprovalCard';
 import { eventLine, mergeApprovals } from './activity';
-import { BUDGET_HINT, parseBudget } from './budget';
+import { BUDGET_HINT, parseBudget, usageText } from './budget';
 import { taskControls } from './controls';
-import { ALERT_STATUSES, statusLabel } from './status';
+import { ALERT_STATUSES, statusText } from './status';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 const NO_EVENTS: TaskEvent[] = [];
@@ -22,6 +22,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
   // snapshot row wins when present (live).
   const snapshotTask = useOffice((s) => s.snapshot!.tasks.find((t) => t.id === taskId));
   const connected = useOffice((s) => s.connected);
+  const limitedUntil = useOffice((s) => s.snapshot!.planUsage.limitedUntil);
   const pending = useOffice((s) => s.snapshot!.approvals);
   const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const events = useOffice((s) => s.events[taskId]) ?? NO_EVENTS;
@@ -123,8 +124,8 @@ function TaskActivity({ taskId }: { taskId: number }) {
   return (
     <div className="space-y-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <span data-testid="task-status" className="rounded-full border border-line bg-surface px-2 py-0.5 font-medium">{statusLabel(task.status)}</span>
-        <span className="text-xs text-muted">${task.costUsd.toFixed(2)} of ${task.budgetUsd.toFixed(2)}</span>
+        <span data-testid="task-status" className="rounded-full border border-line bg-surface px-2 py-0.5 font-medium">{statusText(task.status, limitedUntil, new Date())}</span>
+        <span className="text-xs text-muted">{`${usageText(task.costUsd)} of $${task.budgetUsd.toFixed(2)} cap`}</span>
         <span className="flex-1" />
         {c.stop && <button data-testid="task-stop" disabled={busy} className={btn} onClick={() => void run(() => api.stop(taskId), 'Could not stop the task')}>Stop</button>}
         {c.resume && <button data-testid="task-resume" disabled={busy} className={btn} onClick={() => void run(() => api.resume(taskId), 'Could not resume the task')}>{c.resume}</button>}

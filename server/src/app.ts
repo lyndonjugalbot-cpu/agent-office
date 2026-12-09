@@ -1,7 +1,13 @@
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { RosterStatus } from '@agent-office/shared';
 import { Approvals } from './approvals/approvals.js';
 import { appPaths, blockedRoots, ensureAppDirs, type AppPaths } from './config/paths.js';
+import { ClaudeAuth, binaryProbe, fakeProbe, FAKE_AUTH_FILE, type AuthProbe } from './claude/auth-status.js';
+import { resolveClaudeBinary } from './claude/binary.js';
+import { REMOVED_KEY_LOG, removeStoredApiKey } from './config/config-file.js';
+import { PlanUsageStore } from './claude/plan-usage.js';
+import { SignInHold } from './claude/sign-in-hold.js';
 import { createSettings, type SettingsService } from './config/settings.js';
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS } from './gate/findings.js';
@@ -34,6 +40,21 @@ export interface AppDeps {
   runner: Runner;
   scheduler: TaskScheduler;
   settings: SettingsService;
+  plan: PlanUsageStore;
+  claude: ClaudeAuth;
+  /** Holds the queue after a sign-in failure; only the owner's Check again opens a latched one (R13, R22). */
+  signInHold: SignInHold;
+}
+
+const isFake = (o: { engine?: AgentEngine }): boolean => o.engine !== undefined || process.env.AGENT_OFFICE_ENGINE === 'fake';
+
+/** Fake auth whenever the engine is fake (P3); otherwise the bundled binary answers. */
+function pickProbe(o: { engine?: AgentEngine; authProbe?: AuthProbe }, paths: AppPaths): AuthProbe {
+  if (o.authProbe) return o.authProbe;
+  if (isFake(o)) {
+    return fakeProbe({ envValue: process.env.AGENT_OFFICE_FAKE_AUTH, overrideFile: join(paths.root, FAKE_AUTH_FILE) });
+  }
+  return binaryProbe(paths.claudeConfigDir, resolveClaudeBinary());
 }
 
 function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: string): AgentEngine {
@@ -55,10 +76,12 @@ function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: stri
  * `home` is the app-data base (its `.agent-office` folder; AGENT_OFFICE_HOME, else the home folder).
  * `realHome` is the owner's real home, used by the gate, Projects and the folder browser (R31).
  */
-export function createApp(o: { home?: string; realHome?: string; engine?: AgentEngine } = {}): AppDeps {
+export function createApp(o: { home?: string; realHome?: string; engine?: AgentEngine; authProbe?: AuthProbe } = {}): AppDeps {
   const paths = appPaths(o.home);
   const realHome = o.realHome ?? homedir();
   ensureAppDirs(paths); // before openStore: the store's folder must exist, owner-only
+  const probe = pickProbe(o, paths); // before the store opens: an invalid AGENT_OFFICE_FAKE_AUTH stops start-up here
+  if (removeStoredApiKey(paths)) console.log(REMOVED_KEY_LOG);
   const store = openStore(paths.db);
   const events = new EventBus();
   const roster = new Roster({ dir: paths.rosterDir, url: process.env.AGENT_OFFICE_ROSTER_URL ?? DEFAULT_ROSTER_URL, git: execGit });
@@ -75,16 +98,31 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     store,
     events,
     onPendingChanged: (taskId, n) => sched().onPendingChanged(taskId, n),
-    // Bound late too: settings is created below, and is only read when an approval event is written.
-    apiKey: () => settings.apiKey(),
   });
+  // The settings view reads the sign-in status; the status's onChange announces it and starts the queue.
+  let settingsRef: SettingsService | undefined;
+  const claude = new ClaudeAuth({
+    probe,
+    onChange: (st) => {
+      try {
+        settingsRef?.announce();
+        if (st.state === 'signed_in') sched().kick();
+      } catch (err) {
+        console.error('Claude sign-in change handler failed:', err);
+      }
+    },
+  });
+  // R13, R22: from a sign-in failure until the re-check settles the queue starts nothing, and a refusal the check
+  // can't see keeps it closed until the owner's Check again.
+  const signInHold = new SignInHold({ claude, announce: () => settingsRef?.announce(), kick: () => sched().kick() });
   const settings = createSettings({
     store,
-    paths,
     events,
-    onApiKeySaved: () => sched().apiKeyChanged(),
+    claude: () => ({ ...claude.status(), held: signInHold.held() }),
     onLimitsChanged: () => sched().kick(),
   });
+  settingsRef = settings;
+  const plan = new PlanUsageStore({ store, events });
   const runner = new Runner({
     engine: pickEngine(o, paths, realHome),
     store,
@@ -93,8 +131,10 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     paths,
     home: realHome,
     findings: SPIKE_FINDINGS,
-    apiKey: () => settings.apiKey(),
     onTaskChanged: (taskId) => events.emit({ type: 'task.updated', task: sched().view(taskId) }),
+    onRateLimit: (m) => plan.record(m),
+    // An assistant rate_limit error is the plan's limit only with a good sign-in (spec §6.2).
+    signedIn: () => claude.signedIn(),
   });
   scheduler = new TaskScheduler({
     store,
@@ -104,13 +144,13 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     team,
     projects,
     settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
-    apiKey: () => settings.apiKey(),
-    onApiKeyRejected: () => settings.markKeyRejected(),
-    // No usable key (none saved, or the saved one was rejected): queued tasks wait until a key is saved.
-    paused: !settings.view().apiKeySet,
+    plan,
+    // Nothing starts until a sign-in is known, nor while a sign-in failure holds the queue.
+    signedIn: () => signInHold.open(),
+    onSignInFailed: (message) => signInHold.failed(message),
   });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, plan, claude, signInHold };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */

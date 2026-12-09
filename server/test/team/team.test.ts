@@ -48,7 +48,7 @@ describe('Team', () => {
     team = new Team({ store, roster, events });
   });
   const hire = (slug: string) => team.hire(HireBody.parse({ slug }));
-  const queuedTask = (agentId: number, status: 'queued' | 'working' | 'waiting_for_you' | 'done' = 'queued') =>
+  const queuedTask = (agentId: number, status: 'queued' | 'working' | 'waiting_for_you' | 'waiting_for_plan' | 'done' = 'queued') =>
     store.tasks.insert({
       projectId: store.projects.insert({ name: 'p', folderPath: '/x', brief: '', createdAt: 'now' }).id, agentId, instructions: 'x', status, budgetUsd: 1, costUsd: 0, sessionId: null,
       error: null, createdAt: new Date().toISOString(), startedAt: null, finishedAt: null, nextPrompt: null,
@@ -121,6 +121,12 @@ describe('Team', () => {
     const id = hire('eng-a').id;
     queuedTask(id, s);
     expect(() => team.fire(id)).toThrow(ConflictError);
+  });
+  it('cannot fire with only a task waiting for the plan: it resumes by itself', () => {
+    const id = hire('eng-a').id;
+    queuedTask(id, 'waiting_for_plan');
+    expect(() => team.fire(id)).toThrow(new ConflictError('Agent has queued or active tasks'));
+    expect(store.agents.get(id)?.firedAt).toBeNull();
   });
   it('can fire with only finished tasks', () => {
     const id = hire('eng-a').id;

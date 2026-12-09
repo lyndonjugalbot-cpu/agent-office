@@ -1,21 +1,13 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { StateSnapshot, TaskStatus } from '@agent-office/shared';
+import type { ClaudeState, StateSnapshot, TaskStatus } from '@agent-office/shared';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { prepareE2eEnv } from './prepare';
 
-export const E2E_API_KEY = 'sk-test-e2e-000000000000';
-
-/** Saves the API key through the API if the fresh server has none yet, then opens the office. Later tasks add helpers here. */
+/** Opens the office. The e2e server runs with fake auth signed in, so nothing needs setting up first. */
 export async function setup(page: Page): Promise<void> {
-  const headers = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
-  const settings = await (await page.request.get('/api/settings', { headers })).json();
-  if (!settings.apiKeySet) {
-    const res = await page.request.put('/api/settings', { headers, data: { apiKey: E2E_API_KEY } });
-    expect(res.ok()).toBeTruthy();
-  }
   await page.goto('/');
-  await expect(page.getByTestId('topbar-spend')).toBeVisible();
+  await expect(page.getByTestId('topbar-plan')).toBeVisible();
 }
 
 const API_HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
@@ -43,7 +35,7 @@ export async function stopOwnTasks(page: Page): Promise<void> {
   hiredByThisTest.clear();
   if (agents.size === 0) return;
   const state = (await (await page.request.get('/api/state', { headers: API_HEADERS })).json()) as StateSnapshot;
-  const unfinished: TaskStatus[] = ['queued', 'working', 'waiting_for_you'];
+  const unfinished: TaskStatus[] = ['queued', 'working', 'waiting_for_you', 'waiting_for_plan'];
   const live = state.tasks.filter((t) => agents.has(t.agentId) && unfinished.includes(t.status));
   live.sort((a, b) => (a.status === 'queued' ? 0 : 1) - (b.status === 'queued' ? 0 : 1));
   // A task can finish between the read and the stop; that 409 is fine.
@@ -148,4 +140,18 @@ export async function renderInfo(page: Page): Promise<{ calls: number; triangles
     }, { message: 'the render info hook exists' })
     .not.toBeNull();
   return reading!;
+}
+
+/**
+ * Sets the fake sign-in state the e2e server reports (the server reads this file on every check). Unless `check` is
+ * false it also asks the server to check now and expects that state back.
+ */
+export async function setFakeAuth(page: Page, state: ClaudeState, o: { check?: boolean } = {}): Promise<void> {
+  const dir = join(prepareE2eEnv().home, '.agent-office');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'fake-auth'), state);
+  if (o.check === false) return;
+  const res = await page.request.post('/api/claude/status', { headers: API_HEADERS, data: {} });
+  expect(res.ok()).toBeTruthy();
+  expect((await res.json()).state).toBe(state);
 }

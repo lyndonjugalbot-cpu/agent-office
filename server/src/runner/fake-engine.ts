@@ -1,13 +1,34 @@
 import fs from 'node:fs';
 import { AbortError } from '../errors.js';
-import type { AgentEngine, EngineMessage, EngineRunParams } from './engine.js';
+import type { AgentEngine, EngineMessage, EngineRunParams, RateLimitMessage } from './engine.js';
+
+/** A usage event as a script gives it: like the SDK's `rate_limit_info`, plus `resetsInS`, seconds from when the step runs (P8). */
+export interface FakeRateLimit {
+  status: RateLimitMessage['status'];
+  rateLimitType?: string;
+  utilization?: number;
+  resetsAt?: number;
+  resetsInS?: number;
+  isUsingOverage?: boolean;
+  overageInUse?: boolean;
+}
 
 export type FakeStep =
   | { say: string }
   | { tool: string; input: Record<string, unknown>; result?: string }
   | { result: { subtype?: string; costUsd: number; isError?: boolean; apiErrorStatus?: number; errorText?: string } }
   | { waitForAbort: true }
-  | { throw: string };
+  | { throw: string }
+  /** Where the run's credential came from, sent with the session message. Without this step it is `'none'`. */
+  | { init: { apiKeySource: string } }
+  | { rateLimit: FakeRateLimit }
+  /**
+   * The plan's limit: a rejected `five_hour` usage event, and the run ends. The steps after it are kept for the next run
+   * that resumes this session (P8), whatever its prompt.
+   */
+  | { limit: { resetsAt?: number; resetsInS?: number } }
+  /** The SDK's expired sign-in: an `authentication_failed` error, and the run ends. */
+  | { authError: true };
 export interface FakeScript {
   match?: string;
   steps: FakeStep[];
@@ -26,14 +47,25 @@ function abortable<T>(signal: AbortSignal, work?: Promise<T>): Promise<T> {
   });
 }
 
+/** A step's reset time in epoch seconds: its `resetsAt`, else `resetsInS` after `nowMs`, else none. */
+function resetsAtOf(r: { resetsAt?: number; resetsInS?: number }, nowMs: number): number | null {
+  if (r.resetsAt !== undefined) return r.resetsAt;
+  return r.resetsInS !== undefined ? Math.ceil(nowMs / 1000 + r.resetsInS) : null;
+}
+
 export class FakeEngine implements AgentEngine {
   calls: EngineRunParams[] = [];
   private readonly matched: FakeScript[] = [];
   private readonly queue: FakeStep[][] = [];
+  private readonly now: () => number;
   private sessions = 0;
   private toolIds = 0;
+  /** The steps left after a `limit` step, by session id: the next run that resumes that session takes them. */
+  private readonly afterLimit = new Map<string, FakeStep[]>();
 
-  constructor(scripts: Array<FakeStep[] | FakeScript>) {
+  /** `o.now` is the clock in ms that `resetsInS` counts from (default `Date.now`). */
+  constructor(scripts: Array<FakeStep[] | FakeScript>, o: { now?: () => number } = {}) {
+    this.now = o.now ?? Date.now;
     for (const s of scripts) {
       if (Array.isArray(s)) this.queue.push(s);
       else if (s.match !== undefined) this.matched.push(s);
@@ -55,12 +87,25 @@ export class FakeEngine implements AgentEngine {
     return next;
   }
 
+  /** The steps a resumed session left at its limit (used once), else the script for the prompt. */
+  private stepsFor(p: EngineRunParams): FakeStep[] {
+    const kept = p.resumeSessionId !== undefined ? this.afterLimit.get(p.resumeSessionId) : undefined;
+    if (kept === undefined) return this.pick(p.prompt);
+    this.afterLimit.delete(p.resumeSessionId!);
+    return kept;
+  }
+
   async *run(p: EngineRunParams): AsyncIterable<EngineMessage> {
     this.calls.push(p);
-    const steps = this.pick(p.prompt);
+    const steps = this.stepsFor(p);
     const signal = p.abortSignal;
-    yield { kind: 'session', sessionId: p.resumeSessionId ?? `fake-session-${++this.sessions}` };
-    for (const step of steps) {
+    // Like the SDK's init message, the session message says where the credential came from. A script that does not
+    // say runs on the subscription; a malformed init step gives no 'none', so the run is refused.
+    const init = steps.find((s): s is Extract<FakeStep, { init: unknown }> => 'init' in s);
+    const apiKeySource = init ? init.init.apiKeySource : 'none';
+    const sessionId = p.resumeSessionId ?? `fake-session-${++this.sessions}`;
+    yield { kind: 'session', sessionId, apiKeySource };
+    for (const [i, step] of steps.entries()) {
       if (signal.aborted) throw new AbortError('aborted');
       if ('say' in step) {
         yield { kind: 'text', text: step.say };
@@ -82,6 +127,25 @@ export class FakeEngine implements AgentEngine {
         await abortable<never>(signal);
       } else if ('throw' in step) {
         throw new Error(step.throw);
+      } else if ('init' in step) {
+        // Sent with the session message above.
+      } else if ('rateLimit' in step) {
+        const r = step.rateLimit;
+        yield {
+          kind: 'rate_limit', status: r.status, rateLimitType: r.rateLimitType ?? null, utilization: r.utilization ?? null,
+          resetsAt: resetsAtOf(r, this.now()), overage: r.isUsingOverage === true || r.overageInUse === true,
+        };
+      } else if ('limit' in step) {
+        // Kept before the yield (R4): the runner leaves its loop at this message, which closes the generator there.
+        this.afterLimit.set(sessionId, steps.slice(i + 1));
+        yield {
+          kind: 'rate_limit', status: 'rejected', rateLimitType: 'five_hour', utilization: null,
+          resetsAt: resetsAtOf(step.limit, this.now()), overage: false,
+        };
+        return; // the run ends at the limit
+      } else if ('authError' in step) {
+        yield { kind: 'error', code: 'authentication_failed', text: 'Login expired' };
+        break; // the SDK ends the run here: no later step runs
       } else {
         const { subtype = 'success', costUsd, isError = false, apiErrorStatus, errorText } = step.result;
         yield {

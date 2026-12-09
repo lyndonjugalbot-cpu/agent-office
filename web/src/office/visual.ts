@@ -33,6 +33,11 @@ export function agentVisual(agentId: number, tasks: Task[], seen: SeenAlerts, no
   return { status, action: currentAction(agentId, tasks), alert, tick: end !== null && now < end };
 }
 
+/** Whether the agent is at its desk: it has something queued, running, waiting, or flagged. Waiting for the plan counts. */
+export function isSeated(v: AgentVisual): boolean {
+  return v.alert || v.status === 'queued' || v.status === 'working' || v.status === 'waiting_for_you' || v.status === 'waiting_for_plan';
+}
+
 /** The earliest moment after `now` at which a showing done tick ends, or null when none is showing. */
 export function nextTickExpiry(tasks: Task[], now: number): number | null {
   let next: number | null = null;

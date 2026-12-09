@@ -1,11 +1,12 @@
 import type { Approval, TaskEvent } from '@agent-office/shared';
+import { usageText } from './budget';
 
 /** The one-line text of a timeline entry; `finished` shows the outcome, cost and turns. */
 export function eventLine(e: TaskEvent): string {
   if (e.kind !== 'finished') return e.summary;
   const d = (e.detail ?? {}) as { costUsd?: unknown; numTurns?: unknown; subtype?: unknown };
   const head = d.subtype === 'success' || d.subtype === undefined ? 'Done' : e.summary;
-  const cost = typeof d.costUsd === 'number' ? ` · $${d.costUsd.toFixed(2)}` : '';
+  const cost = typeof d.costUsd === 'number' ? ` · ${usageText(d.costUsd)}` : '';
   const turns = typeof d.numTurns === 'number' ? ` · ${d.numTurns} ${d.numTurns === 1 ? 'turn' : 'turns'}` : '';
   return `${head}${cost}${turns}`;
 }

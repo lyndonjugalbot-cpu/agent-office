@@ -1,5 +1,5 @@
 import { useOffice } from '../state/store';
-import { agentStatus, currentAction, statusLabel } from './status';
+import { agentStatus, currentAction, statusText } from './status';
 
 /** The hired team (fired agents are hidden); clicking a row takes you to the agent's floor. */
 export function TeamList() {
@@ -28,7 +28,7 @@ export function TeamList() {
               <span className="block truncate">{a.nickname}</span>
               {action && <span data-testid={`team-action-${a.id}`} className="block truncate text-xs text-muted">{action}</span>}
             </span>
-            <span className="text-xs text-muted">{statusLabel(status)}</span>
+            <span className="text-xs text-muted">{statusText(status, snapshot.planUsage.limitedUntil, new Date())}</span>
           </button>
         );
       })}
