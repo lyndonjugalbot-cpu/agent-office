@@ -96,11 +96,17 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   });
   // The settings view reads the sign-in status; the status's onChange announces it and starts the queue.
   let settingsRef: SettingsService | undefined;
+  // R13: from a sign-in failure until the re-check settles, the queue starts nothing.
+  let recheckPending = false;
   const claude = new ClaudeAuth({
     probe,
     onChange: (st) => {
-      settingsRef?.announce();
-      if (st.state === 'signed_in') sched().kick();
+      try {
+        settingsRef?.announce();
+        if (st.state === 'signed_in') sched().kick();
+      } catch (err) {
+        console.error('Claude sign-in change handler failed:', err);
+      }
     },
   });
   const settings = createSettings({
@@ -129,8 +135,18 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     projects,
     settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
     // Nothing starts until a sign-in is known; a sign-in failure asks for a new check.
-    signedIn: () => claude.signedIn(),
-    onSignInFailed: () => void claude.check(),
+    signedIn: () => !recheckPending && claude.signedIn(),
+    onSignInFailed: () => {
+      recheckPending = true;
+      void claude.check().catch(() => {}).finally(() => {
+        recheckPending = false;
+        try {
+          if (claude.signedIn()) sched().kick();
+        } catch (err) {
+          console.error('Restarting the queue after a sign-in check failed:', err);
+        }
+      });
+    },
   });
 
   return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, claude };

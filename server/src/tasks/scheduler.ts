@@ -176,7 +176,7 @@ export class TaskScheduler {
 
   /**
    * After a restart nothing is running: working tasks become interrupted, stale approvals are cancelled. It starts
-   * nothing: main.ts calls kick() once the server is listening, so no agent runs if the server fails to start.
+   * nothing: the first sign-in check (started by main.ts once the server is listening) kicks the queue, so no agent runs if the server fails to start.
    */
   recoverOnStartup(): void {
     const { store } = this.d;

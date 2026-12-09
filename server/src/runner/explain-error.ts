@@ -27,8 +27,8 @@ export function explainError(err: unknown): string {
   const code = (n: string) => new RegExp(`\\b${n}\\b`).test(message);
   if (has('Not logged in')) return NOT_SIGNED_IN_MESSAGE;
   if (has('Login expired')) return SIGN_IN_EXPIRED_MESSAGE;
-  // Not a bare "authentication": a proxy's 407 "Proxy Authentication Required" is not a rejected key.
-  if (s === '401' || code('401') || has('authentication_error', 'authentication_failed', 'billing_error')) return SIGN_IN_EXPIRED_MESSAGE;
+  // Not a bare "authentication": a proxy's 407 "Proxy Authentication Required" is not a sign-in failure.
+  if (s === '401' || code('401') || has('authentication_error', 'authentication_failed', 'billing_error', 'oauth_org_not_allowed')) return SIGN_IN_EXPIRED_MESSAGE;
   if (s === '429' || code('429') || has('rate_limit')) return RATE_LIMIT_MESSAGE;
   if (s === '529' || code('529') || has('overloaded')) return OVERLOADED_MESSAGE;
   if (has('ENOTFOUND', 'ECONNRESET', 'ETIMEDOUT', 'fetch failed')) return "Couldn't reach Claude. Check your internet connection.";

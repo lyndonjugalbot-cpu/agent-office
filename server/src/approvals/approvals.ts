@@ -25,7 +25,6 @@ export class Approvals {
       store: Store;
       events: EventBus;
       onPendingChanged: (taskId: number, pending: number) => void;
-      /** The saved API key, kept out of the approval task events. */
       now?: () => Date;
     },
   ) {

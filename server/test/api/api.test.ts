@@ -32,6 +32,7 @@ const SCRIPTS: FakeScript[] = [
 
 let auth: AuthReading;
 let probeCalls: number;
+let gate: Promise<void> | null;
 let repo: string; // a git repo holding the roster fixture, cloned over file://
 let base: string;
 let appHome: string;
@@ -144,9 +145,10 @@ beforeEach(async () => {
   for (const d of [appHome, realHome, folder]) mkdirSync(d);
   auth = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null };
   probeCalls = 0;
+  gate = null;
   deps = createApp({
     home: appHome, realHome, engine: new FakeEngine(SCRIPTS),
-    authProbe: () => { probeCalls++; return Promise.resolve(auth); },
+    authProbe: () => { probeCalls++; return (gate ?? Promise.resolve()).then(() => auth); },
   });
   emitted = [];
   deps.events.subscribe((e) => emitted.push(e));
@@ -159,6 +161,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   deps.scheduler.stopAll();
   await waitFor(() => deps.store.tasks.list({ statuses: ['working', 'waiting_for_you'] }).length === 0);
   for (const s of extraServers.splice(0)) await s.close();
@@ -375,6 +378,21 @@ describe('decisions', () => {
     await waitStatus(t, 'failed');
     expect((await get(`/api/tasks/${t}`)).json().task.error).toBe(SIGN_IN_EXPIRED_MESSAGE);
     await waitFor(() => probeCalls >= 1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(probeCalls).toBe(1);
+  });
+
+  it('R13: after a sign-in failure the queue holds until the re-check resolves', async () => {
+    let release: () => void = () => {};
+    gate = new Promise<void>((r) => { release = r; });
+    const projectId = await createProject();
+    const bad = await createTask(await hire(), projectId, 'BADKEY');
+    await waitStatus(bad, 'failed');
+    const next = await createTask(await hire(SLUG2), projectId, 'QUICK');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await taskStatus(next)).toBe('queued');
+    release();
+    await waitStatus(next, 'done');
   });
 
   it('createApp removes a stored API key and logs it once', async () => {
@@ -470,8 +488,7 @@ describe('decisions', () => {
       other.store.close();
     }
     vi.stubEnv('AGENT_OFFICE_FAKE_AUTH', 'maybe');
-    expect(() => createApp({ home: join(base, 'app6'), realHome })).toThrow();
-    vi.unstubAllEnvs();
+    expect(() => createApp({ home: join(base, 'app6'), realHome })).toThrow(/AGENT_OFFICE_FAKE_AUTH/);
   });
 
   it('D4: AGENT_OFFICE_ENGINE=fake loads the script file', async () => {

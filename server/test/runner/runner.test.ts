@@ -127,7 +127,7 @@ describe('Runner', () => {
     });
   });
 
-  it('I2: a success result with is_error and status 401 is a rejected key, not done', async () => {
+  it('I2: a success result with is_error and status 401 is a sign-in failure, not done', async () => {
     expect(await runFake([{ result: { costUsd: 0, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' } }])).toEqual({
       status: 'failed', costUsd: 0, error: SIGN_IN_EXPIRED_MESSAGE,
     });
@@ -385,7 +385,7 @@ describe('Runner cost accounting (I1, Ruling R42)', () => {
 });
 
 describe('Runner group C round 2', () => {
-  it('1: a throw after an is_error 401 result still reports the rejected key', async () => {
+  it('1: a throw after an is_error 401 result still reports the sign-in failure', async () => {
     build([[]]);
     engine.run = async function* () {
       yield { kind: 'session', sessionId: 's1' };

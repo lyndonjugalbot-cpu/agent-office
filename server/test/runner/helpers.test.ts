@@ -71,7 +71,7 @@ describe('explainError', () => {
     expect(explainError(new Error('took 4012ms'))).toBe('took 4012ms');
     expect(explainError(new Error('401 and rate_limit'))).toBe(SIGN_IN_EXPIRED_MESSAGE);
   });
-  it('I2: a bare "authentication" (a proxy 407) is not a rejected key', () => {
+  it('I2: a bare "authentication" (a proxy 407) is not a sign-in failure', () => {
     expect(explainError(new Error('407 Proxy Authentication Required'))).toBe('407 Proxy Authentication Required');
     expect(explainError(new Error('proxy authentication failed'))).toBe('proxy authentication failed');
     expect(explainError(new Error('authentication_error: invalid x-api-key'))).toBe(SIGN_IN_EXPIRED_MESSAGE);
@@ -90,6 +90,11 @@ describe('explainError', () => {
 describe('sign-in messages', () => {
   it('maps Claude Code "Not logged in" to NOT_SIGNED_IN_MESSAGE', () => {
     expect(explainError('Not logged in · Please run /login')).toBe(NOT_SIGNED_IN_MESSAGE);
+  });
+  it('maps Login expired and oauth_org_not_allowed in explainError, and Not logged in text in explainResultError', () => {
+    expect(explainError('Login expired · Please run /login')).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    expect(explainError('oauth_org_not_allowed')).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    expect(explainResultError({ text: 'Not logged in · Please run /login' })).toBe(NOT_SIGNED_IN_MESSAGE);
   });
   it('isSignInFailure is true for the two sign-in messages only', () => {
     expect(isSignInFailure(SIGN_IN_EXPIRED_MESSAGE)).toBe(true);

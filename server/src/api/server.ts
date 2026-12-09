@@ -32,7 +32,7 @@ export const SECURITY_HEADERS = {
  * with an SPA fallback (production).
  */
 export async function buildServer(deps: AppDeps, o: { port: number; dev: boolean; webDist?: string }): Promise<FastifyInstance> {
-  // No request logging: request bodies (the API key on PUT /api/settings) must never reach a log.
+  // No request logging: request bodies (settings, task instructions) must never reach a log.
   const app = Fastify({ logger: false });
 
   // The websocket plugin first: its onRequest hook marks upgrade requests, so a socket refused by the guards below
