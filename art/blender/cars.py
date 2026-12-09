@@ -644,6 +644,18 @@ def plate(parts, sign, h0, half=0.12):
     parts.cast("trim", "plate", grid, lift=0.006)
 
 
+def rear_lamps(parts, xs, hs):
+    """A tall tail lamp at each back corner, cast straight onto the flat back between xs (out from the middle) and the
+    heights hs. Every ray must land on the back itself, facing backwards: one past where the corner rounds off would
+    glance along the side and stretch the lamp down it, a lit streak the bloom picks up. Close columns (0.02 apart)
+    follow the back's slight curve towards the corner, so the paint never shows through the lamp."""
+    for sgn in (1, -1):
+        grid = [[(tile(sgn * x, -4, h), way(0, 1, 0)) for x in xs] for h in hs]
+        hits = parts.cast("lights", "tail", grid)
+        if not all(h is not None and h[1].y > 0.9 for row in hits for h in row):  # Blender +y is the car's back
+            raise RuntimeError("a tail lamp runs off the back onto the side")
+
+
 def arch_trims(parts, sp, dims, width=0.06, lift=0.008):
     """Black wheel-arch trims: a band `width` wide round each arch's edge, standing `lift` off the body like a flare,
     with a lip down to the body along its inner edge. The edge is found by casting at the side, closer in to the axle
@@ -875,10 +887,7 @@ def dress(kind, sp, dims, parts, body):
         # arch trims; a window in the cab's back wall.
         for bs in corners(steps(22, 50, 6)):
             parts.cast("lights", "headlight", around(nose, bs, lead - 0.075, lead - 0.025))
-        for sgn in (1, -1):
-            grid = [[(tile(sgn * x, -4, h), way(0, 1, 0)) for x in steps(0.385, 0.465, 2)]
-                    for h in steps(0.42, 0.62, 3)]
-            parts.cast("lights", "tail", grid)
+        rear_lamps(parts, steps(0.35, 0.43, 4), steps(0.42, 0.62, 3))
         parts.cast("trim", "plastic", around(nose, steps(-23, 23, 8), 0.30, lead - 0.03))
         parts.cast("trim", "plastic", around(nose, steps(-46, 46, 12), low + 0.02, 0.27))
         parts.cast("trim", "plastic", around(tail, steps(136, 224, 10), low + 0.02, 0.27))
@@ -893,9 +902,7 @@ def dress(kind, sp, dims, parts, body):
         # rear doors' split; a rubbing strip along each side and the sliding door's rail behind the door.
         for bs in corners(steps(24, 50, 6)):
             parts.cast("lights", "headlight", around(nose, bs, lead - 0.07, lead - 0.025))
-        for sgn in (1, -1):
-            grid = [[(tile(sgn * x, -4, h), way(0, 1, 0)) for x in steps(0.40, 0.48, 2)] for h in steps(0.32, 0.72, 4)]
-            parts.cast("lights", "tail", grid)
+        rear_lamps(parts, steps(0.38, 0.46, 4), steps(0.32, 0.72, 4))
         parts.cast("trim", "plastic", around(nose, steps(-24, 24, 8), 0.36, lead - 0.035))
         parts.cast("trim", "plastic", around(nose, steps(-50, 50, 14), low + 0.02, 0.30))
         parts.cast("trim", "plastic", around(tail, steps(130, 230, 14), low + 0.02, 0.26))
