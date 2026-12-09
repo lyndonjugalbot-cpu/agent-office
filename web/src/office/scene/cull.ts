@@ -10,8 +10,8 @@ import type { Spot } from './streetModels';
 export interface Ball { x: number; y: number; z: number; r: number }
 
 /**
- * Added to every tree's radius, in tiles: the breeze moves a twig tip at most about 0.17 (breeze.ts, at the smallest
- * scale), and the rest covers the shadow's soft edge and bias.
+ * Added to every tree's radius, in tiles: the breeze moves a twig tip at most 0.15 (0.12, plus 0.03 of leaf flutter:
+ * breeze.ts), the same in the world at every scale, and the rest covers the shadow's soft edge and bias.
  */
 export const SPOT_MARGIN = 0.5;
 
