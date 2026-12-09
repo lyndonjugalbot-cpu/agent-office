@@ -74,7 +74,8 @@ export function lightAt(road: Road, t: number): LightState {
 
 export interface StreetProp { kind: 'lamp' | 'trafficLight'; x: number; y: number; yaw: number; variant: number }
 
-// Each strip runs along a kerb 0.3 in from its road. yaw faces the road.
+// Each strip runs along a kerb LAMP_IN from its road, with the lamps on it. yaw faces the road.
+const LAMP_IN = 0.3;
 const STRIPS: { fixed: number; horizontal: boolean; from: number; to: number; yaw: number }[] = [
   { fixed: 16.7, horizontal: true, from: -21, to: 21, yaw: 0 }, // x -21..21, kerb y 16.7
   { fixed: 16.7, horizontal: true, from: 34, to: 40, yaw: 0 },
@@ -85,6 +86,12 @@ const STRIPS: { fixed: number; horizontal: boolean; from: number; to: number; ya
   { fixed: 30.3, horizontal: false, from: -21, to: 9, yaw: -Math.PI / 2 },
   { fixed: 30.3, horizontal: false, from: 28, to: 40, yaw: -Math.PI / 2 },
 ];
+/**
+ * The avenue trees stand AVENUE_IN from the road, nearer it than the lamps. People walk the pavement 0.6 in from the
+ * road, and a figure's head reaches 0.3 to its side and a plane trunk's root flare about 0.25 round it, so trunks on the
+ * lamps' line would brush the people passing.
+ */
+export const AVENUE_IN = 0.1;
 
 function buildProps(): StreetProp[] {
   const props: StreetProp[] = [];
@@ -195,13 +202,15 @@ function buildTreeSpots(): TreeSpot[] {
   const avenueOk = (x: number, y: number): boolean =>
     !(x >= 9 && x <= 14 && y > 15 && y < 17) && rectDist(x, y, CROSSROADS) >= 2 && clearOfPosts(x, y);
   const rng = seeded(1);
-  // The same eight strips as buildProps: a tree on each strip's kerb line at from + 3 + 6k.
+  // The same eight strips as buildProps: a tree at from + 3 + 6k along each, on the strip's kerb moved towards the
+  // road (the way the strip faces) to AVENUE_IN from it.
   for (const s of STRIPS) {
+    const line = s.fixed + (LAMP_IN - AVENUE_IN) * (s.horizontal ? Math.cos(s.yaw) : Math.sin(s.yaw));
     for (let a = s.from + 3; a <= s.to; a += 6) {
       let spot: { x: number; y: number } | null = null;
       for (let d = 0; d <= 1.5 + 1e-9 && !spot; d = Math.round((d + 0.1) * 10) / 10) {
         for (const sign of d === 0 ? [0] : [-1, 1]) {
-          const x = s.horizontal ? a + sign * d : s.fixed, y = s.horizontal ? s.fixed : a + sign * d;
+          const x = s.horizontal ? a + sign * d : line, y = s.horizontal ? line : a + sign * d;
           if (avenueOk(x, y)) { spot = { x, y }; break; }
         }
       }
