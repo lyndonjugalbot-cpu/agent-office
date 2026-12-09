@@ -18,8 +18,8 @@ import { boxOf, cloneCharacter, prepareModel, useOfficeModels, type CharacterRig
 import type { LookState } from '../lookState';
 import { prefersReducedMotion } from '../motion';
 import {
-  CAR_LEN, carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, lookProps, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime, treeSpots,
-  type LightState, type LookPropKind, type Mover, type Road, type StreetProp, type TreeSpecies,
+  CAR_LEN, carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, lookProps, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime,
+  type LightState, type LookPropKind, type Mover, type Road, type StreetProp,
 } from '../street';
 import type { TileRect } from '../tiles';
 import type { Staging } from '../transition';
@@ -27,8 +27,9 @@ import { setOpacity } from './Floor';
 import { Kind, type Outcome } from './Kind';
 import {
   GRASS_Y, Instanced, ownMaterials, PAVEMENT_H, ROAD_Y, spot, standOn, useBakedLook, usePreparedProp,
-  type Frame, type FrameRef, type LiveRef, type Spot,
+  type DrawnRef, type Frame, type FrameRef, type LiveRef, type Spot,
 } from './streetModels';
+import { KenneyTrees, LookTrees } from './Trees';
 
 const GRASS_COLOUR = '#a9c8a0';
 const ASPHALT_COLOUR = '#5b6370';
@@ -43,8 +44,6 @@ const DASH = 1, DASH_GAP = 1, DASH_W = 0.15;
 /** Heights once scaled (a figure is 0.9 tall, a storey 3). Cars are scaled so their length is CAR_LEN. */
 const LAMP_H = 2.2;
 const TRAFFIC_LIGHT_H = 1.8;
-const TREE_H: Record<'treeA' | 'treeB' | 'treeC', number> = { treeA: 2.4, treeB: 2.8, treeC: 2.0 };
-const TREES = ['treeA', 'treeB', 'treeC'] as const;
 
 /** The lamp's arm reaches toward the kit's -z: turned so it reaches over the road at the prop's yaw. */
 const LAMP_FORWARD_YAW = Math.PI;
@@ -150,10 +149,6 @@ function Ground({ grass }: { grass: boolean }): JSX.Element {
 
 const PROPS = streetProps();
 const LAMP_SPOTS: readonly Spot[] = PROPS.filter((p) => p.kind === 'lamp').map(spot);
-// Until the new trees are drawn, each species stands in as a Kenney tree: plane, birch and maple as treeA, pine treeB, oak treeC.
-const KENNEY_OF: Record<TreeSpecies, number> = { plane: 0, birch: 0, maple: 0, pine: 1, oak: 2 };
-const TREE_SPOTS: readonly (readonly Spot[])[] = TREES.map((_, v) =>
-  treeSpots().filter((t) => KENNEY_OF[t.species] === v).map((t) => ({ x: t.x, y: t.y, h: standOn(t.x, t.y), yaw: t.yaw })));
 const LIGHT_PROPS: readonly StreetProp[] = PROPS.filter((p) => p.kind === 'trafficLight');
 const LIGHT_SPOTS: readonly Spot[] = LIGHT_PROPS.map(spot);
 
@@ -205,17 +200,6 @@ function LookProp({ model, at }: { model: Model; at: readonly Spot[] }): JSX.Ele
 function LookLamps(): JSX.Element {
   const model = useGLTF(LOOK.lamp) as unknown as Model;
   return <Instanced model={useBakedLook(model)} at={LAMP_SPOTS} />;
-}
-
-function Trees(): JSX.Element {
-  const names = TREES.filter((n) => STREET_PROPS[n] !== null);
-  const models = useGLTF(names.map((n) => STREET_PROPS[n] as string)) as unknown as Model[];
-  return <>{names.map((n, i) => <Tree key={n} name={n} model={models[i]} />)}</>;
-}
-
-function Tree({ name, model }: { name: (typeof TREES)[number]; model: Model }): JSX.Element {
-  const prepared = usePreparedProp(model, TREE_H[name], 0, false);
-  return <Instanced model={prepared} at={TREE_SPOTS[TREES.indexOf(name)]} />;
 }
 
 /** Where a traffic light's three lamps sit at yaw 0 (facing +z): their heights, their front, their size. */
@@ -434,10 +418,13 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   const statics = useRef<Group>(null);
   const frame = useRef<Frame>({ alpha: 0, t: 0, frozen: false, cars: [], people: [] });
   const live = useRef({ cars: false, people: false });
+  // What the look's trees (and later its cars) drew, for the dev hook.
+  const drawn = useRef<DrawnRef['current']>({ wind: null, wheels: [] });
   const shown = useRef(1);
-  // The base's top is the grass once it has loaded; the look's lamps give way to today's if they fail.
+  // The base's top is the grass once it has loaded; the look's lamps and trees give way to today's if they fail.
   const [baseLoaded, setBaseLoaded] = useState(false);
   const [lampsFailed, setLampsFailed] = useState(false);
+  const [treesFailed, setTreesFailed] = useState(false);
   const onBase = useCallback((outcome: Outcome) => {
     lookRef.current.settled.base = outcome;
     setBaseLoaded(outcome === 'loaded');
@@ -446,6 +433,10 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   const onLamps = useCallback((outcome: Outcome) => {
     lookRef.current.settled.lamps = outcome;
     setLampsFailed(outcome === 'failed');
+  }, [lookRef]);
+  const onTrees = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.trees = outcome;
+    setTreesFailed(outcome === 'failed');
   }, [lookRef]);
 
   // Priority -0.5: after the Driver's -1 (which sets this frame's staging), whatever the mount order, and before the
@@ -493,7 +484,13 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
         {lampsFailed
           ? <Kind key="today" name="lamps"><Lamps /></Kind>
           : <Kind key="look" name="lamps" warning="The street's lamps failed to load; today's lamps stand in:" onSettle={onLamps}><LookLamps /></Kind>}
-        <Kind name="trees"><Trees /></Kind>
+        {treesFailed
+          ? <Kind key="today-trees" name="trees"><KenneyTrees /></Kind>
+          : (
+            <Kind key="look-trees" name="trees" warning="The street's trees failed to load; today's trees stand in:" onSettle={onTrees}>
+              <LookTrees frame={frame} drawn={drawn} />
+            </Kind>
+          )}
         <Kind name="traffic lights"><TrafficLights frame={frame} /></Kind>
       </group>
       <Kind name="cars"><Cars frame={frame} live={live} /></Kind>

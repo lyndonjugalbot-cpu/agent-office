@@ -114,7 +114,7 @@ export async function street(page: Page): Promise<StreetReading> {
   return reading!;
 }
 
-export type LookKind = 'tower' | 'windows' | 'base' | 'props' | 'lamps';
+export type LookKind = 'tower' | 'windows' | 'base' | 'props' | 'lamps' | 'trees';
 export interface LookReading {
   loaded: boolean; fallback: boolean; bloom: boolean; storeys: number; bands: number[];
   /** Each storey's drawn alpha. */

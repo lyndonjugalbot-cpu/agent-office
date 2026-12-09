@@ -20,12 +20,15 @@ export interface Frame { alpha: number; t: number; frozen: boolean; cars: readon
 export type FrameRef = { current: Frame };
 /** Whether each kind of mover is drawn (loaded and mounted), so the counts say what was drawn. */
 export type LiveRef = { current: { cars: boolean; people: boolean } };
+/** What the look's moving parts drew last: the breeze's clock (null while no breeze is drawn) and each car's wheel angle. */
+export type DrawnRef = { current: { wind: number | null; wheels: number[] } };
 
 const inside = (r: TileRect, x: number, y: number): boolean => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 /** A prop stands on the pavement if it's on one, else on the grass. */
 export const standOn = (x: number, y: number): number => (PAVEMENTS.some((r) => inside(r, x, y)) ? PAVEMENT_H : GRASS_Y);
 
-export interface Spot { x: number; y: number; h: number; yaw: number }
+/** Where one instance stands: x, app y, its height, its yaw, and its uniform scale (1 if left out). */
+export interface Spot { x: number; y: number; h: number; yaw: number; scale?: number }
 export const spot = (p: StreetProp): Spot => ({ x: p.x, y: p.y, h: standOn(p.x, p.y), yaw: p.yaw });
 
 /**
@@ -65,7 +68,8 @@ export function Instanced({ model, at }: { model: Pick<Prepared, 'meshes'>; at: 
   return <>{model.meshes.map((m) => <InstancedPart key={m.uuid} mesh={m} at={at} />)}</>;
 }
 
-export function InstancedPart({ mesh, at }: { mesh: Mesh; at: readonly Spot[] }): JSX.Element {
+/** `customDepth`, if given, draws the part's shadow (see sway.ts). */
+export function InstancedPart({ mesh, at, customDepth }: { mesh: Mesh; at: readonly Spot[]; customDepth?: Material }): JSX.Element {
   const ref = useRef<InstancedMesh>(null);
   useLayoutEffect(() => {
     const m = ref.current;
@@ -74,13 +78,17 @@ export function InstancedPart({ mesh, at }: { mesh: Mesh; at: readonly Spot[] })
     at.forEach((p, i) => {
       o.position.set(p.x, p.h, p.y);
       o.rotation.set(0, p.yaw, 0);
+      o.scale.setScalar(p.scale ?? 1);
       o.updateMatrix();
       m.setMatrixAt(i, o.matrix);
     });
     m.instanceMatrix.needsUpdate = true;
     m.computeBoundingSphere();
   }, [at]);
-  return <instancedMesh key={at.length} ref={ref} args={[mesh.geometry, mesh.material, at.length]} castShadow receiveShadow />;
+  return (
+    <instancedMesh key={at.length} ref={ref} args={[mesh.geometry, mesh.material, at.length]} customDepthMaterial={customDepth}
+      castShadow receiveShadow />
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
