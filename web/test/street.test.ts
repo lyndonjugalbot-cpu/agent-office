@@ -3,7 +3,8 @@ import { describe, expect, test } from 'vitest';
 import {
   CAR_GAP, CAR_KINDS, CAR_SIZES, CAR_SPEED, CROSSROADS, FADE_TILES, FRONT_ROAD, FROZEN_T, GROUND, LANE_LOOP, PAVEMENTS,
   PERSON_GAP_S, PERSON_ROUTES, personDistance, SHADOW_BOX, SIDE_ROAD, STREET_FRAME, TREE_SPECIES, carsAt, lightAt, peopleAt,
-  streetProps, streetTime, PAINT, WHEEL_R, carKindOf, carPaint, wheelTurn, lookProps, treeSpots, type LookProp, type Mover, type TreeSpot,
+  streetProps, streetTime, PAINT, WHEEL_R, carKindOf, carPaint, wheelTurn, lookProps, treeSpots, AVENUE_IN, type LookProp, type Mover,
+  type TreeSpot,
 } from '../src/office/street';
 import { CHARACTERS } from '../src/office/art';
 import type { TileRect } from '../src/office/tiles';
@@ -383,13 +384,34 @@ describe('tree spots', () => {
     expect(groves).toHaveLength(71);
     expect(new Set(groves.map((s) => s.species))).toEqual(new Set(['oak', 'birch', 'pine', 'maple']));
   });
-  test('avenue trees stand on the kerb lines, 3 from the lamps, clear of the doorway, crossroads and posts', () => {
+  test('avenue trees stand on their kerb lines, 3 along from the lamps, clear of the doorway, crossroads and posts', () => {
+    // The trees' kerb lines run AVENUE_IN in from each road's two edges: y 16.9 and 23.1 by the front road, x 23.9 and
+    // 30.1 by the side road. The lamps' lines are 0.3 in from the road.
+    const frontLines = [FRONT_ROAD.y - AVENUE_IN, FRONT_ROAD.y + FRONT_ROAD.h + AVENUE_IN];
+    const sideLines = [SIDE_ROAD.x - AVENUE_IN, SIDE_ROAD.x + SIDE_ROAD.w + AVENUE_IN];
+    expect([...frontLines, ...sideLines].map((l) => +l.toFixed(9))).toEqual([16.9, 23.1, 23.9, 30.1]);
+    const lamps = streetProps().filter((p) => p.kind === 'lamp');
+    // The one spot moved along its kerb: x 6 is too near the lobby's bollard at (6, 16.85), so that tree stands at 5.2.
+    const shifted = (s: TreeSpot): boolean => Math.abs(s.x - 5.2) < 1e-9 && Math.abs(s.y - frontLines[0]) < 1e-9;
+    expect(avenue.filter(shifted)).toHaveLength(1);
     for (const s of avenue) {
+      const msg = JSON.stringify(s);
+      const byFront = frontLines.some((l) => Math.abs(s.y - l) < 1e-9);
+      const bySide = sideLines.some((l) => Math.abs(s.x - l) < 1e-9);
+      expect(byFront !== bySide, msg).toBe(true); // on exactly one kerb line
+      const near = lamps.reduce((a, b) => (Math.hypot(b.x - s.x, b.y - s.y) < Math.hypot(a.x - s.x, a.y - s.y) ? b : a));
+      if (shifted(s)) {
+        expect(Math.hypot(near.x - s.x, near.y - s.y), msg).toBeGreaterThanOrEqual(1.5);
+      } else {
+        // 3 along the kerb from its nearest lamp, and 0.3 - AVENUE_IN nearer the road than the lamp's line
+        expect(Math.abs(byFront ? near.x - s.x : near.y - s.y), msg).toBeCloseTo(3, 9);
+        expect(Math.abs(byFront ? near.y - s.y : near.x - s.x), msg).toBeCloseTo(0.3 - AVENUE_IN, 9);
+      }
       expect(dist(s.x, s.y, CROSSROADS)).toBeGreaterThanOrEqual(2);
       expect(s.x >= 9 && s.x <= 14 && s.y > 15 && s.y < 17).toBe(false);
       expect(Math.min(...posts.map((p) => Math.hypot(p.x - s.x, p.y - s.y)))).toBeGreaterThanOrEqual(0.8);
     }
-    expect(streetProps().filter((p) => p.kind === 'lamp')).toHaveLength(20); // the lamps don't move
+    expect(lamps).toHaveLength(20); // the lamps don't move
   });
   test('grove trunks keep the spacing rules', () => {
     const land = lookProps().filter((p) => ['bench', 'flowerBedRound', 'flowerBedLong', 'hedge', 'rockA', 'rockB'].includes(p.kind));
