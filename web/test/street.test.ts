@@ -440,7 +440,18 @@ describe('tree spots', () => {
     }
   });
   test('yaw and scale are fixed and within range', () => {
-    expect(treeSpots()).toEqual(spots);
+    // Pinned: the first avenue tree, the first grove tree and the last. A change to the seeds, the draw order or the
+    // placement rules moves them.
+    const pinned: [number, Pick<TreeSpot, 'species' | 'x' | 'y' | 'yaw' | 'scale'>][] = [
+      [0, { species: 'plane', x: -18, y: 16.9, yaw: 0.017189043124, scale: 1.025414788118 }],
+      [29, { species: 'maple', x: -13.206476035766, y: -9.309117206822, yaw: 4.313571360853, scale: 1.010451150499 }],
+      [99, { species: 'maple', x: 35.605019676045, y: 35.715187350160, yaw: 0.568965719729, scale: 1.030140041886 }],
+    ];
+    for (const [i, want] of pinned) {
+      const s = spots[i];
+      expect(s.species, `spot ${i}`).toBe(want.species);
+      for (const k of ['x', 'y', 'yaw', 'scale'] as const) expect(s[k], `spot ${i} ${k}`).toBeCloseTo(want[k], 9);
+    }
     for (const s of spots) { expect(s.scale).toBeGreaterThanOrEqual(0.9); expect(s.scale).toBeLessThanOrEqual(1.1); expect(s.yaw).toBeGreaterThanOrEqual(0); expect(s.yaw).toBeLessThan(2 * Math.PI); }
   });
 });
