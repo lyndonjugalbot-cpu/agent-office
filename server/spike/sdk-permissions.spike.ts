@@ -28,7 +28,7 @@ import {
   type Call,
   type RunObs,
 } from './analyse.js';
-import { leaksSecret, makeSanitiser, scrubRateLimits } from './sanitise.js';
+import { leaksEmail, leaksSecret, makeSanitiser, scrubRateLimits } from './sanitise.js';
 import { buildOptions, SPIKE_SANDBOX, spikeWhere } from './options.js';
 import { binaryProbe, requireSignedIn, type AuthReading } from '../src/claude/auth-status.js';
 import { resolveClaudeBinary } from '../src/claude/binary.js';
@@ -246,7 +246,7 @@ async function main(): Promise<number> {
     suggestedFindings: analysis.findings,
   };
 
-  // ---------- sanitise, then guard against any Anthropic key in BOTH outputs ----------
+  // ---------- sanitise, then guard against any Anthropic key or the account's email in BOTH outputs ----------
   let username = '';
   try {
     username = userInfo().username;
@@ -259,11 +259,16 @@ async function main(): Promise<number> {
     home: homedir(),
     username,
     appRoot: paths.root,
+    email: auth.email,
   });
   const reportJson = sanitise(JSON.stringify(report, null, 2));
   const fixture = sanitise(JSON.stringify(scrubRateLimits(run1.messages), null, 2));
   if (leaksSecret(reportJson) || leaksSecret(fixture)) {
     console.error('ABORT: an Anthropic key (sk-ant-) appears in the output. Nothing was written or printed.');
+    return 2;
+  }
+  if (leaksEmail(reportJson, auth.email) || leaksEmail(fixture, auth.email)) {
+    console.error("ABORT: the Claude account's email appears in the output. Nothing was written or printed.");
     return 2;
   }
 

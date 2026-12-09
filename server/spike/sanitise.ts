@@ -1,6 +1,6 @@
 /**
  * Pure output scrubbing for the SDK spike, so the report and the committed fixture never carry the
- * owner's temp paths, home folder, username or any Anthropic key. No I/O: unit-tested directly.
+ * owner's temp paths, home folder, username, account email or any Anthropic key. No I/O: unit-tested directly.
  */
 export interface SanitiseContext {
   /** the spike temp root, in every form the OS may print (realpath and as created) */
@@ -11,7 +11,12 @@ export interface SanitiseContext {
   username: string;
   /** the app's data folder (`paths.root`), which AGENT_OFFICE_HOME may place outside the home folder */
   appRoot?: string;
+  /** the signed-in account's email, from the sign-in check (M5) */
+  email?: string | null;
 }
+
+/** What the account's email becomes in the output. */
+export const EMAIL_PLACEHOLDER = 'you@example.com';
 
 const SUBDIRS = ['project', 'outside'];
 /** macOS per-user temp dirs: /var/folders/xx/yyyy/T, with or without the /private prefix */
@@ -37,8 +42,11 @@ export function makeSanitiser(ctx: SanitiseContext): (s: string) => string {
   pairs.sort((a, b) => b[0].length - a[0].length); // longest first, so /private/var wins over /var
   const user =
     ctx.username.length >= 3 ? new RegExp(`(?<![A-Za-z0-9_])${escapeRe(ctx.username)}(?![A-Za-z0-9_])`, 'gi') : null;
+  const email = ctx.email ? new RegExp(escapeRe(ctx.email), 'gi') : null;
 
   return (s: string) => {
+    // The email first: the username may be part of it.
+    if (email) s = s.replace(email, EMAIL_PLACEHOLDER);
     for (const [from, to] of pairs) s = s.split(from).join(to);
     s = s.replace(MAC_TMP, '/tmp');
     if (ctx.home) s = s.split(ctx.home).join('/home/owner');
@@ -62,3 +70,9 @@ export function scrubRateLimits(messages: unknown[]): unknown[] {
 
 /** True if the text holds anything shaped like an Anthropic key (`sk-ant-`). */
 export const leaksSecret = (text: string): boolean => /sk-ant-/.test(text);
+
+/** True if the signed-in account's email (any letter case) is still in the text. The placeholder is not a leak. */
+export function leaksEmail(text: string, email: string | null | undefined): boolean {
+  if (!email || email.toLowerCase() === EMAIL_PLACEHOLDER) return false;
+  return text.toLowerCase().includes(email.toLowerCase());
+}

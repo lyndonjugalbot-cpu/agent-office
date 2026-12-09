@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leaksSecret, makeSanitiser, scrubRateLimits } from '../../spike/sanitise.js';
+import { leaksEmail, leaksSecret, makeSanitiser, scrubRateLimits } from '../../spike/sanitise.js';
 
 const RAW = '/var/folders/ab/cd12ef/T/agent-office-spike-XYZ';
 const REAL = `/private${RAW}`;
@@ -47,6 +47,31 @@ describe('the app folder', () => {
   it('is replaced even when it sits outside the home folder', () => {
     const s = makeSanitiser({ ...ctx, appRoot: '/Volumes/X/.agent-office' });
     expect(s('/Volumes/X/.agent-office/claude/projects/a.jsonl')).toBe('/home/owner/.agent-office/claude/projects/a.jsonl');
+  });
+});
+
+describe("the signed-in account's email (M5)", () => {
+  const s = makeSanitiser({ ...ctx, email: 'Sample.User+x@Mail.example.org' });
+
+  it('is replaced by the placeholder, in any letter case', () =>
+    expect(s('"email":"sample.user+x@mail.example.org", and Sample.User+x@Mail.example.org')).toBe(
+      '"email":"you@example.com", and you@example.com',
+    ));
+
+  it('is replaced before the username, so no part of it is left', () => {
+    const u = makeSanitiser({ ...ctx, username: 'sampleuser', email: 'sampleuser@example.net' });
+    expect(u('by sampleuser@example.net')).toBe('by you@example.com');
+  });
+
+  it('is found when it survives, in any letter case', () => {
+    expect(leaksEmail('x SAMPLE.USER+X@mail.example.org y', 'Sample.User+x@Mail.example.org')).toBe(true);
+    expect(leaksEmail('x you@example.com y', 'Sample.User+x@Mail.example.org')).toBe(false);
+  });
+
+  it('no email, or the placeholder itself, finds nothing', () => {
+    expect(leaksEmail('you@example.com', null)).toBe(false);
+    expect(leaksEmail('you@example.com', 'you@example.com')).toBe(false);
+    expect(makeSanitiser({ ...ctx, email: null })('a@b.c')).toBe('a@b.c');
   });
 });
 
