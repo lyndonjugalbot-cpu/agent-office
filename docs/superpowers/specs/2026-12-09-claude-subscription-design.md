@@ -197,7 +197,7 @@ The runner forwards every `rate_limit_event` to a small in-server `PlanUsage` st
 - `limitedUntil`, an ISO time or null;
 - `updatedAt`.
 
-Utilization is normalised to 0–100. The plan pins the unit the SDK sends. `limitedUntil` is also saved in the
+The SDK sends utilization as a fraction of the window (usually 0–1, above 1 past a window). The store keeps it as a whole percentage, clamped to 0–100. `limitedUntil` is also saved in the
 settings table, so a restart remembers a limit. The rest is rebuilt from the next event.
 
 The store reaches the browser in the state snapshot and as a `plan.usage` event. The SDK's experimental
@@ -210,7 +210,7 @@ A run has reached the limit when any of these happens:
 - a `rate_limit_event` arrives with `status: 'rejected'`, or with extra usage in use (§4.6);
 - an assistant message arrives with `error: 'rate_limit'` while the status is `signed_in`;
 - the run ends with an error whose text is one of Claude Code's limit messages: "hit your session limit", "hit
-  your weekly limit", "hit your Opus limit", "hit your Sonnet limit", "usage limit" or "limit reached".
+  your weekly limit", "hit your Opus limit", "hit your Sonnet limit", "hit your limit", "usage limit" or "limit reached".
 
 **What happens then:**
 
@@ -253,8 +253,9 @@ The spend pill (`$0.00`) becomes a plan pill:
 - **Hover** shows each known window with its reset time.
 - **Clicking the pill** opens Settings.
 - **Times** are shown in the browser's local time.
+- **One window known.** The unknown window shows "—" ("Plan 42% · Week —"). With neither known, the pill shows "Plan —".
 - **Naming test.** The top-bar accessible-names test (look spec R18 and R19) changes on purpose for this pill.
-  Every other control's name stays the same.
+  The Settings budget field's label also changes (§6.6). Every other control's name stays the same.
 
 ### 6.5 Agents waiting for the plan
 
@@ -284,11 +285,11 @@ the owner's plan:
 
 - **Script steps:**
   - `{ "init": { "apiKeySource": "none" } }`. The fake sends `'none'` when a script doesn't say.
-  - `{ "rateLimit": { "status": "allowed", "rateLimitType": "five_hour", "utilization": 42, "resetsAt": <epoch s> } }`
+  - `{ "rateLimit": { "status": "allowed", "rateLimitType": "five_hour", "utilization": 0.42, "resetsAt": <epoch s> } }`
   - `{ "limit": { "resetsAt": <epoch s> } }`, which ends the run as a limit.
   - `{ "authError": true }`
 - **Fake sign-in status:** `AGENT_OFFICE_FAKE_AUTH=signed_in|signed_out|wrong_method|unavailable`, default
-  `signed_in`. When set, the status check uses this value instead of running the binary.
+  `signed_in`. Whenever the engine is fake, the status check uses this value instead of running the binary. A `<app root>/fake-auth` file holding a valid state overrides it on each check, so browser tests can switch states. The real engine always asks the binary.
 
 ## 8. The verification spike and the smoke test
 
@@ -297,7 +298,7 @@ the owner's plan:
 - **The spike's setup.** It keeps its own temporary project and outside folders. Its Claude folder is the app's,
   and it blocks the app home exactly as the app does. So the oversized-output check (F5) still tests the folder
   agents really use.
-- **Recorded facts.** The spike records `apiKeySource` and `subscription_type` from the init message. Its leak
+- **Recorded facts.** The spike records `apiKeySource` from each run's init message, and the plan (`subscriptionType`) from the sign-in check it makes before starting. The init message carries no plan. Its leak
   check looks for any `sk-ant-` string in the report and fixture.
 - **Unlock conditions** (`docs/superpowers/spikes/2026-11-30-sdk-permissions.md`):
   - The cumulative-cost condition (R42) and the "stopped runs record $0" note now talk about Claude's usage
