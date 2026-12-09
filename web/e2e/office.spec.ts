@@ -793,7 +793,7 @@ test('with reduced motion the street stands still', async ({ page }) => {
 });
 
 test('a street model that fails to load leaves the office working', async ({ page }) => {
-  await page.route(/\/assets\/kenney\/(car-kit|city-kit-roads|nature-kit)\//, (r) => r.abort());
+  await page.route(/\/assets\/(kenney\/(car-kit|city-kit-roads|nature-kit)|office-look\/(tree|car)-)/, (r) => r.abort());
   await setup(page);
   await officeReady(page);
   await expect(page.getByTestId('office-unavailable')).toHaveCount(0);

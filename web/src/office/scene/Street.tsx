@@ -23,7 +23,7 @@ import {
 } from '../street';
 import type { TileRect } from '../tiles';
 import type { Staging } from '../transition';
-import { KenneyCars } from './Cars';
+import { KenneyCars, LookCars } from './Cars';
 import { setOpacity } from './Floor';
 import { Kind, type Outcome } from './Kind';
 import {
@@ -358,13 +358,14 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   const statics = useRef<Group>(null);
   const frame = useRef<Frame>({ alpha: 0, t: 0, frozen: false, cars: [], people: [] });
   const live = useRef({ cars: false, people: false });
-  // What the look's trees (and later its cars) drew, for the dev hook.
+  // What the look's trees and cars drew, for the dev hook.
   const drawn = useRef<DrawnRef['current']>({ wind: null, wheels: [] });
   const shown = useRef(1);
-  // The base's top is the grass once it has loaded; the look's lamps and trees give way to today's if they fail.
+  // The base's top is the grass once it has loaded; the look's lamps, trees and cars give way to today's if they fail.
   const [baseLoaded, setBaseLoaded] = useState(false);
   const [lampsFailed, setLampsFailed] = useState(false);
   const [treesFailed, setTreesFailed] = useState(false);
+  const [carsFailed, setCarsFailed] = useState(false);
   const onBase = useCallback((outcome: Outcome) => {
     lookRef.current.settled.base = outcome;
     setBaseLoaded(outcome === 'loaded');
@@ -377,6 +378,10 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   const onTrees = useCallback((outcome: Outcome) => {
     lookRef.current.settled.trees = outcome;
     setTreesFailed(outcome === 'failed');
+  }, [lookRef]);
+  const onCars = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.cars = outcome;
+    setCarsFailed(outcome === 'failed');
   }, [lookRef]);
 
   // Priority -0.5: after the Driver's -1 (which sets this frame's staging), whatever the mount order, and before the
@@ -433,7 +438,13 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
           )}
         <Kind name="traffic lights"><TrafficLights frame={frame} /></Kind>
       </group>
-      <Kind name="cars"><KenneyCars frame={frame} live={live} /></Kind>
+      {carsFailed
+        ? <Kind key="today-cars" name="cars"><KenneyCars frame={frame} live={live} /></Kind>
+        : (
+          <Kind key="look-cars" name="cars" warning="The street's cars failed to load; today's cars stand in:" onSettle={onCars}>
+            <LookCars frame={frame} live={live} drawn={drawn} />
+          </Kind>
+        )}
       <Kind name="people"><People frame={frame} live={live} /></Kind>
     </group>
   );
