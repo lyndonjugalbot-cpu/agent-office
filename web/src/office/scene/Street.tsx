@@ -67,6 +67,13 @@ const ROADS: readonly Road[] = ['front', 'side'];
 /** What the street drew last frame, for the dev hook. */
 export interface StreetState { opacity: number; cars: number; people: number; frozen: boolean; t: number; wind: number | null; wheels: number[] }
 
+const NO_WHEELS: number[] = [];
+/**
+ * A copy of the wheels the look's cars drew, frozen for the dev hook, which is the only reader. In production there is
+ * no hook, so the copy is skipped and the state keeps an empty list.
+ */
+const wheelsForHook = (wheels: readonly number[]): number[] => (import.meta.env.DEV ? [...wheels] : NO_WHEELS);
+
 /** A flat rect (or a box standing on its base) per instance: x/z centre, scaled to w x h (x depth d). */
 interface Slab { x: number; z: number; w: number; d: number; h: number; y: number }
 
@@ -396,7 +403,7 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
     g.visible = alpha > 0;
     if (alpha <= 0) {
       frame.current = { alpha: 0, t, frozen, cars: [], people: [] };
-      stateRef.current = { opacity: 0, cars: 0, people: 0, frozen, t, wind: drawn.current.wind, wheels: [...drawn.current.wheels] };
+      stateRef.current = { opacity: 0, cars: 0, people: 0, frozen, t, wind: drawn.current.wind, wheels: wheelsForHook(drawn.current.wheels) };
       return;
     }
     // Like the plot it replaces, the street sinks with the tower, so the tower stays standing on it.
@@ -416,7 +423,7 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
       frozen,
       t,
       wind: drawn.current.wind,
-      wheels: [...drawn.current.wheels],
+      wheels: wheelsForHook(drawn.current.wheels),
     };
   }, -0.5);
 
