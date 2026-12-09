@@ -1,6 +1,6 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { StateSnapshot, TaskStatus } from '@agent-office/shared';
+import type { ClaudeState, StateSnapshot, TaskStatus } from '@agent-office/shared';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { prepareE2eEnv } from './prepare';
 
@@ -126,4 +126,18 @@ export async function look(page: Page): Promise<LookReading> {
     }, { message: 'the look hook exists' })
     .not.toBeNull();
   return reading!;
+}
+
+/**
+ * Sets the fake sign-in state the e2e server reports (the server reads this file on every check). Unless `check` is
+ * false it also asks the server to check now and expects that state back.
+ */
+export async function setFakeAuth(page: Page, state: ClaudeState, o: { check?: boolean } = {}): Promise<void> {
+  const dir = join(prepareE2eEnv().home, '.agent-office');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'fake-auth'), state);
+  if (o.check === false) return;
+  const res = await page.request.post('/api/claude/status', { headers: API_HEADERS, data: {} });
+  expect(res.ok()).toBeTruthy();
+  expect((await res.json()).state).toBe(state);
 }

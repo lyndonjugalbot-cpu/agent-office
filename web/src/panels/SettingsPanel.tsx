@@ -2,6 +2,7 @@ import { BUDGET_MAX_USD, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, type 
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
+import { claudeStatusView, type Segment } from './claudeStatus';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 
@@ -15,6 +16,22 @@ export function SettingsPanel() {
   const [rosterBusy, setRosterBusy] = useState(false);
   const [rosterResult, setRosterResult] = useState<RosterStatus | null>(null);
   const [rosterError, setRosterError] = useState<string | null>(null);
+
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const claude = claudeStatusView(snapshot.settings.claude);
+
+  const checkAgain = async (): Promise<void> => {
+    setChecking(true);
+    setCheckError(null);
+    try {
+      await api.checkClaude();
+    } catch {
+      setCheckError('Could not check the sign-in');
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const save = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
@@ -51,18 +68,33 @@ export function SettingsPanel() {
           <h1 className="text-lg font-semibold">Settings</h1>
           <button className="ml-auto text-muted hover:text-ink" onClick={() => setScreen('office')}>Close</button>
         </div>
+        <section className="space-y-2" aria-labelledby="claude-heading">
+          <h2 id="claude-heading" className="font-semibold">Claude</h2>
+          <p data-testid="claude-status" data-state={snapshot.settings.claude.state}>
+            {claude.line.map((part: Segment, i) => (typeof part === 'string' ? part : <code key={i}>{part.code}</code>))}
+          </p>
+          {claude.command && <p>Run <code data-testid="claude-command">{claude.command}</code></p>}
+          <p className="text-muted">Keep extra usage turned off in your Claude account settings.</p>
+          <button data-testid="claude-check" type="button" disabled={checking} onClick={() => void checkAgain()}
+            className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50">
+            Check again
+          </button>
+          {checkError && <p role="alert" className="text-danger">{checkError}</p>}
+        </section>
         <form onSubmit={save} className="space-y-3">
-          <label className="block">Default budget per task (USD)
+          <label className="block">Task size cap (API-price estimate)
             <input data-testid="settings-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" value={budget}
-              onChange={(e) => setBudget(e.target.value)} className={field} />
+              aria-describedby="settings-budget-help" onChange={(e) => setBudget(e.target.value)} className={field} />
           </label>
+          <p id="settings-budget-help" className="text-muted">Nothing is billed. This is Claude's own estimate, used to stop a runaway task.</p>
           <label className="block">Tasks at the same time
-            <select data-testid="settings-concurrency" value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className={field}>
+            <select data-testid="settings-concurrency" aria-describedby="settings-concurrency-help" value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className={field}>
               {Array.from({ length: CONCURRENCY_MAX - CONCURRENCY_MIN + 1 }, (_, i) => CONCURRENCY_MIN + i).map((n) => (
                 <option key={n} value={n}>{n}</option>
               ))}
             </select>
           </label>
+          <p id="settings-concurrency-help" className="text-muted">Every running agent uses the same Claude plan as your own Claude Code.</p>
           {error && <p role="alert" className="text-danger">{error}</p>}
           {saved && <p data-testid="settings-saved" className="text-money">Saved</p>}
           <button data-testid="settings-save" type="submit" className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium">Save</button>
