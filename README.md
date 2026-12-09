@@ -1,6 +1,6 @@
 # Agent Office
 
-A personal isometric 3D office building in the browser (built with three.js and React Three Fiber, with one floor per department: click a floor to go in, and turn the view with Q and E). The building stands on a street corner, with cars and people passing by. It is staffed with AI agents you hire from the open-source
+A personal isometric 3D office building in the browser (built with three.js and React Three Fiber, with one floor per department: click a floor to go in, and turn the view with Q and E). The building stands on a street corner at dusk, with lit windows, glowing floor bands, and cars and people passing by. It is staffed with AI agents you hire from the open-source
 [agency-agents](https://github.com/msitarzewski/agency-agents) roster (MIT). Agents work on real
 project folders on your own Mac through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview):
 they read and write files, run commands and search the web, and ask you before doing anything
@@ -68,3 +68,5 @@ Agent roster from [agency-agents](https://github.com/msitarzewski/agency-agents)
 msitarzewski, MIT licensed.
 
 3D models by Kenney ([kenney.nl](https://kenney.nl)), CC0: Furniture Kit, Mini Characters, Car Kit, City Kit (Roads), Nature Kit.
+
+The building, street props and window pictures are made for this project by the Blender scripts in `art/blender/` (`pnpm art`, Blender 5.3).

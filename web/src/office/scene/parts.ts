@@ -68,6 +68,10 @@ export interface FloorParts {
   sofas: Placed[];
   coffee: Placed; water: Placed;
   hiringDesk: Placed | null; board: Placed | null;
+  /** Where the evening's warm light pools lie: each desk and the break corner, or the lobby's desk, board and sofas. */
+  pools: Placed[];
+  /** The floor's colour, for its edge glow. */
+  accent: string;
 }
 
 /** One floor of the building, seen at quarter turn `turn`: its two near walls low, the back-wall pieces only while it stands. */
@@ -100,6 +104,13 @@ export function floorParts(floor: FloorMap, opts: { sitting: boolean; turn: numb
 
   // The break corner's pieces face into the room.
   const facingIn = (p: Pt): Placed => tileCentre(p, facingYaw(p.x < FLOOR_W / 2 ? 'right' : 'left'));
+  const hiringDesk = floor.hiringDesk ? centreOf(floor.hiringDesk) : null;
+  const board = floor.projectBoard ? centreOf(floor.projectBoard) : null;
+  const sofas = floor.sofas.map((s) => centreOf(s, facingYaw('up')));
+  const desk = deskParts(floor.desks, opts.sitting);
+  const pools: Placed[] = floor.hiringDesk || floor.projectBoard
+    ? [hiringDesk, board, ...sofas].filter((p): p is Placed => p !== null)
+    : [...desk.desks.map(({ x, y, yaw }) => ({ x, y, yaw })), ...(floor.breakCorner ? [centreOf(floor.breakCorner)] : [])];
   return {
     floors,
     walls,
@@ -107,12 +118,14 @@ export function floorParts(floor: FloorMap, opts: { sitting: boolean; turn: numb
     windows: northFar ? floor.windows.map((w) => ({ x: w.x + 0.5, y: 1, yaw: 0 })) : [],
     lift: northFar ? { x: floor.lift.x + 0.5, y: 1, yaw: 0 } : null,
     liftLintel: northFar ? { rect: { x: floor.lift.x, y: floor.lift.y, w: 1, h: 1 }, bottom: LIFT_DOOR_H, top: WALL_HIGH } : null,
-    ...deskParts(floor.desks, opts.sitting),
+    ...desk,
     plants: floor.plants.map((p) => tileCentre(p)),
-    sofas: floor.sofas.map((s) => centreOf(s, facingYaw('up'))),
+    sofas,
     coffee: facingIn(floor.coffee),
     water: facingIn(floor.water),
-    hiringDesk: floor.hiringDesk ? centreOf(floor.hiringDesk) : null,
-    board: floor.projectBoard ? centreOf(floor.projectBoard) : null,
+    hiringDesk,
+    board,
+    pools,
+    accent: normaliseColour(floor.color, FALLBACK_COLOUR),
   };
 }

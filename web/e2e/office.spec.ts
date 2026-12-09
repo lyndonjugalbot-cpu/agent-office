@@ -1,6 +1,8 @@
 import type { Approval, StateSnapshot, Task } from '@agent-office/shared';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { createProject, enterFloor, enterFloorOf, floorOf, hire, setup, stopOwnTasks, street, waitUntilStill } from './helpers';
+import {
+  createProject, enterFloor, enterFloorOf, floorOf, hire, look, setup, stopOwnTasks, street, waitUntilStill, type LookReading,
+} from './helpers';
 
 const SLUG = 'engineering-frontend-developer';
 const HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
@@ -855,5 +857,193 @@ test.describe('the street, with motion', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect.poll(async () => (await street(page)).frozen).toBe(true);
     expect((await street(page)).t).toBe(2);
+  });
+});
+
+/** Fires every agent of a division, so no earlier test's status colours its floor (a 409 for one with work is fine). */
+async function clearDivision(page: Page, division: string): Promise<void> {
+  const state = (await (await page.request.get('/api/state', { headers: HEADERS })).json()) as StateSnapshot;
+  for (const a of state.team.filter((t) => t.division === division && t.firedAt === null)) {
+    await page.request.delete(`/api/team/${a.id}`, { headers: HEADERS });
+  }
+}
+
+/** The storey index of a floor sign: the signs come in storey order. */
+const storeyOf = (page: Page, floor: string): Promise<number> =>
+  page.evaluate(
+    (id) => [...document.querySelectorAll('[data-testid^="floor-sign-"]')].findIndex((e) => e.getAttribute('data-testid') === `floor-sign-${id}`),
+    floor,
+  );
+
+/** One storey's band glow, right now. */
+const bandOf = async (page: Page, storey: number): Promise<number> => (await look(page)).bands[storey];
+
+/** Hires a designer into an empty Design floor, gives them a task that waits for approval, and returns what the test needs. */
+async function waitingFloor(page: Page): Promise<{ storey: number; approve: () => Promise<void> }> {
+  await setup(page);
+  await officeReady(page);
+  await clearDivision(page, 'design');
+  const id = await hire(page, 'design-ui-designer');
+  const floor = await floorOf(page, id);
+  const sign = page.getByTestId(`floor-sign-${floor}`);
+  await expect(sign).toHaveAttribute('data-windows', 'idle');
+  const taskId = await giveTask(page, id, 'Write notes E2E-INSTALL');
+  await expect(sign).toHaveAttribute('data-windows', 'waiting');
+  const storey = await storeyOf(page, floor);
+  expect(storey).toBeGreaterThanOrEqual(0);
+  return { storey, approve: () => approveTask(page, taskId) };
+}
+
+test.describe('the office look', () => {
+  test('the look loads', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).loaded).toBe(true);
+    const reading = await look(page);
+    expect(reading.fallback).toBe(false);
+    expect(typeof reading.bloom).toBe('boolean');
+    await expect(page.getByTestId('floor-sign-lobby')).toBeVisible();
+    await expect.poll(async () => (await look(page)).storeys).toBe(await page.locator('[data-testid^="floor-sign-"]').count());
+  });
+
+  test.describe('with motion', () => {
+    test.use({ reducedMotion: 'no-preference' });
+
+    test('a waiting floor band pulses', async ({ page }) => {
+      const { storey, approve } = await waitingFloor(page);
+      try {
+        // The pointer stays off the tower (hover raises a band by half), so every reading is within the pulse range.
+        await page.mouse.move(2, 2);
+        await expect(async () => {
+          const a = await bandOf(page, storey);
+          await page.waitForTimeout(500);
+          const b = await bandOf(page, storey);
+          for (const v of [a, b]) {
+            expect(v).toBeGreaterThanOrEqual(1.0);
+            expect(v).toBeLessThanOrEqual(2.2 * 1.5);
+          }
+          expect(a).not.toBeCloseTo(b, 3);
+        }).toPass({ timeout: 10_000 });
+      } finally {
+        await approve();
+      }
+    });
+
+    test('entering a floor fades the street and the other storeys away', async ({ page }) => {
+      await setup(page);
+      await officeReady(page);
+      const id = await hire(page, SLUG);
+      const floor = await floorOf(page, id);
+      await expect(page.getByTestId(`floor-sign-${floor}`)).toBeVisible();
+      await expect.poll(async () => (await street(page)).opacity).toBe(1);
+      const target = await storeyOf(page, floor);
+      // Clicked inside the page, and read after every frame while the move runs. Each frame's staging comes from the
+      // time read at its start, so every frame between the click and the landing draws the other storeys strictly
+      // between 0 and 1. That holds for the first frame too, however long it stalls (the time is read before the
+      // render), so at least one reading falls inside, whatever the frame rate. Two polls a set time apart would not be
+      // sure to land inside the 600 ms move: the first frame inside a floor can take most of it.
+      const during = await page.evaluate(async (f) => {
+        const w = window as unknown as { __agentOfficeCamera: () => { moving: boolean }; __agentOfficeLook: () => LookReading };
+        (document.querySelector(`[data-testid="floor-sign-${f}"]`) as HTMLElement).click();
+        const readings: number[][] = [];
+        for (let i = 0; i < 1000; i++) {
+          await new Promise((r) => requestAnimationFrame(r));
+          if (!w.__agentOfficeCamera().moving) break;
+          readings.push([...w.__agentOfficeLook().shown]);
+        }
+        return readings;
+      }, floor);
+      expect(during.length).toBeGreaterThan(0);
+      expect(during.some((shown) => shown.some((alpha, i) => i !== target && alpha > 0 && alpha < 1))).toBe(true);
+      await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floor}:0`);
+      await waitUntilStill(page);
+      // Inside the floor the whole tower is hidden: at rest the staging draws every storey at 0, the one entered too
+      // (once landed it is no longer the move's target).
+      const storeys = (await look(page)).storeys;
+      await expect.poll(async () => (await look(page)).shown).toEqual(Array(storeys).fill(0));
+      // The street fades with the other storeys (the same staging drives both).
+      await expect.poll(async () => (await street(page)).opacity).toBe(0);
+    });
+  });
+
+  test('under Reduce Motion a waiting band holds at 1.6', async ({ page }) => {
+    const { storey, approve } = await waitingFloor(page);
+    try {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.mouse.move(2, 2);
+      await expect.poll(() => bandOf(page, storey)).toBeCloseTo(1.6, 5);
+      await page.waitForTimeout(1000);
+      expect(await bandOf(page, storey)).toBeCloseTo(1.6, 5);
+    } finally {
+      await approve();
+    }
+  });
+
+  test('with every look asset blocked, the plain office stands in', async ({ page }) => {
+    await page.route('**/assets/office-look/**', (r) => r.abort());
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).fallback).toBe(true);
+    await expect.poll(async () => (await look(page)).loaded).toBe(true);
+    await expect.poll(async () => (await look(page)).settled.tower).toBe('failed');
+    await expect(page.getByTestId('office-unavailable')).toHaveCount(0);
+    await expect(page.getByTestId('floor-sign-lobby')).toBeVisible();
+    // A floor can be entered and left.
+    await enterFloor(page, 'lobby');
+    await page.getByTestId('floor-building').click();
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+    await waitUntilStill(page);
+    // The Team list still works.
+    const nickname = `Blocked ${Date.now()}`;
+    const id = await hireNamed(page, nickname);
+    const floor = await floorOf(page, id);
+    await page.getByTestId(`team-row-${id}`).click();
+    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floor}:0`);
+    await waitUntilStill(page);
+    await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
+  });
+
+  test('with only the pictures blocked, the signs keep their status', async ({ page }) => {
+    await page.route(/\/assets\/office-look\/.*\.png/, (r) => r.abort());
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).fallback).toBe(true);
+    await expect.poll(async () => (await look(page)).loaded).toBe(true);
+    await expect.poll(async () => (await look(page)).settled.windows).toBe('failed');
+    await expect.poll(async () => (await look(page)).settled.tower).toBe('loaded');
+    await expect(page.getByTestId('floor-sign-lobby')).toHaveAttribute('data-windows', 'working');
+    const id = await hire(page, SLUG);
+    const floor = await floorOf(page, id);
+    await expect(page.getByTestId(`floor-sign-${floor}`)).toHaveAttribute('data-windows', /^(alert|waiting|working|idle)$/);
+  });
+
+  test('the tower grows with a new department and shrinks when it empties', async ({ page }) => {
+    await setup(page);
+    await officeReady(page);
+    await expect.poll(async () => (await look(page)).loaded).toBe(true);
+    // Game development: no other test hires there but this one.
+    await clearDivision(page, 'game-development');
+    await expect(page.getByTestId('floor-sign-game-development')).toHaveCount(0);
+    await expect.poll(async () => (await look(page)).storeys).toBe(await page.locator('[data-testid^="floor-sign-"]').count());
+    const before = (await look(page)).storeys;
+    const id = await hire(page, 'unity-architect');
+    await expect(page.getByTestId('floor-sign-game-development')).toBeVisible();
+    await expect.poll(async () => (await look(page)).storeys).toBe(before + 1);
+    expect((await page.request.delete(`/api/team/${id}`, { headers: HEADERS })).ok()).toBeTruthy();
+    await expect(page.getByTestId('floor-sign-game-development')).toHaveCount(0);
+    await expect.poll(async () => (await look(page)).storeys).toBe(before);
+  });
+
+  test("the top bar's controls keep their accessible names", async ({ page }) => {
+    await setup(page);
+    const bar = page.getByRole('banner');
+    await expect(bar.getByRole('button', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(bar.getByRole('combobox', { name: 'Project' })).toBeVisible();
+    // The approvals button keeps its name from before the icons: a flag glyph, a space and the count.
+    const count = (await bar.getByTestId('topbar-approvals').innerText()).trim();
+    await expect(bar.getByRole('button', { name: `⚑ ${count}`, exact: true })).toBeVisible();
+    for (const name of ['Projects', 'Hire', 'Settings']) {
+      await expect(bar.getByRole('button', { name, exact: true })).toBeVisible();
+    }
   });
 });

@@ -34,9 +34,9 @@ export function TaskTab({ agent, onCreated }: { agent: HiredAgent; onCreated: (t
 
   if (projects.length === 0) {
     return (
-      <p className="text-sm text-slate-400">
+      <p className="text-sm text-muted">
         Create a project first, so {agent.nickname} knows which folder to work in.{' '}
-        <button className="text-sky-400" onClick={() => setScreen('projects')}>Open projects</button>
+        <button className="text-ink underline hover:text-muted" onClick={() => setScreen('projects')}>Open projects</button>
       </p>
     );
   }
@@ -44,21 +44,21 @@ export function TaskTab({ agent, onCreated }: { agent: HiredAgent; onCreated: (t
     <form onSubmit={submit} className="space-y-3 text-sm">
       <label className="block">Project
         <select data-testid="task-project" value={chosen?.id ?? ''} onChange={(e) => setProjectId(Number(e.target.value))}
-          className="mt-1 w-full rounded bg-slate-800 px-2 py-1">
+          className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1">
           {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </label>
       <label className="block">What should {agent.nickname} do?
         <textarea data-testid="task-instructions" required rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)}
-          className="mt-1 w-full rounded bg-slate-800 px-2 py-1" />
+          className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1" />
       </label>
       <label className="block">Budget for this task (USD)
         <input data-testid="task-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" required value={budget} onChange={(e) => setBudget(e.target.value)}
-          className="mt-1 w-full rounded bg-slate-800 px-2 py-1" />
+          className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1" />
       </label>
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-danger">{error}</p>}
       <button data-testid="task-submit" type="submit" disabled={busy || !instructions.trim()}
-        className="rounded bg-sky-600 px-4 py-2 font-medium disabled:opacity-50">Give task</button>
+        className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium disabled:opacity-50">Give task</button>
     </form>
   );
 }

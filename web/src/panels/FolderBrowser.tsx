@@ -25,37 +25,37 @@ export function FolderBrowser({ onChoose }: { onChoose: (path: string) => void }
     };
   }, [path, attempt]);
 
-  const btn = 'rounded bg-slate-700 px-2 py-1 text-xs hover:bg-slate-600';
+  const btn = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs hover:border-accent';
   return (
-    <div data-testid="folder-browser" className="space-y-2 rounded bg-slate-900 p-2">
+    <div data-testid="folder-browser" className="space-y-2 rounded-xl border border-line bg-night-2 p-2 backdrop-blur-md">
       <div className="flex flex-wrap gap-1">
         {listing?.shortcuts.map((s, i) => (
           <button key={s} type="button" data-testid={`folder-shortcut-${i}`} className={btn} onClick={() => setPath(s)}>{s}</button>
         ))}
       </div>
-      {listing && <p data-testid="folder-path" className="break-all text-xs text-slate-300">{listing.path}</p>}
+      {listing && <p data-testid="folder-path" className="break-all text-xs text-ink">{listing.path}</p>}
       {error && (
         <div className="flex items-center gap-2">
-          <p role="alert" className="text-xs text-red-400">{error}</p>
+          <p role="alert" className="text-xs text-danger">{error}</p>
           <button type="button" data-testid="folder-retry" className={btn} onClick={() => { setPath(undefined); setAttempt((n) => n + 1); }}>Back to home</button>
         </div>
       )}
       {listing && (
         <ul className="max-h-48 overflow-y-auto text-sm">
           {listing.parent !== null && (
-            <li><button type="button" data-testid="folder-up" className="w-full px-1 py-0.5 text-left hover:bg-slate-800"
+            <li><button type="button" data-testid="folder-up" className="w-full px-1 py-0.5 text-left hover:bg-surface"
               onClick={() => setPath(listing.parent!)}>.. (up)</button></li>
           )}
           {listing.dirs.map((d) => (
             <li key={d}>
-              <button type="button" data-testid={`folder-entry-${d}`} className="w-full px-1 py-0.5 text-left hover:bg-slate-800"
+              <button type="button" data-testid={`folder-entry-${d}`} className="w-full px-1 py-0.5 text-left hover:bg-surface"
                 onClick={() => setPath(`${listing.path === '/' ? '' : listing.path}/${d}`)}>{d}</button>
             </li>
           ))}
-          {listing.dirs.length === 0 && <li className="px-1 text-xs text-slate-500">No folders here.</li>}
+          {listing.dirs.length === 0 && <li className="px-1 text-xs text-muted">No folders here.</li>}
         </ul>
       )}
-      <button type="button" data-testid="folder-choose" disabled={!listing} className="rounded bg-sky-600 px-3 py-1 text-sm disabled:opacity-50"
+      <button type="button" data-testid="folder-choose" disabled={!listing} className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1 text-sm disabled:opacity-50"
         onClick={() => listing && onChoose(listing.path)}>Choose this folder</button>
     </div>
   );

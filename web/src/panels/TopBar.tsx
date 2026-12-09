@@ -1,4 +1,5 @@
 import { ACTIVE_STATUSES } from '@agent-office/shared';
+import { Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
 import { useOffice } from '../state/store';
 
 /** Project selector, working count, pending approvals, today's spend and the navigation buttons. */
@@ -10,43 +11,50 @@ export function TopBar() {
   const inFloor = useOffice((s) => s.place.kind === 'floor');
   const resetCamera = useOffice((s) => s.resetCamera);
   const working = snapshot.tasks.filter((t) => ACTIVE_STATUSES.includes(t.status)).length;
-  const btn = 'rounded bg-slate-700 px-3 py-1 text-sm hover:bg-slate-600';
+  const base = 'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm backdrop-blur-md';
+  const pill = `${base} border-line bg-surface`;
+  const btn = `${pill} hover:border-accent`;
+  const icon = { size: 16, 'aria-hidden': true } as const;
 
   return (
-    <header className="flex items-center gap-4 bg-slate-900 px-4 py-2 text-sm">
+    <header className="flex items-center gap-3 px-4 py-2 text-sm">
       {!inFloor && (
         <button
           data-testid="overview-button"
-          className={btn}
+          className={`${base} border-accent bg-accent-strong shadow-[0_0_16px_rgba(139,92,246,0.55)]`}
           onClick={() => {
             setScreen('office');
             resetCamera();
           }}
         >
+          <LayoutGrid {...icon} />
           Overview
         </button>
       )}
+      <span className={`${pill} relative focus-within:ring-2 focus-within:ring-accent`}>
+      <Layers {...icon} />
       <select
         data-testid="topbar-project"
         aria-label="Project"
         value={selectedProjectId ?? ''}
         onChange={(e) => selectProject(e.target.value === '' ? null : Number(e.target.value))}
-        className="rounded bg-slate-800 px-2 py-1"
+        className="bg-transparent text-ink outline-none [color-scheme:dark] [&>option]:bg-night"
       >
         <option value="">No project</option>
         {snapshot.projects.map((p) => (
           <option key={p.id} value={p.id}>{p.name}</option>
         ))}
       </select>
-      <span data-testid="topbar-working">{working} working</span>
-      <button data-testid="topbar-approvals" title="Pending approvals" className={btn} onClick={() => setScreen('approvals')}>
-        ⚑ {snapshot.approvals.length}
+      </span>
+      <span data-testid="topbar-working" className={pill}><Users {...icon} />{working} working</span>
+      <button data-testid="topbar-approvals" title="Pending approvals" aria-label={`⚑ ${snapshot.approvals.length}`} className={btn} onClick={() => setScreen('approvals')}>
+        <Flag {...icon} /> {snapshot.approvals.length}
       </button>
-      <span data-testid="topbar-spend">${snapshot.todaySpendUsd.toFixed(2)}</span>
+      <span data-testid="topbar-spend" className="rounded-full bg-money-bg px-3 py-1.5 text-sm font-medium text-money">${snapshot.todaySpendUsd.toFixed(2)}</span>
       <span className="flex-1" />
-      <button data-testid="open-projects" className={btn} onClick={() => setScreen('projects')}>Projects</button>
-      <button data-testid="open-hiring" className={btn} onClick={() => setScreen('hiring')}>Hire</button>
-      <button data-testid="open-settings" className={btn} onClick={() => setScreen('settings')}>Settings</button>
+      <button data-testid="open-projects" className={btn} onClick={() => setScreen('projects')}><Folder {...icon} />Projects</button>
+      <button data-testid="open-hiring" className={btn} onClick={() => setScreen('hiring')}><UserPlus {...icon} />Hire</button>
+      <button data-testid="open-settings" className={btn} onClick={() => setScreen('settings')}><Settings {...icon} />Settings</button>
     </header>
   );
 }

@@ -13,7 +13,7 @@ const NO_EVENTS: TaskEvent[] = [];
 
 /** A task's timeline (newest page, then live events), its approval cards and its controls. Remount per task. */
 export function ActivityTab({ taskId }: { taskId: number | null }) {
-  if (taskId === null) return <p className="text-sm text-slate-400">No task yet. Give this agent one in the Task tab.</p>;
+  if (taskId === null) return <p className="text-sm text-muted">No task yet. Give this agent one in the Task tab.</p>;
   return <TaskActivity key={taskId} taskId={taskId} />;
 }
 
@@ -107,11 +107,11 @@ function TaskActivity({ taskId }: { taskId: number }) {
   if (!task) {
     return loadError ? (
       <div className="space-y-2 text-sm">
-        <p role="alert" className="text-red-400">{loadError}</p>
-        <button data-testid="activity-retry" className="rounded bg-slate-700 px-3 py-1" onClick={() => setRetry((n) => n + 1)}>Retry</button>
+        <p role="alert" className="text-danger">{loadError}</p>
+        <button data-testid="activity-retry" className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1" onClick={() => setRetry((n) => n + 1)}>Retry</button>
       </div>
     ) : (
-      <p className="text-sm text-slate-400">Loading the task…</p>
+      <p className="text-sm text-muted">Loading the task…</p>
     );
   }
 
@@ -119,36 +119,36 @@ function TaskActivity({ taskId }: { taskId: number }) {
 
   const c = taskControls(task.status);
   const extraUsd = parseBudget(extra);
-  const btn = 'rounded bg-slate-700 px-3 py-1 text-sm hover:bg-slate-600 disabled:opacity-50';
+  const btn = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1 text-sm hover:border-accent disabled:opacity-50';
   return (
     <div className="space-y-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <span data-testid="task-status" className="rounded bg-slate-800 px-2 py-0.5 font-medium">{statusLabel(task.status)}</span>
-        <span className="text-xs text-slate-400">${task.costUsd.toFixed(2)} of ${task.budgetUsd.toFixed(2)}</span>
+        <span data-testid="task-status" className="rounded-full border border-line bg-surface px-2 py-0.5 font-medium">{statusLabel(task.status)}</span>
+        <span className="text-xs text-muted">${task.costUsd.toFixed(2)} of ${task.budgetUsd.toFixed(2)}</span>
         <span className="flex-1" />
         {c.stop && <button data-testid="task-stop" disabled={busy} className={btn} onClick={() => void run(() => api.stop(taskId), 'Could not stop the task')}>Stop</button>}
         {c.resume && <button data-testid="task-resume" disabled={busy} className={btn} onClick={() => void run(() => api.resume(taskId), 'Could not resume the task')}>{c.resume}</button>}
       </div>
-      <p className="text-slate-300">{task.instructions}</p>
-      {task.error && <p data-testid="task-error" className="text-red-400">{task.error}</p>}
+      <p className="text-ink">{task.instructions}</p>
+      {task.error && <p data-testid="task-error" className="text-danger">{task.error}</p>}
       {c.continueWithBudget && (
         <div className="flex flex-wrap items-center gap-2">
-          <label className="text-xs text-slate-400">Add (USD)
+          <label className="text-xs text-muted">Add (USD)
             <input data-testid="continue-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" value={extra}
-              onChange={(e) => setExtra(e.target.value)} className="ml-2 w-20 rounded bg-slate-800 px-2 py-1 text-sm text-white" />
+              onChange={(e) => setExtra(e.target.value)} className="ml-2 w-20 rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1 text-sm text-ink" />
           </label>
           <button data-testid="task-continue" disabled={busy || extraUsd === null} className={btn}
             onClick={() => extraUsd !== null && void run(() => api.resume(taskId, extraUsd), 'Could not continue the task')}>Continue with +$</button>
-          <span data-testid="continue-hint" className={`text-xs ${extraUsd === null ? 'text-amber-400' : 'text-slate-500'}`}>{BUDGET_HINT}</span>
+          <span data-testid="continue-hint" className={`text-xs ${extraUsd === null ? 'text-warn' : 'text-muted'}`}>{BUDGET_HINT}</span>
         </div>
       )}
-      {actionError && <p role="alert" className="text-red-400">{actionError}</p>}
-      {loadError && <p role="alert" className="text-red-400">{loadError}</p>}
+      {actionError && <p role="alert" className="text-danger">{actionError}</p>}
+      {loadError && <p role="alert" className="text-danger">{loadError}</p>}
       {hasEarlier && <button data-testid="activity-earlier" disabled={earlierBusy} className={btn} onClick={() => void showEarlier()}>Show earlier</button>}
       <ul className="space-y-1">
         {events.map((e) => (
           <li key={e.seq} data-testid="activity-line" data-kind={e.kind}
-            className={e.kind === 'said' ? 'whitespace-pre-wrap rounded bg-slate-900 p-2' : e.kind === 'action_failed' ? 'text-xs text-red-400' : 'text-xs text-slate-400'}>
+            className={e.kind === 'said' ? 'whitespace-pre-wrap rounded-lg bg-night-2 p-2' : e.kind === 'action_failed' ? 'text-xs text-danger' : 'text-xs text-muted'}>
             {eventLine(e)}
           </li>
         ))}
@@ -160,8 +160,8 @@ function TaskActivity({ taskId }: { taskId: number }) {
           void run(() => api.reply(taskId, reply.trim()), 'Could not send the reply').then((ok) => ok && setReply(''));
         }}>
           <input data-testid="reply-text" value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Reply to continue"
-            className="min-w-0 flex-1 rounded bg-slate-800 px-2 py-1" />
-          <button data-testid="reply-submit" type="submit" disabled={busy || !reply.trim()} className="rounded bg-sky-600 px-3 py-1 disabled:opacity-50">Send</button>
+            className="min-w-0 flex-1 rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1" />
+          <button data-testid="reply-submit" type="submit" disabled={busy || !reply.trim()} className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1 disabled:opacity-50">Send</button>
         </form>
       )}
     </div>

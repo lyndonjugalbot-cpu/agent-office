@@ -18,6 +18,9 @@ coverage/
 *.sqlite
 *.sqlite-*
 
+# Python bytecode (the Blender scripts in art/blender/ import common.py)
+__pycache__/
+
 # Test output
 playwright-report/
 test-results/

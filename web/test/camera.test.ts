@@ -356,7 +356,7 @@ describe('a map with an origin, and a framed overview', () => {
       }
     }
     // every storey count 1..12 fits at 1440x900 (the smallest zoom, 16, already fits the tallest tower), so the fallback branch never runs here
-    expect(Object.values(zooms)).toEqual([36, 24, 24, 24, 24, 24, 16, 16, 16, 16, 16, 16]);
+    expect(Object.values(zooms)).toEqual([24, 24, 24, 24, 24, 16, 16, 16, 16, 16, 16, 16]);
     for (let n = 1; n <= 12; n++) expect(fits(outlineOf(STREET_FRAME, towerHeight(n)), zooms[n], street)).toBe(true);
     expect(zooms[1]).toBeGreaterThanOrEqual(zooms[12]);
   });

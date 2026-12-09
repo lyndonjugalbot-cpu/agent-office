@@ -70,30 +70,30 @@ export function ProfileTab({ agent }: { agent: HiredAgent }) {
     }
   };
 
-  const field = 'mt-1 w-full rounded bg-slate-800 px-2 py-1';
+  const field = 'mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1';
   return (
     <div className="space-y-4 text-sm">
       <div className="space-y-1">
-        <p>Persona: <span data-testid="profile-persona-slug" className="font-mono text-xs text-slate-300">{agent.rosterSlug}</span></p>
+        <p>Persona: <span data-testid="profile-persona-slug" className="font-mono text-xs text-ink">{agent.rosterSlug}</span></p>
         {personaText !== null && (
           <details>
-            <summary className="cursor-pointer text-xs text-slate-400">Hired persona (read-only)</summary>
-            <pre data-testid="profile-persona-text" className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-slate-950 p-2 text-xs">{personaText}</pre>
+            <summary className="cursor-pointer text-xs text-muted">Hired persona (read-only)</summary>
+            <pre data-testid="profile-persona-text" className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-night-2 p-2 text-xs">{personaText}</pre>
           </details>
         )}
       </div>
       {agent.personaUpdateAvailable && (
-        <div className="space-y-2 rounded border border-sky-700 p-2">
+        <div className="space-y-2 rounded-xl border border-accent p-2 backdrop-blur-md">
           <p>Update available for this persona.</p>
           {patch === null ? (
-            <button data-testid="persona-view" className="rounded bg-slate-700 px-3 py-1" onClick={() => void viewChanges()}>View changes</button>
+            <button data-testid="persona-view" className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1" onClick={() => void viewChanges()}>View changes</button>
           ) : (
             <>
-              <pre data-testid="persona-patch" className="max-h-64 overflow-auto rounded bg-slate-950 p-2 text-xs">{patch}</pre>
-              <button data-testid="persona-accept" className="rounded bg-sky-600 px-3 py-1" onClick={() => void accept()}>Accept</button>
+              <pre data-testid="persona-patch" className="max-h-64 overflow-auto rounded-lg bg-night-2 p-2 text-xs">{patch}</pre>
+              <button data-testid="persona-accept" className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1" onClick={() => void accept()}>Accept</button>
             </>
           )}
-          {personaError && <p role="alert" className="text-red-400">{personaError}</p>}
+          {personaError && <p role="alert" className="text-danger">{personaError}</p>}
         </div>
       )}
       <form onSubmit={save} className="space-y-3">
@@ -108,11 +108,11 @@ export function ProfileTab({ agent }: { agent: HiredAgent }) {
         <label className="block">Extra instructions
           <textarea data-testid="profile-extra" rows={4} value={extra} onChange={(e) => setExtra(e.target.value)} className={field} />
         </label>
-        {error && <p role="alert" className="text-red-400">{error}</p>}
-        {saved && <p data-testid="profile-saved" className="text-emerald-400">Saved</p>}
+        {error && <p role="alert" className="text-danger">{error}</p>}
+        {saved && <p data-testid="profile-saved" className="text-money">Saved</p>}
         <div className="flex gap-2">
-          <button data-testid="profile-save" type="submit" className="rounded bg-sky-600 px-4 py-2 font-medium">Save</button>
-          <button data-testid="profile-fire" type="button" className="rounded bg-red-800 px-4 py-2" onClick={() => void fire()}>Fire</button>
+          <button data-testid="profile-save" type="submit" className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium">Save</button>
+          <button data-testid="profile-fire" type="button" className="rounded-full border border-danger bg-surface text-danger outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2" onClick={() => void fire()}>Fire</button>
         </div>
       </form>
     </div>

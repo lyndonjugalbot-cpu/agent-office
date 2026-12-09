@@ -106,6 +106,37 @@ function buildProps(): StreetProp[] {
 const PROPS: readonly StreetProp[] = buildProps();
 export function streetProps(): readonly StreetProp[] { return PROPS; }
 
+export type LookPropKind = 'bench' | 'bollard' | 'flowerBedRound' | 'flowerBedLong' | 'hedge' | 'rockA' | 'rockB' | 'crossing';
+/** A Blender-made prop (heading 0 faces +y; -PI/2 faces west). */
+export interface LookProp { kind: LookPropKind; x: number; y: number; yaw: number }
+
+const PI = Math.PI;
+const at = (kind: LookPropKind, yaw: number, spots: readonly (readonly [number, number])[]): LookProp[] =>
+  spots.map(([x, y]) => ({ kind, x, y, yaw }));
+
+/**
+ * Benches, flower beds, hedges, rocks, bollards and crossings, fixed by hand. The land props (all but bollards and
+ * crossings) keep 2+ tiles from roads and pavements, 1.5+ from trees and from other groups, and out of the tower and
+ * its doorway; bollards stand on the pavements; each crossing is on road just outside the crossroads, one per arm.
+ */
+const LOOK_PROPS: readonly LookProp[] = [
+  ...at('bench', 0, [[-6, 12.5], [-18, 12.5]]),
+  ...at('bench', PI, [[-8, 27.5], [12, 27.5]]),
+  ...at('bench', -PI / 2, [[34.5, 0], [34.5, 31]]),
+  ...at('flowerBedRound', 0, [[-3, 11], [2, 28], [36, 10]]),
+  ...at('flowerBedLong', 0, [[-12, 12.5], [-18, 28], [38, 27.5]]),
+  ...at('hedge', 0, [[-22.5, 13], [-21.5, 13], [16.5, 27], [17.5, 27], [18.5, 27], [19.5, 27]]),
+  ...at('hedge', PI / 2, [[34, -16.5], [34, -15.5], [34, -14.5], [44, 28.5], [44, 29.5], [44, 30.5], [44, 31.5]]),
+  ...at('rockA', 0, [[-20, 2], [10, -6], [-4, 40]]),
+  ...at('rockB', 0, [[-19.2, 2.7], [35, -20], [43, 40]]),
+  // 4 at the lobby, 2 at each crossroads corner
+  ...at('bollard', 0, [[6, 16.85], [9.3, 16.85], [13.7, 16.85], [17, 16.85],
+    [22.2, 16.85], [23.85, 15.2], [31.8, 16.85], [30.15, 15.2], [22.2, 23.15], [23.85, 24.8], [31.8, 23.15], [30.15, 24.8]]),
+  ...at('crossing', 0, [[27, 16], [27, 24]]),
+  ...at('crossing', PI / 2, [[23, 20], [31, 20]]),
+];
+export function lookProps(): readonly LookProp[] { return LOOK_PROPS; }
+
 /** One car or person. `model` indexes CAR_MODELS (cars) or CHARACTERS (people). Hidden: opacity 0. */
 export interface Mover { slot: number; model: number; x: number; y: number; heading: number; opacity: number }
 

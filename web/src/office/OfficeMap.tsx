@@ -13,10 +13,13 @@ import { FIGURE_H, WALL_HIGH } from './iso';
 import { createLabelRegistry, Labels, positionLabels, stageLabels } from './Labels';
 import { layoutBuilding } from './layout';
 import { lookFor } from './look';
+import { lookReading, newLookState, type LookState } from './lookState';
 import { prefersReducedMotion } from './motion';
 import { Agents } from './scene/Agents';
+import { Effects } from './scene/Effects';
 import { Driver, Ready, SceneBoundary, webglAvailable } from './scene/Driver';
 import { Floor } from './scene/Floor';
+import { Backdrop } from './scene/Backdrop';
 import { Lights } from './scene/Lights';
 import { floorParts } from './scene/parts';
 import { Screens } from './scene/Screens';
@@ -153,6 +156,10 @@ export function OfficeView() {
   const reducedRef = useRef(prefersReducedMotion());
   /** What the street drew last frame (Street writes it; the dev hook reads it). */
   const streetState = useRef<StreetState>({ opacity: 0, cars: 0, people: 0, frozen: false, t: 0 });
+  /** What the office look has loaded, its storeys and their band glow (the tower writes it). */
+  const lookRef = useRef<LookState>(newLookState());
+  /** Whether the camera is moving (a glide or a turn): the same flag the dev hook reports; bloom's governor skips it. */
+  const movingRef = useRef(false);
 
   // One frame, run by Driver (the Canvas only runs frames while the office is the screen showing): the glide, the
   // move's staging, the wander engine, this frame's walkers, the labels and the fps counter. Returns the camera to draw.
@@ -162,6 +169,7 @@ export function OfficeView() {
     reducedRef.current = reducedMotion;
 
     advance(ts);
+    movingRef.current = busy();
     // The floor's labels follow its contents (none once a leave has landed); nothing on them takes a click mid-move.
     stageLabels(labels, shownRef.current === null ? 0 : stagingRef.current.contents, busy());
 
@@ -287,8 +295,9 @@ export function OfficeView() {
       return { x: r.left + s.x, y: r.top + s.y };
     };
     w.__agentOfficeStreet = () => ({ ...streetState.current });
+    w.__agentOfficeLook = () => lookReading(lookRef.current);
     return () => {
-      delete w.__agentOfficeStreet; delete w.__agentOfficeCamera; delete w.__agentOfficeWalkers; delete w.__agentOfficeFloorOf; delete w.__agentOfficeScreenPoint;
+      delete w.__agentOfficeStreet; delete w.__agentOfficeCamera; delete w.__agentOfficeWalkers; delete w.__agentOfficeFloorOf; delete w.__agentOfficeScreenPoint; delete w.__agentOfficeLook;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -320,14 +329,15 @@ export function OfficeView() {
         <>
           <div className="absolute inset-0">
             <SceneBoundary onError={onError}>
-              <Canvas orthographic dpr={[1, 2]} shadows="percentage" frameloop={visible ? 'always' : 'never'} camera={{ near: 1, far: 1000 }}>
+              <Canvas orthographic flat dpr={[1, 2]} shadows="percentage" frameloop={visible ? 'always' : 'never'} camera={{ near: 1, far: 1000 }}>
+                <Backdrop />
                 <Driver step={step} />
                 <SceneBoundary onError={onError}>
                   <Suspense fallback={null}>
                     <Lights width={towerShown ? SHADOW_BOX.w : FLOOR_W} depth={towerShown ? SHADOW_BOX.d : FLOOR_D}
-                      height={towerShown ? towerHeight(floors.length) : WALL_HIGH} />
+                      height={towerShown ? towerHeight(floors.length) : WALL_HIGH} stagingRef={stagingRef} />
                     <Tower floors={floors} windows={windows} stagingRef={stagingRef} hoveredRef={hoveredRef}
-                      target={stage?.storey ?? null} />
+                      target={stage?.storey ?? null} lookRef={lookRef} />
                     <Floor parts={parts} stagingRef={stagingRef}>
                       <Agents walkersRef={walkersRef} looks={looks} colours={colors} visuals={visuals} reducedRef={reducedRef} />
                       <Screens screens={parts.screens} visuals={visuals} />
@@ -335,7 +345,8 @@ export function OfficeView() {
                     <Ready onReady={onReady} />
                   </Suspense>
                 </SceneBoundary>
-                <Street stagingRef={stagingRef} stateRef={streetState} />
+                <Street stagingRef={stagingRef} stateRef={streetState} lookRef={lookRef} />
+                <Effects lookRef={lookRef} movingRef={movingRef} />
               </Canvas>
             </SceneBoundary>
           </div>

@@ -1,27 +1,30 @@
 /**
  * The street around the tower: grass, roads, pavements and their markings, lamp posts, trees and traffic lights, and
- * the cars and people moving through it. Every position comes from street.ts as a function of the clock; staging and
+ * the cars and people moving through it. The look draws a Blender-made base under it all, with benches, flower beds,
+ * hedges, rocks, bollards and crossings on it and its own lamps. Every position comes from street.ts as a function of the clock; staging and
  * the clock are read every frame, without re-rendering. The street fades (and sinks) with the tower's other storeys,
  * as the plot it replaces did. Each kind of model loads, and may fail, on its own: a failure drops only that kind.
  */
 import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
-import { Component, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
 import {
   BoxGeometry, Color, Group, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3,
   type InstancedMesh, type Material,
 } from 'three';
-import { CAR_FORWARD_YAW, CAR_MODELS, CHARACTERS, STREET_PROPS } from '../art';
+import { CAR_FORWARD_YAW, CAR_MODELS, CHARACTERS, LOOK, LOOK_PARTS, STREET_PROPS } from '../art';
 import { FALLBACK_COLOUR } from '../colour';
 import { boxOf, cloneCharacter, prepareModel, useOfficeModels, type CharacterRig, type Model, type Prepared } from '../models';
+import type { LookState } from '../lookState';
 import { prefersReducedMotion } from '../motion';
 import {
-  CAR_LEN, carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime,
-  type LightState, type Mover, type Road, type StreetProp,
+  CAR_LEN, carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, lookProps, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime,
+  type LightState, type LookPropKind, type Mover, type Road, type StreetProp,
 } from '../street';
 import type { TileRect } from '../tiles';
 import type { Staging } from '../transition';
 import { pristineClone, setOpacity } from './Floor';
+import { Kind, type Outcome } from './Kind';
 
 const GRASS_COLOUR = '#a9c8a0';
 const ASPHALT_COLOUR = '#5b6370';
@@ -67,24 +70,6 @@ interface Frame { alpha: number; t: number; frozen: boolean; cars: readonly Move
 type FrameRef = { current: Frame };
 /** Whether each kind of mover is drawn (loaded and mounted), so the counts say what was drawn. */
 type LiveRef = { current: { cars: boolean; people: boolean } };
-
-/** Catches one kind's load failure: one warning, and that kind is left out. Never reports to the scene. */
-class Boundary extends Component<{ kind: string; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
-  }
-  componentDidCatch(error: unknown): void {
-    console.warn(`The street's ${this.props.kind} failed to load and are left out:`, error);
-  }
-  render(): ReactNode {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
-function Kind({ name, children }: { name: string; children: ReactNode }): JSX.Element {
-  return <Boundary kind={name}><Suspense fallback={null}>{children}</Suspense></Boundary>;
-}
 
 const inside = (r: TileRect, x: number, y: number): boolean => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 /** A prop stands on the pavement if it's on one, else on the grass. */
@@ -139,8 +124,11 @@ const MARKINGS: readonly Slab[] = (() => {
   return [...front, ...side];
 })();
 
-/** Grass, asphalt, pavements and centre lines: two shared geometries, one material each. */
-function Ground(): JSX.Element {
+/**
+ * Grass, asphalt, pavements and centre lines: two shared geometries, one material each. Without `grass` the base's own
+ * top stands in for the grass.
+ */
+function Ground({ grass }: { grass: boolean }): JSX.Element {
   const plane = useMemo(() => new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), []);
   const box = useMemo(() => new BoxGeometry(1, 1, 1).translate(0, 0.5, 0), []);
   const mats = useMemo(() => ({
@@ -163,7 +151,7 @@ function Ground(): JSX.Element {
   const g = rectSlab(GROUND, GRASS_Y);
   return (
     <>
-      <mesh geometry={plane} material={mats.grass} position={[g.x, g.y, g.z]} scale={[g.w, 1, g.d]} receiveShadow />
+      {grass && <mesh geometry={plane} material={mats.grass} position={[g.x, g.y, g.z]} scale={[g.w, 1, g.d]} receiveShadow />}
       <instancedMesh ref={roads} args={[plane, mats.asphalt, ASPHALT.length]} receiveShadow />
       <instancedMesh ref={kerbs} args={[box, mats.pavement, KERBS.length]} receiveShadow />
       <instancedMesh ref={lines} args={[plane, mats.marking, MARKINGS.length]} receiveShadow />
@@ -203,7 +191,7 @@ function usePreparedProp(model: Model, height: number, forwardYaw: number, onPos
 }
 
 /** One instanced draw call per mesh of the model, one instance per spot. */
-function Instanced({ model, at }: { model: Prepared; at: readonly Spot[] }): JSX.Element | null {
+function Instanced({ model, at }: { model: Pick<Prepared, 'meshes'>; at: readonly Spot[] }): JSX.Element | null {
   if (at.length === 0) return null;
   return <>{model.meshes.map((m) => <InstancedPart key={m.uuid} mesh={m} at={at} />)}</>;
 }
@@ -232,6 +220,7 @@ const TREE_SPOTS: readonly (readonly Spot[])[] = TREES.map((_, v) => PROPS.filte
 const LIGHT_PROPS: readonly StreetProp[] = PROPS.filter((p) => p.kind === 'trafficLight');
 const LIGHT_SPOTS: readonly Spot[] = LIGHT_PROPS.map(spot);
 
+/** Today's lamps (the Nature Kit's), which stand in if the look's fail to load. */
 function Lamps(): JSX.Element | null {
   return STREET_PROPS.lamp ? <LampModel path={STREET_PROPS.lamp} /> : null;
 }
@@ -240,6 +229,92 @@ function LampModel({ path }: { path: string }): JSX.Element {
   const model = useGLTF(path) as unknown as Model;
   const prepared = usePreparedProp(model, LAMP_H, LAMP_FORWARD_YAW, true);
   return <Instanced model={prepared} at={LAMP_SPOTS} />;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The look: the Blender base and props. Their models are in tiles, origin at the centre of the footprint on the ground,
+// front toward +z (heading 0), so they are placed as they are, without the kit models' scaling.
+
+/** The meshes of a loaded look model, each with its place in the model baked into a copy of its geometry and its own materials. */
+function bakeLook(model: Model, castShadow: boolean): Prepared {
+  const root = model.scene;
+  root.updateMatrixWorld(true);
+  const rootInverse = root.matrixWorld.clone().invert();
+  const meshes: Mesh[] = [];
+  root.traverse((o) => {
+    const m = o as Mesh;
+    if (!m.isMesh) return;
+    const geometry = m.geometry.clone().applyMatrix4(rootInverse.clone().multiply(m.matrixWorld));
+    const copy = new Mesh(geometry, m.material);
+    copy.castShadow = castShadow;
+    copy.receiveShadow = true;
+    meshes.push(copy);
+  });
+  ownLook(meshes);
+  return { meshes, size: boxOf(model).getSize(new Vector3()) };
+}
+
+/** Gives each mesh its own materials, from their unfaded state; the glowing parts skip tone mapping. */
+function ownLook(meshes: readonly Mesh[]): void {
+  const copies = new Map<Material, Material>();
+  const own = (m: Material): Material => {
+    let c = copies.get(m);
+    if (!c) {
+      c = pristineClone(m);
+      if (m.name === LOOK_PARTS.glowWarm || m.name === LOOK_PARTS.glowEdge) c.toneMapped = false;
+      copies.set(m, c);
+    }
+    return c;
+  };
+  for (const m of meshes) m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
+}
+
+function useBakedLook(model: Model, castShadow = true): Prepared {
+  const prepared = useMemo(() => bakeLook(model, castShadow), [model, castShadow]);
+  useEffect(() => () => {
+    const mats = new Set<Material>();
+    for (const m of prepared.meshes) {
+      m.geometry.dispose();
+      (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => mats.add(x));
+    }
+    mats.forEach((x) => x.dispose());
+  }, [prepared]);
+  return prepared;
+}
+
+/** The base stands with its top at the grass, under the roads and their markings (its own top is the grass). */
+function Base(): JSX.Element {
+  const model = useGLTF(LOOK.base) as unknown as Model;
+  // The ground under the roads receives shadows but casts none: a 70 x 70 caster just under the road layers risks acne.
+  const base = useBakedLook(model, false);
+  return <group position-y={GRASS_Y}>{base.meshes.map((m) => <primitive key={m.uuid} object={m} />)}</group>;
+}
+
+/** The look's prop kinds: the model's file stem, and the height its spots stand at. */
+const LOOK_FILES: Record<LookPropKind, string> = {
+  bench: 'bench', bollard: 'bollard', flowerBedRound: 'flower-bed-round', flowerBedLong: 'flower-bed-long', hedge: 'hedge',
+  rockA: 'rock-a', rockB: 'rock-b', crossing: 'crossing',
+};
+/** Crossings are painted on the road (their bars are 0.005 thick). */
+const lookHeight = (k: LookPropKind, x: number, y: number): number => (k === 'crossing' ? ROAD_Y : standOn(x, y));
+const LOOK_KINDS = Object.keys(LOOK_FILES) as LookPropKind[];
+const LOOK_SPOTS: Record<LookPropKind, readonly Spot[]> = Object.fromEntries(LOOK_KINDS.map((k) => [
+  k, lookProps().filter((p) => p.kind === k).map((p): Spot => ({ x: p.x, y: p.y, h: lookHeight(k, p.x, p.y), yaw: p.yaw })),
+])) as unknown as Record<LookPropKind, readonly Spot[]>;
+
+function LookProps(): JSX.Element {
+  const models = useGLTF(LOOK_KINDS.map((k) => LOOK[LOOK_FILES[k]])) as unknown as Model[];
+  return <>{LOOK_KINDS.map((k, i) => <LookProp key={k} model={models[i]} at={LOOK_SPOTS[k]} />)}</>;
+}
+
+function LookProp({ model, at }: { model: Model; at: readonly Spot[] }): JSX.Element {
+  return <Instanced model={useBakedLook(model)} at={at} />;
+}
+
+/** The look's lamps, at today's lamp spots; the lamp's arm reaches +y at yaw 0, so each turns to its spot's yaw. */
+function LookLamps(): JSX.Element {
+  const model = useGLTF(LOOK.lamp) as unknown as Model;
+  return <Instanced model={useBakedLook(model)} at={LAMP_SPOTS} />;
 }
 
 function Trees(): JSX.Element {
@@ -478,15 +553,29 @@ function People({ frame, live }: { frame: FrameRef; live: LiveRef }): JSX.Elemen
 }
 
 /** Memoised: its props are refs, so the office's re-renders (hover, staging) leave it alone. */
-export const Street = memo(function Street({ stagingRef, stateRef }: {
+export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   stagingRef: { current: Staging };
   stateRef: { current: StreetState };
+  /** What the look has loaded, for the dev hook. */
+  lookRef: { current: LookState };
 }): JSX.Element {
   const root = useRef<Group>(null);
   const statics = useRef<Group>(null);
   const frame = useRef<Frame>({ alpha: 0, t: 0, frozen: false, cars: [], people: [] });
   const live = useRef({ cars: false, people: false });
   const shown = useRef(1);
+  // The base's top is the grass once it has loaded; the look's lamps give way to today's if they fail.
+  const [baseLoaded, setBaseLoaded] = useState(false);
+  const [lampsFailed, setLampsFailed] = useState(false);
+  const onBase = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.base = outcome;
+    setBaseLoaded(outcome === 'loaded');
+  }, [lookRef]);
+  const onProps = useCallback((outcome: Outcome) => { lookRef.current.settled.props = outcome; }, [lookRef]);
+  const onLamps = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.lamps = outcome;
+    setLampsFailed(outcome === 'failed');
+  }, [lookRef]);
 
   // Priority -0.5: after the Driver's -1 (which sets this frame's staging), whatever the mount order, and before the
   // kinds' 0, which read the frame worked out here. Negative, so R3F still renders on its own.
@@ -525,8 +614,14 @@ export const Street = memo(function Street({ stagingRef, stateRef }: {
   return (
     <group ref={root} visible={false}>
       <group ref={statics}>
-        <Ground />
-        <Kind name="lamps"><Lamps /></Kind>
+        <Ground grass={!baseLoaded} />
+        <Kind name="base" warning="The street's base failed to load; the plain grass stands in:" onSettle={onBase}><Base /></Kind>
+        <Kind name="props" warning="The street's benches, beds, bollards and crossings failed to load and are left out:" onSettle={onProps}>
+          <LookProps />
+        </Kind>
+        {lampsFailed
+          ? <Kind key="today" name="lamps"><Lamps /></Kind>
+          : <Kind key="look" name="lamps" warning="The street's lamps failed to load; today's lamps stand in:" onSettle={onLamps}><LookLamps /></Kind>}
         <Kind name="trees"><Trees /></Kind>
         <Kind name="traffic lights"><TrafficLights frame={frame} /></Kind>
       </group>

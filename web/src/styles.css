@@ -1,5 +1,21 @@
 @import 'tailwindcss';
 
+@theme {
+  --color-night: #0e0e1f;
+  --color-night-2: #17163a;
+  --color-surface: rgb(255 255 255 / 0.06);
+  --color-line: rgb(255 255 255 / 0.10);
+  --color-ink: #f4f4fb;
+  --color-muted: #a3a6c4;
+  --color-accent: #8b5cf6;
+  --color-accent-strong: #7c3aed;
+  --color-money: #4ade80;
+  --color-money-bg: rgb(20 83 45 / 0.6);
+  --color-warn: #f59e0b;
+  --color-danger: #f87171;
+  --color-sign: rgb(21 21 48 / 0.85);
+}
+
 html,
 body,
 #root {
@@ -8,7 +24,7 @@ body,
 }
 
 body {
-  background: #0f1115;
-  color: #e6e8ee;
+  background: linear-gradient(160deg, #0e0e1f, #17163a);
+  color: var(--color-ink);
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }

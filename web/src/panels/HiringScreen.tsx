@@ -101,14 +101,14 @@ export function HiringScreen() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search the roster"
-            className="rounded bg-slate-800 px-3 py-1 text-sm outline-none ring-1 ring-slate-600 focus:ring-sky-500"
+            className="rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-3 py-1 text-sm"
           />
-          <button className="ml-auto text-sm text-slate-400 hover:text-white" onClick={() => setScreen('office')}>Close</button>
+          <button className="ml-auto text-sm text-muted hover:text-ink" onClick={() => setScreen('office')}>Close</button>
         </div>
         {unavailable && (
-          <div role="alert" data-testid="roster-error" className="flex items-center gap-3 rounded bg-red-950 p-3 text-sm text-red-200">
+          <div role="alert" data-testid="roster-error" className="flex items-center gap-3 rounded-xl border border-danger/40 bg-night-2 p-3 backdrop-blur-md text-sm text-danger">
             <span>{rosterError ?? snapshot.roster.error ?? 'The roster is unavailable.'}</span>
-            <button data-testid="roster-retry" disabled={retrying} className="rounded bg-red-800 px-3 py-1 disabled:opacity-50" onClick={() => void retry()}>Retry</button>
+            <button data-testid="roster-retry" disabled={retrying} className="rounded-full border border-danger bg-surface text-danger outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1 disabled:opacity-50" onClick={() => void retry()}>Retry</button>
           </div>
         )}
         {groups.map(({ division, cards: list }) => (
@@ -123,30 +123,30 @@ export function HiringScreen() {
         ))}
       </section>
       {picked && (
-        <form onSubmit={hire} className="w-96 shrink-0 space-y-3 overflow-y-auto bg-slate-900 p-4 text-sm">
+        <form onSubmit={hire} className="w-96 shrink-0 space-y-3 overflow-y-auto border-l border-line bg-night-2 p-4 text-sm backdrop-blur-md">
           <h2 className="text-lg font-semibold">{picked.emoji} {picked.name}</h2>
-          <pre data-testid="persona-text" className="max-h-64 overflow-y-auto whitespace-pre-wrap text-xs text-slate-300">{picked.persona}</pre>
+          <pre data-testid="persona-text" className="max-h-64 overflow-y-auto whitespace-pre-wrap text-xs text-ink">{picked.persona}</pre>
           <label className="block">Nickname
             <input data-testid="hire-nickname" value={nickname} onChange={(e) => setNickname(e.target.value)}
-              className="mt-1 w-full rounded bg-slate-800 px-2 py-1" />
+              className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1" />
           </label>
           <label className="block">Model
             <select data-testid="hire-model" value={model} onChange={(e) => setModel(e.target.value as Model)}
-              className="mt-1 w-full rounded bg-slate-800 px-2 py-1">
+              className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1">
               {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </label>
           <label className="block">Extra instructions
             <textarea data-testid="hire-extra" value={extra} onChange={(e) => setExtra(e.target.value)} rows={3}
-              className="mt-1 w-full rounded bg-slate-800 px-2 py-1" />
+              className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1" />
           </label>
-          {error && <p role="alert" className="text-red-400">{error}</p>}
-          <button data-testid="hire-submit" type="submit" disabled={busy} className="rounded bg-sky-600 px-4 py-2 font-medium disabled:opacity-50">
+          {error && <p role="alert" className="text-danger">{error}</p>}
+          <button data-testid="hire-submit" type="submit" disabled={busy} className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium disabled:opacity-50">
             Hire
           </button>
         </form>
       )}
-      {!picked && error && <p role="alert" className="p-4 text-sm text-red-400">{error}</p>}
+      {!picked && error && <p role="alert" className="p-4 text-sm text-danger">{error}</p>}
     </div>
   );
 }

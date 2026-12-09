@@ -1,5 +1,6 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
+import { FALLBACK_COLOUR } from '../src/office/colour';
 import { facingYaw, nearSides, WALL_HIGH, type Side } from '../src/office/iso';
 import { layoutBuilding, type FloorMap } from '../src/office/layout';
 import { floorParts, FLOOR_COLOUR, mix, type FloorParts } from '../src/office/scene/parts';
@@ -119,5 +120,25 @@ describe('floorParts', () => {
     expect(p.keyboards).toEqual([]);
     expect(p.chairs).toEqual([]);
     expect(p.sofas).toHaveLength(2);
+  });
+
+  it('lists the light pools: every desk and the break corner on a department floor', () => {
+    const p = floorParts(floor, { sitting: true, turn: 0 });
+    expect(p.pools).toHaveLength(p.desks.length + 1);
+    expect(p.pools.slice(0, -1)).toEqual(p.desks.map(({ x, y, yaw }) => ({ x, y, yaw })));
+    const b = floor.breakCorner!;
+    expect(p.pools[p.pools.length - 1]).toEqual({ x: b.x + b.w / 2, y: b.y + b.h / 2, yaw: 0 });
+  });
+
+  it('lists the lobby pools: the hiring desk, the project board and each sofa', () => {
+    const p = floorParts(lobby, { sitting: true, turn: 0 });
+    expect(p.pools).toHaveLength(2 + p.sofas.length);
+    expect(p.pools.slice(0, 2)).toEqual([p.hiringDesk, p.board]);
+    expect(p.pools.slice(2)).toEqual(p.sofas);
+  });
+
+  it('takes the accent from the floor colour', () => {
+    expect(floorParts(floor, { sitting: true, turn: 0 }).accent).toBe('#123456');
+    expect(floorParts({ ...floor, color: 'not a colour' }, { sitting: true, turn: 0 }).accent).toBe(FALLBACK_COLOUR);
   });
 });

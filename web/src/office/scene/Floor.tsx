@@ -7,7 +7,7 @@ import { Merged } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, type JSX, type ReactNode } from 'react';
 import {
-  BoxGeometry, Color, Object3D, PlaneGeometry,
+  AdditiveBlending, BoxGeometry, CanvasTexture, Color, Object3D, PlaneGeometry, SRGBColorSpace,
   type BufferGeometry, type Group, type InstancedMesh, type Material, type Mesh,
 } from 'three';
 import { WALL_HIGH } from '../iso';
@@ -15,6 +15,7 @@ import {
   deskTop, DESK_SPAN, FURNITURE_SIZE, LiftDoor, ProjectBoard, usePrepared, useOfficeModels, WaterCooler, WINDOW_SCALE,
   type Prepared,
 } from '../models';
+import { FLOOR_D, FLOOR_W } from '../tiles';
 import type { Staging } from '../transition';
 import type { FloorParts, Lintel as LintelPiece, Placed } from './parts';
 
@@ -169,6 +170,66 @@ export function setOpacity(root: Object3D, alpha: number): void {
   });
 }
 
+const GLOW_H = 0.08, GLOW_OUT = 0.05, POOL_SIZE = 2.5, POOL_LIFT = 0.01, POOL_OPACITY = 0.22;
+
+/** Four strips of `accent` light along the base of the floor's outer walls, just outside them. */
+function EdgeGlow({ accent }: { accent: string }): JSX.Element {
+  const w = FLOOR_W + 2 * GLOW_OUT, d = FLOOR_D + 2 * GLOW_OUT, t = GLOW_OUT;
+  const strips: Array<[number, number, number, number]> = [
+    [FLOOR_W / 2, -t / 2, w, t], [FLOOR_W / 2, FLOOR_D + t / 2, w, t],
+    [-t / 2, FLOOR_D / 2, t, d], [FLOOR_W + t / 2, FLOOR_D / 2, t, d],
+  ];
+  return (
+    <group>
+      {strips.map(([x, z, sx, sz], i) => (
+        <mesh key={i} position={[x, GLOW_H / 2, z]}>
+          <boxGeometry args={[sx, GLOW_H, sz]} />
+          <meshStandardMaterial color="#000000" emissive={accent} emissiveIntensity={1.2} toneMapped={false} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Soft warm light on the floor at each of `at`: one instanced plane with a radial-gradient texture, added to what is under it. */
+function LightPools({ at }: { at: readonly Placed[] }): JSX.Element | null {
+  const ref = useRef<InstancedMesh>(null);
+  const texture = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,207,153,1)');
+    g.addColorStop(1, 'rgba(255,207,153,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    const t = new CanvasTexture(canvas);
+    t.colorSpace = SRGBColorSpace;
+    return t;
+  }, []);
+  const geometry = useMemo(() => new PlaneGeometry(POOL_SIZE, POOL_SIZE).rotateX(-Math.PI / 2), []);
+  useEffect(() => () => { texture?.dispose(); geometry.dispose(); }, [texture, geometry]);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const o = new Object3D();
+    at.forEach((p, i) => {
+      o.position.set(p.x, POOL_LIFT, p.y);
+      o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [at]);
+  if (!texture || at.length === 0) return null;
+  return (
+    <instancedMesh key={at.length} ref={ref} args={[geometry, undefined, at.length]} frustumCulled={false}>
+      <meshBasicMaterial map={texture} transparent opacity={POOL_OPACITY} blending={AdditiveBlending} depthWrite={false} />
+    </instancedMesh>
+  );
+}
+
 export interface FloorProps {
   parts: FloorParts;
   stagingRef: { current: Staging };
@@ -220,6 +281,8 @@ export const Floor = memo(function Floor({ parts, stagingRef, children }: FloorP
       {parts.lift && <LiftDoor {...parts.lift} />}
       {parts.liftLintel && <Lintel {...parts.liftLintel} />}
       <group ref={contents}>
+        <EdgeGlow accent={parts.accent} />
+        <LightPools at={parts.pools} />
         <Repeated model={kit.desk} at={parts.desks} />
         <Repeated model={kit.screen} at={parts.screens} lift={kit.top} />
         <Repeated model={kit.keyboard} at={parts.keyboards} lift={kit.top} />
