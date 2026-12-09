@@ -35,6 +35,8 @@ describe('parseAuthStatus', () => {
     [1798675200000, '2026-12-31T00:00:00.000Z'],
     [1798675200, '2026-12-31T00:00:00.000Z'],
     ['soon', null],
+    [1e20, null],
+    [-1e20, null],
   ])('loginExpiresAt %j', (v, want) =>
     expect(parseAuthStatus(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: v })).expiresAt).toBe(want));
 });
@@ -77,6 +79,14 @@ describe('ClaudeAuth', () => {
     expect(probe).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(15_000);
     await p2;
+  });
+
+  it('check() without start() arms no recheck timer', async () => {
+    const probe = vi.fn<AuthProbe>(async () => reading('signed_out'));
+    const a = new ClaudeAuth({ probe });
+    await a.check();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(probe).toHaveBeenCalledTimes(1);
   });
 
   it('a throwing probe gives unavailable', async () => {
@@ -147,6 +157,13 @@ describe('binaryProbe', () => {
     writeFileSync(script, '#!/bin/sh\necho \'{"loggedIn":false,"authMethod":"none"}\'\nexit 1\n');
     chmodSync(script, 0o755);
     expect((await binaryProbe(dir, script)()).state).toBe('signed_out');
+  });
+  it('an out-of-range expiry does not throw', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ao-bin-'));
+    const script = join(dir, 'fake-claude.sh');
+    writeFileSync(script, '#!/bin/sh\necho \'{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":1e20}\'\n');
+    chmodSync(script, 0o755);
+    expect(await binaryProbe(dir, script)()).toEqual({ state: 'signed_in', email: null, plan: null, expiresAt: null });
   });
   it('is unavailable when the binary cannot be spawned', async () =>
     expect((await binaryProbe('/x', '/nonexistent/claude')()).state).toBe('unavailable'));

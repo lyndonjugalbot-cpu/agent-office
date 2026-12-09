@@ -25,11 +25,20 @@ function parseExpiry(v: unknown): string | null {
   if (typeof v === 'number' && Number.isFinite(v)) ms = v < 1e12 ? v * 1000 : v;
   else if (typeof v === 'string') ms = Date.parse(v);
   else return null;
-  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 /** Reads `claude auth status --json` output. Only five fields are kept; everything else is dropped. */
 export function parseAuthStatus(stdout: string): AuthReading {
+  try {
+    return parseAuthStatusUnsafe(stdout);
+  } catch {
+    return reading('unavailable');
+  }
+}
+
+function parseAuthStatusUnsafe(stdout: string): AuthReading {
   let j: unknown;
   try {
     j = JSON.parse(stdout);
