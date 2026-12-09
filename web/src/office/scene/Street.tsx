@@ -12,9 +12,9 @@ import {
   BoxGeometry, Color, Group, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3,
   type InstancedMesh, type Material,
 } from 'three';
-import { CAR_FORWARD_YAW, CAR_MODELS, CHARACTERS, LOOK, LOOK_PARTS, STREET_PROPS } from '../art';
+import { CAR_FORWARD_YAW, CAR_MODELS, CHARACTERS, LOOK, STREET_PROPS } from '../art';
 import { FALLBACK_COLOUR } from '../colour';
-import { boxOf, cloneCharacter, prepareModel, useOfficeModels, type CharacterRig, type Model, type Prepared } from '../models';
+import { boxOf, cloneCharacter, prepareModel, useOfficeModels, type CharacterRig, type Model } from '../models';
 import type { LookState } from '../lookState';
 import { prefersReducedMotion } from '../motion';
 import {
@@ -23,18 +23,20 @@ import {
 } from '../street';
 import type { TileRect } from '../tiles';
 import type { Staging } from '../transition';
-import { pristineClone, setOpacity } from './Floor';
+import { setOpacity } from './Floor';
 import { Kind, type Outcome } from './Kind';
+import {
+  GRASS_Y, Instanced, ownMaterials, PAVEMENT_H, ROAD_Y, spot, standOn, useBakedLook, usePreparedProp,
+  type Frame, type FrameRef, type LiveRef, type Spot,
+} from './streetModels';
 
 const GRASS_COLOUR = '#a9c8a0';
 const ASPHALT_COLOUR = '#5b6370';
 const PAVEMENT_COLOUR = '#d9d6d0';
 const MARKING_COLOUR = '#f4f1e8';
 
-/** Grass sits just below the tower's base (as the plot did), the roads just above the grass, the lines on the roads. */
-const GRASS_Y = -0.01, ROAD_Y = -0.005, MARKING_Y = 0;
-/** Pavements are raised this much above the tower's base. */
-const PAVEMENT_H = 0.05;
+/** The lines on the roads. */
+const MARKING_Y = 0;
 /** Centre-line dashes: 1 tile long with 1-tile gaps, this wide. */
 const DASH = 1, DASH_GAP = 1, DASH_W = 0.15;
 
@@ -64,19 +66,6 @@ const ROADS: readonly Road[] = ['front', 'side'];
 
 /** What the street drew last frame, for the dev hook. */
 export interface StreetState { opacity: number; cars: number; people: number; frozen: boolean; t: number }
-
-/** This frame's street, worked out once (after the staging is set) and read by each kind. */
-interface Frame { alpha: number; t: number; frozen: boolean; cars: readonly Mover[]; people: readonly Mover[] }
-type FrameRef = { current: Frame };
-/** Whether each kind of mover is drawn (loaded and mounted), so the counts say what was drawn. */
-type LiveRef = { current: { cars: boolean; people: boolean } };
-
-const inside = (r: TileRect, x: number, y: number): boolean => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-/** A prop stands on the pavement if it's on one, else on the grass. */
-const standOn = (x: number, y: number): number => (PAVEMENTS.some((r) => inside(r, x, y)) ? PAVEMENT_H : GRASS_Y);
-
-interface Spot { x: number; y: number; h: number; yaw: number }
-const spot = (p: StreetProp): Spot => ({ x: p.x, y: p.y, h: standOn(p.x, p.y), yaw: p.yaw });
 
 /** A flat rect (or a box standing on its base) per instance: x/z centre, scaled to w x h (x depth d). */
 interface Slab { x: number; z: number; w: number; d: number; h: number; y: number }
@@ -159,61 +148,6 @@ function Ground({ grass }: { grass: boolean }): JSX.Element {
   );
 }
 
-/**
- * A street model scaled to `height`, turned by `forwardYaw` and standing on y = 0. Trees are centred on their bounding
- * box; lamps and lights keep the kit's origin, which is on their post (their box is off-centre: arm, visors).
- * The meshes get their own non-metallic copies of the materials: the Nature Kit's are fully metallic, which the
- * ambient light doesn't reach, so its trees would go black in shadow.
- */
-function prepareProp(model: Model, height: number, forwardYaw: number, onPost: boolean): Prepared {
-  const box = boxOf(model);
-  const size = box.getSize(new Vector3());
-  const s = size.y > 0 ? height / size.y : 1;
-  const prepared = prepareModel(model, s);
-  const c = box.getCenter(new Vector3());
-  for (const m of prepared.meshes) {
-    if (onPost) m.geometry.translate(c.x * s, 0, c.z * s);
-    if (forwardYaw !== 0) m.geometry.rotateY(forwardYaw);
-  }
-  for (const own of prepared.meshes.flatMap((m) => ownMaterials(m))) {
-    if (own instanceof MeshStandardMaterial) own.metalness = 0;
-  }
-  return prepared;
-}
-
-function usePreparedProp(model: Model, height: number, forwardYaw: number, onPost: boolean): Prepared {
-  const prepared = useMemo(() => prepareProp(model, height, forwardYaw, onPost), [model, height, forwardYaw, onPost]);
-  useEffect(() => () => prepared.meshes.forEach((m) => {
-    m.geometry.dispose();
-    (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
-  }), [prepared]);
-  return prepared;
-}
-
-/** One instanced draw call per mesh of the model, one instance per spot. */
-function Instanced({ model, at }: { model: Pick<Prepared, 'meshes'>; at: readonly Spot[] }): JSX.Element | null {
-  if (at.length === 0) return null;
-  return <>{model.meshes.map((m) => <InstancedPart key={m.uuid} mesh={m} at={at} />)}</>;
-}
-
-function InstancedPart({ mesh, at }: { mesh: Mesh; at: readonly Spot[] }): JSX.Element {
-  const ref = useRef<InstancedMesh>(null);
-  useLayoutEffect(() => {
-    const m = ref.current;
-    if (!m) return;
-    const o = new Object3D();
-    at.forEach((p, i) => {
-      o.position.set(p.x, p.h, p.y);
-      o.rotation.set(0, p.yaw, 0);
-      o.updateMatrix();
-      m.setMatrixAt(i, o.matrix);
-    });
-    m.instanceMatrix.needsUpdate = true;
-    m.computeBoundingSphere();
-  }, [at]);
-  return <instancedMesh key={at.length} ref={ref} args={[mesh.geometry, mesh.material, at.length]} castShadow receiveShadow />;
-}
-
 const PROPS = streetProps();
 const LAMP_SPOTS: readonly Spot[] = PROPS.filter((p) => p.kind === 'lamp').map(spot);
 // Until the new trees are drawn, each species stands in as a Kenney tree: plane, birch and maple as treeA, pine treeB, oak treeC.
@@ -237,53 +171,6 @@ function LampModel({ path }: { path: string }): JSX.Element {
 // ---------------------------------------------------------------------------------------------------------------------
 // The look: the Blender base and props. Their models are in tiles, origin at the centre of the footprint on the ground,
 // front toward +z (heading 0), so they are placed as they are, without the kit models' scaling.
-
-/** The meshes of a loaded look model, each with its place in the model baked into a copy of its geometry and its own materials. */
-function bakeLook(model: Model, castShadow: boolean): Prepared {
-  const root = model.scene;
-  root.updateMatrixWorld(true);
-  const rootInverse = root.matrixWorld.clone().invert();
-  const meshes: Mesh[] = [];
-  root.traverse((o) => {
-    const m = o as Mesh;
-    if (!m.isMesh) return;
-    const geometry = m.geometry.clone().applyMatrix4(rootInverse.clone().multiply(m.matrixWorld));
-    const copy = new Mesh(geometry, m.material);
-    copy.castShadow = castShadow;
-    copy.receiveShadow = true;
-    meshes.push(copy);
-  });
-  ownLook(meshes);
-  return { meshes, size: boxOf(model).getSize(new Vector3()) };
-}
-
-/** Gives each mesh its own materials, from their unfaded state; the glowing parts skip tone mapping. */
-function ownLook(meshes: readonly Mesh[]): void {
-  const copies = new Map<Material, Material>();
-  const own = (m: Material): Material => {
-    let c = copies.get(m);
-    if (!c) {
-      c = pristineClone(m);
-      if (m.name === LOOK_PARTS.glowWarm || m.name === LOOK_PARTS.glowEdge) c.toneMapped = false;
-      copies.set(m, c);
-    }
-    return c;
-  };
-  for (const m of meshes) m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
-}
-
-function useBakedLook(model: Model, castShadow = true): Prepared {
-  const prepared = useMemo(() => bakeLook(model, castShadow), [model, castShadow]);
-  useEffect(() => () => {
-    const mats = new Set<Material>();
-    for (const m of prepared.meshes) {
-      m.geometry.dispose();
-      (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => mats.add(x));
-    }
-    mats.forEach((x) => x.dispose());
-  }, [prepared]);
-  return prepared;
-}
 
 /** The base stands with its top at the grass, under the roads and their markings (its own top is the grass). */
 function Base(): JSX.Element {
@@ -411,25 +298,6 @@ function TrafficLightShapes({ lampsAt }: { lampsAt: LampsAt }): JSX.Element {
       {lampsAt({ y: { red: mid + step, amber: mid, green: mid - step }, z: HEAD.d / 2 + LAMP_DEPTH / 2, size: 0.14 })}
     </>
   );
-}
-
-/**
- * Gives every mesh under `root` its own copy of its material(s), so one mover fades alone. The copies start from the
- * material's unfaded state (the office's floor fades the same character materials). Returns the copies.
- */
-function ownMaterials(root: Object3D, skip?: Object3D | null): Material[] {
-  const owned: Material[] = [];
-  const own = (x: Material): Material => {
-    const c = pristineClone(x);
-    owned.push(c);
-    return c;
-  };
-  root.traverse((o) => {
-    const m = o as Mesh;
-    if (!m.isMesh || o === skip) return;
-    m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
-  });
-  return owned;
 }
 
 interface CarSlot { group: Group; shown: number }
