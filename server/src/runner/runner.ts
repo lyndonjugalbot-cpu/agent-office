@@ -152,8 +152,9 @@ export class Runner {
       explainResultError({ code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype });
     const waiting = (resetsAt: Date): RunOutcome => ({ status: 'waiting_for_plan', costUsd, error: null, resetsAt });
     // A run that ends on one of Claude Code's limit messages waits instead of failing (P16: decided only at the end).
+    // The run's error code counts too: a generic "usage limit" is a limit with a rate_limit code (R16).
     const failed = (text: string | undefined, error: string): RunOutcome =>
-      text !== undefined && isLimitText(text)
+      text !== undefined && isLimitText(text, apiError?.code)
         ? waiting(limitResetAt({ text }, this.now()))
         : { status: 'failed', costUsd, error: redactSecrets(error) };
     try {

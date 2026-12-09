@@ -227,6 +227,7 @@ export class TaskScheduler {
     if (!until) return false;
     const wait = until.getTime() - this.now().getTime();
     if (wait <= 0) {
+      this.clearResetTimer();
       this.d.plan.clearLimit();
       return false;
     }

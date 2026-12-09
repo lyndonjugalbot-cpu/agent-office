@@ -719,6 +719,22 @@ describe("Runner: the plan's limit (spec §6.2, P16)", () => {
     expect((await runner.run(req)).status).toBe('done');
   });
 
+  it('a generic "limit reached" with no reset marker is not the plan\'s limit: the run fails (R16)', async () => {
+    expect(await runFake([{ result: { subtype: 'success', costUsd: 0, isError: true, errorText: 'Context limit reached' } }])).toEqual({
+      status: 'failed', costUsd: 0, error: 'Context limit reached',
+    });
+  });
+
+  it('a generic "usage limit" counts when the run\'s error code is rate_limit, also when that code alone would not (R16)', async () => {
+    signedIn = () => false;
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+      yield { kind: 'error', code: 'rate_limit', text: 'Claude usage limit reached' };
+    };
+    expect(await runner.run(req)).toEqual({ status: 'waiting_for_plan', resetsAt: FALLBACK, costUsd: 0, error: null });
+  });
+
   it('a limit text on a failed result takes precedence over an API error text', async () => {
     build([[]]);
     engine.run = async function* () {

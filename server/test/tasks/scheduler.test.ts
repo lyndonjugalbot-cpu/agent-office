@@ -734,6 +734,41 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     expect(timeouts.mock.calls[0]![1]).toBe(2 ** 31 - 1);
   });
 
+  it('a kick that finds the limit past clears the reset timer too', async () => {
+    build([LIMIT_THEN()]);
+    const a = sched.create(body(0));
+    await settle();
+    expect(vi.getTimerCount()).toBe(1);
+    nowDate = new Date(E * 1000);
+    sched.kick();
+    expect(status(a.id)).toBe('working');
+    expect(plan.limitedUntil()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    await settle();
+  });
+
+  it('a reset beyond the longest timer re-arms when the capped timer fires, and the work starts at the real reset', async () => {
+    const start = nowDate.getTime();
+    const reset = start + 40 * 24 * 3_600_000;
+    build([[{ limit: { resetsAt: reset / 1000 } }, { result: { costUsd: 0.01 } }]]);
+    const timeouts = vi.spyOn(globalThis, 'setTimeout');
+    const a = sched.create(body(0));
+    await settle();
+    expect(plan.limitedUntil()).toEqual(new Date(reset));
+    expect(timeouts.mock.calls.at(-1)![1]).toBe(2 ** 31 - 1);
+    await clockTo(start + 2 ** 31 - 1); // the capped timer fires early
+    expect(status(a.id)).toBe('waiting_for_plan');
+    expect(engine.calls).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(timeouts.mock.calls.at(-1)![1]).toBe(reset - nowDate.getTime());
+    await clockTo(reset - 1);
+    expect(status(a.id)).toBe('waiting_for_plan');
+    await clockTo(reset);
+    await settle();
+    expect(engine.calls).toHaveLength(2);
+    expect(status(a.id)).toBe('done');
+  });
+
   it('nothing double-starts when a kick and the timer both come at the reset', async () => {
     build([[{ limit: { resetsAt: E } }, ...HOLD]]);
     const a = sched.create(body(0));
