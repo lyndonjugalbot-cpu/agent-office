@@ -131,8 +131,21 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the Claude subscription',
       error: null, createdAt: T(), startedAt: T(), finishedAt: null, nextPrompt: null,
     });
 
+    // R23: whether Claude's usage events carry utilization, and what each run's usage estimate was. Only these
+    // fields are printed: never the account's billing or extra-usage flags.
+    const logUsage = (label: string): void => {
+      console.log(`rate-limit events (${label}):`, rateLimits.map((m) => ({
+        rateLimitType: m.rateLimitType, status: m.status, hasUtilization: m.utilization !== null, utilization: m.utilization,
+        resetsAt: m.resetsAt,
+      })));
+      console.log(`results (${label}):`, seen
+        .filter((m): m is Extract<EngineMessage, { kind: 'result' }> => m.kind === 'result')
+        .map((m) => ({ subtype: m.subtype, total_cost_usd: m.costUsd })));
+    };
+
     const outcome = await runner.run({ task, agent, project: proj, departmentLabel: 'Engineering', prompt: PROMPT });
     console.log('smoke outcome:', outcome);
+    logUsage('first run');
 
     // Brief asserts.
     expect(existsSync(join(project, 'hello.txt'))).toBe(true);
@@ -204,6 +217,8 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the Claude subscription',
       totalAfterResume: store.tasks.get(task.id)!.sessionCostUsd, resumedRunCost: resumed.costUsd, resumedStatus: resumed.status,
     });
     expect(stopped.status).toBe('stopped');
+
+    logUsage('all runs');
 
     // Subscription only (spec §8): every run (first, reply, stopped and resumed) was on the Claude sign-in, and none
     // was on extra usage.

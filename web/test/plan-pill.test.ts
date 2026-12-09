@@ -23,6 +23,22 @@ describe('planPill', () => {
     expect(planPill(usage({}, '2026-12-09T15:45:00Z'), { ...SIGNED_IN, state }, now, 'UTC'))
       .toMatchObject({ text: 'Sign in to Claude', name: 'Sign in to Claude', tone: 'accent' }));
 
+  describe('a window past its reset counts as unknown (R23)', () => {
+    const YESTERDAY = '2026-12-08T12:00:00Z';
+    it.each([
+      [usage({ five_hour: w(92, YESTERDAY), seven_day: w(18) }), 'Plan — · Week 18%', 'Plan usage: 5-hour limit not known yet, 18% of weekly limit'],
+      [usage({ five_hour: w(42), seven_day: w(18, YESTERDAY) }), 'Plan 42% · Week —', 'Plan usage: 42% of 5-hour limit, weekly limit not known yet'],
+      [usage({ five_hour: w(92, YESTERDAY), seven_day: w(18, '2026-12-09T12:00:00Z') }), 'Plan —', 'Plan usage: not known yet'],
+      [usage({ five_hour: w(92, '2026-12-09T12:00:01Z') }), 'Plan 92% · Week —', 'Plan usage: 92% of 5-hour limit, weekly limit not known yet'],
+    ])('%j', (u, text, name) => expect(planPill(u, SIGNED_IN, now, 'UTC')).toMatchObject({ text, name, tone: 'neutral' }));
+
+    it('and is left out of the hover', () => {
+      expect(planPill(usage({ five_hour: w(92, YESTERDAY), seven_day: w(18, '2026-12-11T09:00:00.000Z') }), SIGNED_IN, now, 'UTC').title)
+        .toBe('Weekly: 18%, resets Fri 9:00am');
+      expect(planPill(usage({ five_hour: w(92, YESTERDAY) }), SIGNED_IN, now, 'UTC').title).toBe('Plan usage not known yet');
+    });
+  });
+
   it('a held queue asks to check the sign-in, with the refusal on hover, even when limited', () =>
     expect(planPill(usage({ five_hour: w(42) }, '2026-12-09T15:45:00Z'), { ...SIGNED_IN, held: SIGN_IN_EXPIRED }, now, 'UTC'))
       .toEqual({ text: 'Check Claude sign-in', name: 'Check Claude sign-in', tone: 'accent', title: SIGN_IN_EXPIRED }));
