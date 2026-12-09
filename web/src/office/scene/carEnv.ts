@@ -39,7 +39,7 @@ const RINGS = 160, AROUND = 24;
 
 export interface CarEnv { texture: Texture; dispose(): void }
 
-/** Renders the dusk once into a prefiltered environment map. dispose() frees its render target and the generator. */
+/** Renders the dusk once into a prefiltered environment map. dispose() frees its render target. */
 export function makeCarEnv(gl: WebGLRenderer): CarEnv {
   const geometry = new SphereGeometry(SKY_R, AROUND, RINGS);
   const position = geometry.getAttribute('position');
@@ -52,13 +52,14 @@ export function makeCarEnv(gl: WebGLRenderer): CarEnv {
   scene.add(new Mesh(geometry, material));
   const generator = new PMREMGenerator(gl);
   const target = generator.fromScene(scene);
+  // The map is its own render target: the generator's source cube, shaders and box are only needed to make it.
+  generator.dispose();
   geometry.dispose();
   material.dispose();
   return {
     texture: target.texture,
     dispose() {
       target.dispose();
-      generator.dispose();
     },
   };
 }
