@@ -62,9 +62,10 @@ test('a scripted rate-limit step updates the pill', async ({ page }) => {
 });
 
 // The limit is global to the server: while it is in force no other task starts. Specs run one at a time on one
-// worker (playwright.config.ts), and this test only ends after the pill has dropped the limit, so it cannot stall the rest.
+// worker (playwright.config.ts), and this test only ends after the server has dropped the limit, so it cannot stall
+// the rest. The work starts again a minute after the reset shown (M1), so this test takes about 75 s.
 test('a scripted limit makes the work wait, then both tasks run', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(180_000);
   await setup(page);
   const pill = page.getByTestId('topbar-plan');
   try {
@@ -90,11 +91,11 @@ test('a scripted limit makes the work wait, then both tasks run', async ({ page 
     await page.waitForTimeout(1000);
     await expect(page.getByTestId(`team-row-${b}`)).toHaveAttribute('data-status', 'queued');
 
-    await expect.poll(() => statusOf(page, taskA), { timeout: 40_000 }).toBe('done');
+    await expect.poll(() => statusOf(page, taskA), { timeout: 120_000 }).toBe('done');
     await expect.poll(() => statusOf(page, taskB), { timeout: 40_000 }).toBe('done');
     await expect(pill).not.toHaveText(/^Limit/);
   } finally {
     // Never leave the server limited for the next spec.
-    await expect(pill).not.toHaveText(/^Limit/, { timeout: 30_000 });
+    await expect.poll(async () => (await (await page.request.get('/api/state')).json()).planUsage.limitedUntil, { timeout: 100_000 }).toBeNull();
   }
 });

@@ -4,7 +4,7 @@ import {
   formatResetTime, type CreateTaskBody, type Task, type TaskStatus,
 } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
-import { LIMIT_FALLBACK_MS } from '../claude/limits.js';
+import { LIMIT_FALLBACK_MS, RESET_GRACE_MS } from '../claude/limits.js';
 import type { PlanUsageStore } from '../claude/plan-usage.js';
 import { ConflictError, NotFoundError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
@@ -46,7 +46,7 @@ export class TaskScheduler {
   private interrupts = new Set<number>();
   /** Running tasks stopped because another run went into paid extra usage: they wait for the plan (R21). */
   private parks = new Set<number>();
-  /** Fires at the plan's reset (`limitedUntil`) and starts the work again. At most one. */
+  /** Fires a minute after the plan's reset (`limitedUntil`, M1) and starts the work again. At most one. */
   private resetTimer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -222,13 +222,14 @@ export class TaskScheduler {
   }
 
   /**
-   * True while the plan's limit holds: it arms the one timer for the reset, which starts the work again by itself.
-   * A limit already past is cleared.
+   * True while the plan's limit holds, which is until a minute after its reset (M1: a clock a little ahead of
+   * Claude's must not meet the same limit again). It arms the one timer for then, which starts the work again by
+   * itself. A limit already past is cleared.
    */
   private planLimited(): boolean {
     const until = this.d.plan.limitedUntil();
     if (!until) return false;
-    const wait = until.getTime() - this.now().getTime();
+    const wait = until.getTime() + RESET_GRACE_MS - this.now().getTime();
     if (wait <= 0) {
       this.clearResetTimer();
       this.d.plan.clearLimit();

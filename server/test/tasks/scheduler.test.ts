@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { formatResetTime, RESUME_PROMPT, type CreateTaskBody, type ServerEvent, type TaskStatus } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
+import { RESET_GRACE_MS } from '../../src/claude/limits.js';
 import { PlanUsageStore } from '../../src/claude/plan-usage.js';
 import { appPaths } from '../../src/config/paths.js';
 import { ConflictError, NotFoundError } from '../../src/errors.js';
@@ -587,6 +588,25 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     expect(engine.calls).toHaveLength(1);
   });
 
+  it("M1: the work resumes a minute after the reset shown, so a clock a little ahead of Claude's meets no new limit", async () => {
+    expect(RESET_GRACE_MS).toBe(60_000);
+    build([LIMIT_THEN(), COST(0.02)]);
+    const a = sched.create(body(0));
+    await settle();
+    expect(plan.limitedUntil()).toEqual(new Date(E * 1000)); // the reset shown is Claude's
+    expect(store.events.list(a.id).at(-1)!.summary).toBe(waitingText(new Date(E * 1000)));
+    await clockTo(E * 1000);
+    sched.kick(); // a kick at the reset itself starts nothing yet
+    expect(status(a.id)).toBe('waiting_for_plan');
+    await clockTo(E * 1000 + RESET_GRACE_MS - 1);
+    expect(status(a.id)).toBe('waiting_for_plan');
+    expect(engine.calls).toHaveLength(1);
+    await clockTo(E * 1000 + RESET_GRACE_MS); // the timer alone
+    await settle();
+    expect(status(a.id)).toBe('done');
+    expect(plan.limitedUntil()).toBeNull();
+  });
+
   it('the snapshot keeps a waiting task however many tasks came after it', () => {
     const w = row({ status: 'waiting_for_plan', nextPrompt: RESUME_PROMPT });
     Array.from({ length: 55 }, () => row({ status: 'done' }));
@@ -603,7 +623,7 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     expect(() => new Team({ store, roster, events: bus }).fire(agents[0]!)).toThrow(new ConflictError('Agent has queued or active tasks'));
   });
 
-  it('at the reset the timer alone resumes the waiting task in its own session, then the queue runs', async () => {
+  it('a minute after the reset the timer alone resumes the waiting task in its own session, then the queue runs', async () => {
     concurrency = 1;
     build([LIMIT_THEN(), COST(0.02)]);
     const a = sched.create(body(0));
@@ -615,10 +635,10 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     bus.subscribe((e) => {
       if (e.type === 'task.updated' && (e.task.status === 'working' || e.task.status === 'done')) starts.push([e.task.id, e.task.status]);
     });
-    await clockTo(E * 1000 - 1);
+    await clockTo(E * 1000 + RESET_GRACE_MS - 1);
     expect([status(a.id), status(b.id)]).toEqual(['waiting_for_plan', 'queued']);
     expect(engine.calls).toHaveLength(1);
-    await clockTo(E * 1000); // the timer clock moved from when A waited to E in all, and nothing called kick()
+    await clockTo(E * 1000 + RESET_GRACE_MS); // the timer clock moved from when A waited to then in all, and nothing called kick()
     await settle();
     expect(engine.calls[1]).toMatchObject({ prompt: RESUME_PROMPT, resumeSessionId: session });
     expect(starts).toEqual([[a.id, 'working'], [a.id, 'done'], [b.id, 'working'], [b.id, 'done']]);
@@ -638,7 +658,7 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     bus.subscribe((e) => {
       if (e.type === 'task.updated' && e.task.status === 'working') starts.push(e.task.id);
     });
-    await clockTo(E * 1000);
+    await clockTo(E * 1000 + RESET_GRACE_MS);
     await settle();
     expect(starts).toEqual([a.id, c.id, b.id]);
     expect([a.id, c.id, b.id].map(status)).toEqual(['done', 'done', 'done']);
@@ -653,7 +673,7 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     bus.subscribe((e) => {
       if (e.type === 'task.updated' && e.task.status === 'working') starts.push(e.task.id);
     });
-    await clockTo(E * 1000);
+    await clockTo(E * 1000 + RESET_GRACE_MS);
     await settle();
     expect(starts).toEqual([a.id, b.id]);
     expect([status(a.id), status(b.id)]).toEqual(['done', 'done']);
@@ -665,7 +685,7 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     await settle();
     expect(sched.stop(a.id)).toMatchObject({ status: 'stopped' });
     expect(store.tasks.get(a.id)).toMatchObject({ nextPrompt: null, finishedAt: nowDate.toISOString() });
-    await clockTo(E * 1000);
+    await clockTo(E * 1000 + RESET_GRACE_MS);
     await settle();
     expect(status(a.id)).toBe('stopped');
     expect(engine.calls).toHaveLength(1);
@@ -707,7 +727,7 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
       bus.subscribe((e) => {
         if (e.type === 'task.updated' && e.task.status === 'working') starts.push(e.task.id);
       });
-      await clockTo(E * 1000);
+      await clockTo(E * 1000 + RESET_GRACE_MS);
       await settle();
       expect(starts).toEqual([a.id, b.id, c.id]);
       expect(engine.calls.slice(2, 4)).toMatchObject([
@@ -772,11 +792,11 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     expect(status(a.id)).toBe('waiting_for_plan');
     expect(plan.limitedUntil()).toEqual(until);
     expect(store.events.list(a.id).at(-1)!.summary).toBe(waitingText(until));
-    await clockTo(until.getTime() - 1000);
+    await clockTo(until.getTime() + RESET_GRACE_MS - 1000);
     sched.kick();
     expect(status(a.id)).toBe('waiting_for_plan');
     expect(engine.calls).toHaveLength(1);
-    await clockTo(until.getTime());
+    await clockTo(until.getTime() + RESET_GRACE_MS);
     await settle();
     expect(engine.calls).toHaveLength(2);
     expect(status(a.id)).toBe('done');
@@ -820,7 +840,7 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     const a = sched.create(body(0));
     await settle();
     expect(vi.getTimerCount()).toBe(1);
-    nowDate = new Date(E * 1000);
+    nowDate = new Date(E * 1000 + RESET_GRACE_MS);
     sched.kick();
     expect(status(a.id)).toBe('working');
     expect(plan.limitedUntil()).toBeNull();
@@ -828,7 +848,7 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     await settle();
   });
 
-  it('a reset beyond the longest timer re-arms when the capped timer fires, and the work starts at the real reset', async () => {
+  it('a reset beyond the longest timer re-arms when the capped timer fires, and the work starts after the real reset', async () => {
     const start = nowDate.getTime();
     const reset = start + 40 * 24 * 3_600_000;
     build([[{ limit: { resetsAt: reset / 1000 } }, { result: { costUsd: 0.01 } }]]);
@@ -841,10 +861,10 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     expect(status(a.id)).toBe('waiting_for_plan');
     expect(engine.calls).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(1);
-    expect(timeouts.mock.calls.at(-1)![1]).toBe(reset - nowDate.getTime());
-    await clockTo(reset - 1);
+    expect(timeouts.mock.calls.at(-1)![1]).toBe(reset + RESET_GRACE_MS - nowDate.getTime());
+    await clockTo(reset + RESET_GRACE_MS - 1);
     expect(status(a.id)).toBe('waiting_for_plan');
-    await clockTo(reset);
+    await clockTo(reset + RESET_GRACE_MS);
     await settle();
     expect(engine.calls).toHaveLength(2);
     expect(status(a.id)).toBe('done');
@@ -854,7 +874,7 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     build([[{ limit: { resetsAt: E } }, ...HOLD]]);
     const a = sched.create(body(0));
     await settle();
-    nowDate = new Date(E * 1000);
+    nowDate = new Date(E * 1000 + RESET_GRACE_MS);
     sched.kick();
     expect(status(a.id)).toBe('working');
     await vi.advanceTimersByTimeAsync(E * 1000);
@@ -868,7 +888,7 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     const a = sched.create(body(0));
     await settle();
     signedIn = false;
-    await clockTo(E * 1000);
+    await clockTo(E * 1000 + RESET_GRACE_MS);
     expect(status(a.id)).toBe('waiting_for_plan');
     signedIn = true;
     sched.kick();
@@ -885,11 +905,11 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     expect(status(a.id)).toBe('waiting_for_plan');
     expect(plan.limitedUntil()).toEqual(new Date(E * 1000));
     sched.kick();
-    await clockTo(E * 1000 - 1);
+    await clockTo(E * 1000 + RESET_GRACE_MS - 1);
     sched.kick();
     expect(engine.calls).toHaveLength(1);
     expect(status(a.id)).toBe('waiting_for_plan');
-    await clockTo(E * 1000);
+    await clockTo(E * 1000 + RESET_GRACE_MS);
     await settle();
     expect(engine.calls[1]).toMatchObject({ prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-1' });
     expect(status(a.id)).toBe('done');
@@ -901,7 +921,7 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     const a = sched.create(body(0));
     await settle();
     sched.stopAll();
-    nowDate = new Date(E * 1000 + 60_000);
+    nowDate = new Date(E * 1000 + RESET_GRACE_MS);
     wire();
     sched.recoverOnStartup();
     expect(status(a.id)).toBe('waiting_for_plan');

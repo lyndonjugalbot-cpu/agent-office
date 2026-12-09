@@ -18,6 +18,11 @@ export const LIMIT_PHRASES = [
 
 /** How long to wait when no reset time is known (or the one given is not in the future). */
 export const LIMIT_FALLBACK_MS = 30 * 60_000;
+/**
+ * The work starts again this long after the reset (M1), so a clock a little ahead of Claude's does not meet the same
+ * limit again, and with it a reset already past and the 30-minute fallback. The reset shown stays Claude's.
+ */
+export const RESET_GRACE_MS = 60_000;
 /** A "resets 3pm" read less than this after 3pm is that reset, just passed (clock skew): not tomorrow's (R17). */
 const JUST_PASSED_MS = 60 * 60_000;
 /** A reset read from text further ahead than this is beyond the weekly window: not believed (R17). */
