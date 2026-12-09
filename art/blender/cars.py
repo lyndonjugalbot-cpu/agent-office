@@ -50,7 +50,10 @@ from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from common import DIMS, apply_modifiers, cut, export_parts, material, out_dir, reset, tile  # noqa: E402
+from common import (  # noqa: E402
+    DIMS, apply_modifiers, cuboid_between, cut, export_parts, material, mesh_object, out_dir, reset, smooth_by_angle,
+    tile,
+)
 
 WHEEL_R = DIMS["cars"]["wheelR"]
 KINDS = ("hatchback", "saloon", "taxi", "suv", "pickup", "van")
@@ -396,13 +399,9 @@ def body_cage(name, sp, B, axles, mats):
     for f in bm.faces:
         for loop in f.loops:
             loop[uv].uv = texel("plastic")
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh)
-    bm.free()
-    for key in ("paint", "glass", "trim"):
-        mesh.materials.append(mats[key])
-    obj = bpy.data.objects.new(name, mesh)
-    bpy.context.scene.collection.objects.link(obj)
+    obj = mesh_object(name, bm, mats["paint"])
+    for key in ("glass", "trim"):  # material indices 1 and 2
+        obj.data.materials.append(mats[key])
     return obj, len(sts)
 
 
@@ -418,15 +417,14 @@ def fit(obj, l, half, top):
 
 
 def shade(obj, angle=math.radians(40)):
-    """Smooth, but sharp where materials meet and where faces meet at more than `angle`."""
+    """Smooth, but sharp where faces meet at more than `angle` and where materials meet."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
-    for f in bm.faces:
-        f.smooth = True
+    smooth_by_angle(bm, angle)
     for e in bm.edges:
         faces = e.link_faces
-        e.smooth = not (len(faces) == 2 and (faces[0].material_index != faces[1].material_index
-                                              or e.calc_face_angle(0) > angle))
+        if len(faces) == 2 and faces[0].material_index != faces[1].material_index:
+            e.smooth = False
     bm.to_mesh(obj.data)
     bm.free()
 
@@ -460,20 +458,12 @@ def build_body(name, sp, dims, mats):
 def palette_box(name, x0, s0, h0, x1, s1, h1, mat, swatch):
     """An axis-aligned box in car terms (s0 in front of s1), its UVs on one swatch."""
     bm = bmesh.new()
-    lo, hi = tile(x0, s0, h0), tile(x1, s1, h1)  # s0 > s1, so lo has the lower Blender y
-    for v in bmesh.ops.create_cube(bm, size=1.0)["verts"]:
-        v.co = Vector(lo[i] + (v.co[i] + 0.5) * (hi[i] - lo[i]) for i in range(3))
+    cuboid_between(bm, tile(x0, s0, h0), tile(x1, s1, h1))  # s0 > s1, so the first corner has the lower Blender y
     uv = bm.loops.layers.uv.new("UVMap")
     for f in bm.faces:
         for loop in f.loops:
             loop[uv].uv = texel(swatch)
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh)
-    bm.free()
-    mesh.materials.append(mat)
-    obj = bpy.data.objects.new(name, mesh)
-    bpy.context.scene.collection.objects.link(obj)
-    return obj
+    return mesh_object(name, bm, mat)
 
 
 # Parts laid on the body.
@@ -526,13 +516,7 @@ class Parts:
         objs = []
         for key, (bm, _) in self.bms.items():
             bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
-            mesh = bpy.data.meshes.new(f"{name}_{key}")
-            bm.to_mesh(mesh)
-            bm.free()
-            mesh.materials.append(self.mats[key])
-            obj = bpy.data.objects.new(f"{name}_{key}", mesh)
-            bpy.context.scene.collection.objects.link(obj)
-            objs.append(obj)
+            objs.append(mesh_object(f"{name}_{key}", bm, self.mats[key]))
         self.bms = {}
         return objs
 
@@ -610,13 +594,8 @@ def outline(parts, body, key, swatch, width, which):
 def rounded(parts, key, swatch, lo, hi, level=2):
     """A small box from Blender point lo to hi, rounded off by subdivision into a pebble: a mirror housing."""
     bm = bmesh.new()
-    for v in bmesh.ops.create_cube(bm, size=1.0)["verts"]:
-        v.co = Vector(lo[i] + (v.co[i] + 0.5) * (hi[i] - lo[i]) for i in range(3))
-    mesh = bpy.data.meshes.new("rounded")
-    bm.to_mesh(mesh)
-    bm.free()
-    obj = bpy.data.objects.new("rounded", mesh)
-    bpy.context.scene.collection.objects.link(obj)
+    cuboid_between(bm, lo, hi)
+    obj = mesh_object("rounded", bm, parts.mats[key])  # a stand-in, for the modifier: only its faces are kept
     sub = obj.modifiers.new("smooth", "SUBSURF")
     sub.levels = level
     apply_modifiers(obj)
@@ -630,8 +609,7 @@ def rounded(parts, key, swatch, lo, hi, level=2):
 def bevelled(parts, key, swatch, lo, hi, width):
     """A box from Blender point lo to hi with every edge rounded off by `width`: the taxi sign."""
     bm = bmesh.new()
-    for v in bmesh.ops.create_cube(bm, size=1.0)["verts"]:
-        v.co = Vector(lo[i] + (v.co[i] + 0.5) * (hi[i] - lo[i]) for i in range(3))
+    cuboid_between(bm, lo, hi)
     bmesh.ops.bevel(bm, geom=bm.edges[:] + bm.verts[:], offset=width, segments=2, affect="EDGES", profile=0.5)
     for f in bm.faces:
         parts.face(key, swatch, [v.co.copy() for v in f.verts])
@@ -737,17 +715,24 @@ def taxi_sign(parts, dims):
 
 # The wheels.
 
-TYRE = [(0.118, -0.050), (0.141, -0.062), (0.160, -0.059), (0.170, -0.042), (0.170, 0.042), (0.160, 0.059),
-        (0.141, 0.062), (0.118, 0.050)]  # (radius, offset outward from the wheel's middle), round the tyre
-LIP = [(0.118, 0.050), (0.113, 0.054), (0.105, 0.049), (0.103, 0.030)]  # the rim's outer lip
-BARREL = [(0.103, 0.030), (0.092, 0.006)]  # the dark inside of the rim, behind the spokes
-AERO = [(0.103, 0.030), (0.099, 0.046), (0.072, 0.051), (0.044, 0.053), (0.020, 0.055)]  # the aero disc's dish
+# The wheel's shape, in units of WHEEL_R so the whole wheel scales with it. A profile point is (radius, offset outward
+# from the wheel's middle plane).
+TYRE = [(0.694, -0.294), (0.829, -0.365), (0.941, -0.347), (1.0, -0.247), (1.0, 0.247), (0.941, 0.347),
+        (0.829, 0.365), (0.694, 0.294)]  # round the tyre, from the inside face to the outside one
+LIP = [(0.694, 0.294), (0.665, 0.318), (0.618, 0.288), (0.606, 0.176)]  # the rim's outer lip
+BARREL = [(0.606, 0.176), (0.541, 0.035)]  # the dark inside of the rim, behind the spokes
+AERO = [(0.606, 0.176), (0.582, 0.271), (0.424, 0.300), (0.259, 0.312), (0.118, 0.324)]  # the aero disc's dish
+HUB = [(0.2, 0.153), (0.2, 0.282), (0.141, 0.312)]
+SPOKE = ((0.153, 0.100, 0.271), (0.612, 0.071, 0.247))  # (radius, half width, outer offset) at the hub and the lip
+SPOKE_DEPTH = 0.129  # each spoke's thickness
 
 
 def lathe(bm, uv, profile, swatch, x0, side, segments=24, closed=False):
-    """Turns a (radius, offset) profile round the x axis at x0, the offset outward along `side`. Returns the rings."""
+    """Turns a (radius, offset) profile, in units of WHEEL_R, round the x axis at x0, the offset outward along `side`.
+    Returns the rings."""
     rings = []
     for r, dx in profile:
+        r, dx = r * WHEEL_R, dx * WHEEL_R
         rings.append([bm.verts.new((x0 + side * dx, r * math.cos(2 * math.pi * k / segments),
                                     r * math.sin(2 * math.pi * k / segments))) for k in range(segments)])
     for a, b in list(zip(rings, rings[1:])) + ([(rings[-1], rings[0])] if closed else []):
@@ -773,14 +758,15 @@ def spoke_rim(bm, uv, x0, side):
         radial = Vector((0, math.cos(a), math.sin(a)))
         across = Vector((0, -math.sin(a), math.cos(a)))
         corners = []
-        for r, w, d in ((0.026, 0.017, 0.046), (0.104, 0.012, 0.042)):  # at the hub, and at the lip
-            for dd in (d - 0.022, d):
+        for r, w, d in SPOKE:
+            r, w, d = r * WHEEL_R, w * WHEEL_R, d * WHEEL_R
+            for dd in (d - SPOKE_DEPTH * WHEEL_R, d):
                 for ww in (-w, w):
                     corners.append(Vector((x0 + side * dd, 0, 0)) + radial * r + across * ww)
         v = [bm.verts.new(c) for c in corners]
         for quad in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)):
             facet(bm, uv, [v[i] for i in quad], "rim")
-    hub = lathe(bm, uv, [(0.034, 0.026), (0.034, 0.048), (0.024, 0.053)], "rim", x0, side, segments=12)
+    hub = lathe(bm, uv, HUB, "rim", x0, side, segments=12)
     facet(bm, uv, hub[-1], "gloss")
 
 
@@ -790,7 +776,7 @@ def aero_rim(bm, uv, x0, side):
     dish = lathe(bm, uv, AERO, "rim", x0, side, segments=25)
     for f in bm.faces:  # the slots: two segments in every five of the dish's middle bands
         c = f.calc_center_median()
-        if abs(c.x - x0) < 0.07 and 0.05 < math.hypot(c.y, c.z) < 0.097:
+        if abs(c.x - x0) < 0.41 * WHEEL_R and 0.29 * WHEEL_R < math.hypot(c.y, c.z) < 0.57 * WHEEL_R:
             k = int(math.atan2(c.z, c.y) % (2 * math.pi) / (2 * math.pi) * 25)
             if k % 5 in (3, 4):
                 for loop in f.loops:
@@ -807,17 +793,9 @@ def build_axle(name, dims, s, aero):
         lathe(bm, uv, TYRE, "tyre", side * x0, side, closed=True)
         (aero_rim if aero else spoke_rim)(bm, uv, side * x0, side)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    for f in bm.faces:
-        f.smooth = True
-    for e in bm.edges:
-        e.smooth = not (len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(35))
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh)
-    bm.free()
-    mesh.materials.append(bpy.data.materials["wheel"])
-    obj = bpy.data.objects.new(name, mesh)
+    smooth_by_angle(bm, math.radians(35))
+    obj = mesh_object(name, bm, bpy.data.materials["wheel"])
     obj.location = tile(0, s, WHEEL_R)
-    bpy.context.scene.collection.objects.link(obj)
     return obj
 
 

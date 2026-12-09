@@ -93,21 +93,25 @@ def mesh_object(name, bm, mat):
     return obj
 
 
-def smooth_by_angle(bm):
-    """Smooth shading, with the edges where faces meet at more than SMOOTH_ANGLE kept sharp."""
+def smooth_by_angle(bm, angle=SMOOTH_ANGLE):
+    """Smooth shading, with the edges where faces meet at more than `angle` kept sharp."""
     for f in bm.faces:
         f.smooth = True
     for e in bm.edges:
-        e.smooth = not e.is_manifold or e.calc_face_angle() <= SMOOTH_ANGLE
+        e.smooth = not e.is_manifold or e.calc_face_angle() <= angle
 
 
-def _cuboid(bm, x0, y0, h0, x1, y1, h1):
-    """Adds an axis-aligned cuboid spanning app (x0, y0, h0) to (x1, y1, h1); returns its verts."""
-    lo, hi = tile(x0, y1, h0), tile(x1, y0, h1)  # app +y is Blender -y, so y1 gives the low Blender y
+def cuboid_between(bm, lo, hi):
+    """Adds an axis-aligned cuboid spanning Blender points lo to hi (opposite corners); returns its verts."""
     verts = bmesh.ops.create_cube(bm, size=1.0)["verts"]
     for v in verts:
         v.co = Vector(lo[i] + (v.co[i] + 0.5) * (hi[i] - lo[i]) for i in range(3))
     return verts
+
+
+def _cuboid(bm, x0, y0, h0, x1, y1, h1):
+    """Adds an axis-aligned cuboid spanning app (x0, y0, h0) to (x1, y1, h1); returns its verts."""
+    return cuboid_between(bm, tile(x0, y1, h0), tile(x1, y0, h1))  # app +y is Blender -y: y1 gives the low Blender y
 
 
 def box(name, x0, y0, h0, x1, y1, h1, mat):
