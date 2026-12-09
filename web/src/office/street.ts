@@ -1,7 +1,7 @@
 // The street around the tower: layout, traffic lights, cars and people.
 // Pure: every position is a function of time alone. No three.js imports.
 // Tile x is world x, tile y is world z. Heading 0 faces +y (south): heading = atan2(dx, dy).
-import type { TileRect } from './tiles';
+import { FLOOR_D, FLOOR_W, type TileRect } from './tiles';
 import { CAR_MODELS, CHARACTERS } from './art';
 
 export const GROUND: TileRect = { x: -24, y: -24, w: 70, h: 70 };
@@ -72,51 +72,31 @@ export function lightAt(road: Road, t: number): LightState {
   return 'red';
 }
 
-export interface StreetProp { kind: 'lamp' | 'tree' | 'trafficLight'; x: number; y: number; yaw: number; variant: number }
+export interface StreetProp { kind: 'lamp' | 'trafficLight'; x: number; y: number; yaw: number; variant: number }
 
-/**
- * Tree clusters on the grass, fixed by hand: all 2+ tiles from every road and pavement, none in the tower.
- * variant 0/1/2 picks treeA/B/C.
- */
-export const TREE_CLUSTERS: readonly { x: number; y: number; variant: number }[] = [
-  // north-west block, behind the tower and west of it
-  { x: -14, y: -12, variant: 0 }, { x: -12.8, y: -11, variant: 1 }, { x: -15, y: -10.6, variant: 2 },
-  { x: 6, y: -10, variant: 1 }, { x: 7.2, y: -11.2, variant: 0 }, { x: 5, y: -11.4, variant: 2 },
-  { x: -12, y: 6, variant: 0 }, { x: -10.6, y: 7.2, variant: 2 }, { x: -13, y: 8, variant: 1 },
-  { x: 15, y: -16, variant: 2 }, { x: 16.4, y: -15, variant: 0 }, { x: 14, y: -14.6, variant: 1 },
-  // north-east block, east of the side road
-  { x: 38, y: -10, variant: 0 }, { x: 40, y: -8.5, variant: 2 }, { x: 36.8, y: -8.8, variant: 1 },
-  { x: 40, y: 4, variant: 1 }, { x: 41.5, y: 5, variant: 0 }, { x: 38.5, y: 6, variant: 2 },
-  // south-west block
-  { x: -14, y: 34, variant: 1 }, { x: -12.5, y: 35, variant: 0 }, { x: -15, y: 36, variant: 2 },
-  { x: 6, y: 38, variant: 2 }, { x: 7.5, y: 39, variant: 1 }, { x: 4.8, y: 39.5, variant: 0 },
-  // south-east block
-  { x: 38, y: 34, variant: 0 }, { x: 39.5, y: 35.2, variant: 1 }, { x: 37, y: 36.5, variant: 2 },
+// Each strip runs along a kerb 0.3 in from its road. yaw faces the road.
+const STRIPS: { fixed: number; horizontal: boolean; from: number; to: number; yaw: number }[] = [
+  { fixed: 16.7, horizontal: true, from: -21, to: 21, yaw: 0 }, // x -21..21, kerb y 16.7
+  { fixed: 16.7, horizontal: true, from: 34, to: 40, yaw: 0 },
+  { fixed: 23.3, horizontal: true, from: -21, to: 21, yaw: Math.PI },
+  { fixed: 23.3, horizontal: true, from: 34, to: 40, yaw: Math.PI },
+  { fixed: 23.7, horizontal: false, from: -21, to: 9, yaw: Math.PI / 2 }, // y positions, kerb x 23.7
+  { fixed: 23.7, horizontal: false, from: 28, to: 40, yaw: Math.PI / 2 },
+  { fixed: 30.3, horizontal: false, from: -21, to: 9, yaw: -Math.PI / 2 },
+  { fixed: 30.3, horizontal: false, from: 28, to: 40, yaw: -Math.PI / 2 },
 ];
 
 function buildProps(): StreetProp[] {
   const props: StreetProp[] = [];
-  let treeCount = 0;
-  // Each strip runs along a kerb 0.3 in from its road. yaw faces the road.
-  const strips: { fixed: number; horizontal: boolean; from: number; to: number; yaw: number }[] = [
-    { fixed: 16.7, horizontal: true, from: -21, to: 21, yaw: 0 }, // x -21..21, kerb y 16.7
-    { fixed: 16.7, horizontal: true, from: 34, to: 40, yaw: 0 },
-    { fixed: 23.3, horizontal: true, from: -21, to: 21, yaw: Math.PI },
-    { fixed: 23.3, horizontal: true, from: 34, to: 40, yaw: Math.PI },
-    { fixed: 23.7, horizontal: false, from: -21, to: 9, yaw: Math.PI / 2 }, // y positions, kerb x 23.7
-    { fixed: 23.7, horizontal: false, from: 28, to: 40, yaw: Math.PI / 2 },
-    { fixed: 30.3, horizontal: false, from: -21, to: 9, yaw: -Math.PI / 2 },
-    { fixed: 30.3, horizontal: false, from: 28, to: 40, yaw: -Math.PI / 2 },
-  ];
-  for (const s of strips) {
+  for (const s of STRIPS) {
     let i = 0;
     for (let a = s.from; a <= s.to; a += 6, i++) {
       const x = s.horizontal ? a : s.fixed;
       const y = s.horizontal ? s.fixed : a;
       // keep the lobby doorway (x 10-13 on the front pavement) clear
       if (s.horizontal && s.fixed === 16.7 && x >= 9 && x <= 14) continue;
-      const tree = i % 2 === 1;
-      props.push({ kind: tree ? 'tree' : 'lamp', x, y, yaw: s.yaw, variant: tree ? treeCount++ % 3 : 0 });
+      if (i % 2 === 1) continue; // odd slots are the avenue trees (see treeSpots)
+      props.push({ kind: 'lamp', x, y, yaw: s.yaw, variant: 0 });
     }
   }
   // One light per crossroads corner. variant 0: controls the front road, 1: the side road.
@@ -124,7 +104,6 @@ function buildProps(): StreetProp[] {
   props.push({ kind: 'trafficLight', x: 30.5, y: 16.5, yaw: Math.PI, variant: 1 }); // faces southbound cars
   props.push({ kind: 'trafficLight', x: 23.5, y: 23.5, yaw: 0, variant: 1 }); // faces northbound cars
   props.push({ kind: 'trafficLight', x: 30.5, y: 23.5, yaw: Math.PI / 2, variant: 0 }); // faces westbound cars
-  for (const c of TREE_CLUSTERS) props.push({ kind: 'tree', x: c.x, y: c.y, yaw: 0, variant: c.variant });
   return props;
 }
 const PROPS: readonly StreetProp[] = buildProps();
@@ -160,6 +139,104 @@ const LOOK_PROPS: readonly LookProp[] = [
   ...at('crossing', PI / 2, [[23, 20], [31, 20]]),
 ];
 export function lookProps(): readonly LookProp[] { return LOOK_PROPS; }
+
+/** mulberry32: a small seeded generator, 0 <= value < 1. */
+export function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** One tree: scale multiplies the species' size, yaw is radians in [0, 2π), variant picks one of two models. */
+export interface TreeSpot { species: TreeSpecies; variant: 0 | 1; x: number; y: number; yaw: number; scale: number; avenue: boolean }
+
+/**
+ * The groves: centre, radius, tree count and species mix. All eleven fill under the rules in treeSpots; no centre
+ * had to move from the planned table.
+ */
+export const GROVES: readonly { x: number; y: number; r: number; count: number; mix: readonly TreeSpecies[] }[] = [
+  { x: -14, y: -12, r: 5, count: 9, mix: ['oak', 'maple', 'birch'] },
+  { x: 6, y: -11, r: 4.5, count: 7, mix: ['pine', 'birch'] },
+  { x: 17, y: -17, r: 3.5, count: 5, mix: ['maple', 'oak'] },
+  { x: -3, y: -19, r: 3.5, count: 6, mix: ['birch', 'pine'] },
+  { x: -13, y: 6, r: 4, count: 6, mix: ['birch', 'maple'] },
+  { x: 39, y: -10, r: 4, count: 6, mix: ['pine', 'oak'] },
+  { x: 36, y: -19, r: 3, count: 4, mix: ['pine'] },
+  { x: 40, y: 4, r: 3.5, count: 5, mix: ['maple', 'birch'] },
+  { x: -14, y: 36, r: 5, count: 9, mix: ['oak', 'maple', 'birch'] },
+  { x: 6, y: 38, r: 4.5, count: 7, mix: ['pine', 'birch'] },
+  { x: 39, y: 36, r: 4, count: 7, mix: ['oak', 'maple', 'pine'] },
+];
+
+const rectDist = (x: number, y: number, r: TileRect): number =>
+  Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.y - y, 0, y - (r.y + r.h)));
+/** The base is the ground rect with 3-tile rounded corners (art/blender/dimensions.json `base`). */
+const BASE_R = 3;
+function insideBase(x: number, y: number, margin: number): boolean {
+  const x0 = GROUND.x + margin, y0 = GROUND.y + margin, x1 = GROUND.x + GROUND.w - margin, y1 = GROUND.y + GROUND.h - margin;
+  if (x < x0 || x > x1 || y < y0 || y > y1) return false;
+  const r = Math.max(BASE_R - margin, 0);
+  const cx = Math.min(Math.max(x, x0 + r), x1 - r), cy = Math.min(Math.max(y, y0 + r), y1 - r);
+  return Math.hypot(x - cx, y - cy) <= r + 1e-9;
+}
+const TOWER: TileRect = { x: 0, y: 0, w: FLOOR_W, h: FLOOR_D };
+const LAND_KINDS: readonly LookPropKind[] = ['bench', 'flowerBedRound', 'flowerBedLong', 'hedge', 'rockA', 'rockB'];
+const TAU = 2 * Math.PI;
+
+function buildTreeSpots(): TreeSpot[] {
+  const out: TreeSpot[] = [];
+  const posts = [...PROPS, ...LOOK_PROPS.filter((p) => p.kind === 'bollard')];
+  const clearOfPosts = (x: number, y: number): boolean => posts.every((p) => Math.hypot(p.x - x, p.y - y) >= 0.8);
+  const avenueOk = (x: number, y: number): boolean =>
+    !(x >= 9 && x <= 14 && y > 15 && y < 17) && rectDist(x, y, CROSSROADS) >= 2 && clearOfPosts(x, y);
+  const rng = seeded(1);
+  // The same eight strips as buildProps: a tree on each strip's kerb line at from + 3 + 6k.
+  for (const s of STRIPS) {
+    for (let a = s.from + 3; a <= s.to; a += 6) {
+      let spot: { x: number; y: number } | null = null;
+      for (let d = 0; d <= 1.5 + 1e-9 && !spot; d = Math.round((d + 0.1) * 10) / 10) {
+        for (const sign of d === 0 ? [0] : [-1, 1]) {
+          const x = s.horizontal ? a + sign * d : s.fixed, y = s.horizontal ? s.fixed : a + sign * d;
+          if (avenueOk(x, y)) { spot = { x, y }; break; }
+        }
+      }
+      if (!spot) continue;
+      const scale = 0.9 + 0.2 * rng(), yaw = rng() * TAU;
+      out.push({ species: 'plane', variant: (out.length % 2) as 0 | 1, x: spot.x, y: spot.y, yaw, scale, avenue: true });
+    }
+  }
+  // Groves: candidates from seeded(100 + index), kept only if every spacing rule holds.
+  const land = LOOK_PROPS.filter((p) => LAND_KINDS.includes(p.kind));
+  const roads = [FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS];
+  GROVES.forEach((g, gi) => {
+    const grng = seeded(100 + gi);
+    let kept = 0;
+    for (let draw = 0; draw < 500 && kept < g.count; draw++) {
+      const ang = grng() * TAU, rad = g.r * Math.sqrt(grng());
+      const species = g.mix[Math.floor(grng() * g.mix.length)];
+      const variant = Math.floor(grng() * 2) as 0 | 1;
+      const scale = 0.9 + 0.2 * grng(), yaw = grng() * TAU;
+      const x = g.x + rad * Math.cos(ang), y = g.y + rad * Math.sin(ang);
+      const crownR = (TREE_SPECIES[species].crown / 2) * scale;
+      if (roads.some((r) => rectDist(x, y, r) < 2)) continue;
+      if (!insideBase(x, y, 2.5)) continue;
+      if (land.some((p) => Math.hypot(p.x - x, p.y - y) < 1.5)) continue;
+      if (out.some((o) => Math.hypot(o.x - x, o.y - y) < 1.4)) continue;
+      if (rectDist(x, y, TOWER) < crownR + 0.3) continue;
+      out.push({ species, variant, x, y, yaw, scale, avenue: false });
+      kept++;
+    }
+  });
+  return out;
+}
+const TREE_SPOTS: readonly TreeSpot[] = buildTreeSpots();
+/** About 100 trees, worked out once: the avenue plane trees first, then the groves. */
+export function treeSpots(): readonly TreeSpot[] { return TREE_SPOTS; }
 
 /** One car or person. `model` indexes CAR_MODELS (cars) or CHARACTERS (people). Hidden: opacity 0. */
 export interface Mover { slot: number; model: number; x: number; y: number; heading: number; opacity: number }

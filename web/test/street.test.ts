@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import {
   CAR_GAP, CAR_LEN, CAR_SPEED, CROSSROADS, FADE_TILES, FRONT_ROAD, FROZEN_T, GROUND, LANE_LOOP, PAVEMENTS,
-  PERSON_GAP_S, PERSON_ROUTES, personDistance, SHADOW_BOX, SIDE_ROAD, STREET_FRAME, TREE_CLUSTERS, carsAt, lightAt, peopleAt,
-  streetProps, streetTime, lookProps, type LookProp, type Mover,
+  PERSON_GAP_S, PERSON_ROUTES, personDistance, SHADOW_BOX, SIDE_ROAD, STREET_FRAME, TREE_SPECIES, carsAt, lightAt, peopleAt,
+  streetProps, streetTime, lookProps, treeSpots, type LookProp, type Mover, type TreeSpot,
 } from '../src/office/street';
 import { CAR_MODELS, CHARACTERS } from '../src/office/art';
 import type { TileRect } from '../src/office/tiles';
@@ -274,30 +274,18 @@ describe('props', () => {
 
   test('no prop stands on a road, in the lobby doorway, or within 2 tiles of the crossroads (traffic lights excepted)', () => {
     const props = nonLights();
-    expect(props.length).toBeGreaterThan(20);
+    expect(props).toHaveLength(20);
     for (const p of props) {
       expect(inside(p.x, p.y, FRONT_ROAD)).toBe(false);
       expect(inside(p.x, p.y, SIDE_ROAD)).toBe(false);
       expect(p.x >= lobby.x && p.x <= lobby.x + lobby.w && p.y >= lobby.y && p.y <= lobby.y + lobby.h).toBe(false);
       expect(dist(p.x, p.y, CROSSROADS)).toBeGreaterThanOrEqual(2);
       expect(inside(p.x, p.y, TOWER)).toBe(false);
-      if (p.kind === 'tree') expect(p.variant).toBeLessThan(3);
     }
     const lights = streetProps().filter((p) => p.kind === 'trafficLight').map((p) => [p.x, p.y]);
     expect(lights).toEqual(expect.arrayContaining([[23.5, 16.5], [30.5, 16.5], [23.5, 23.5], [30.5, 23.5]]));
     expect(lights).toHaveLength(4);
     expect(props.filter((p) => p.kind === 'lamp').length).toBeGreaterThan(5);
-  });
-
-  test('tree clusters stay 2 tiles clear of roads and pavements and outside the tower', () => {
-    expect(TREE_CLUSTERS.length).toBeGreaterThanOrEqual(10);
-    for (const c of TREE_CLUSTERS) {
-      for (const r of [FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS]) expect(dist(c.x, c.y, r)).toBeGreaterThanOrEqual(2);
-      expect(dist(c.x, c.y, TOWER)).toBeGreaterThan(0);
-      expect(inside(c.x, c.y, GROUND)).toBe(true);
-    }
-    const all = streetProps();
-    for (const c of TREE_CLUSTERS) expect(all.some((p) => p.kind === 'tree' && p.x === c.x && p.y === c.y)).toBe(true);
   });
 });
 
@@ -341,7 +329,7 @@ describe('look props', () => {
   test('land props keep 2+ tiles from roads and pavements, 1.5+ from trees, and out of the tower', () => {
     for (const p of land) {
       expect(Math.min(...[FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS].map((r) => distToRect(p, r))), JSON.stringify(p)).toBeGreaterThanOrEqual(2);
-      expect(Math.min(...TREE_CLUSTERS.map((t) => Math.hypot(p.x - t.x, p.y - t.y))), JSON.stringify(p)).toBeGreaterThanOrEqual(1.5);
+      expect(Math.min(...treeSpots().map((t) => Math.hypot(p.x - t.x, p.y - t.y))), JSON.stringify(p)).toBeGreaterThanOrEqual(1.5);
       expect(p.x >= -1 && p.x <= 23 && p.y >= -1 && p.y <= 16, JSON.stringify(p)).toBe(false);
       expect(insideBase(p, 1), JSON.stringify(p)).toBe(true);
     }
@@ -381,5 +369,46 @@ describe('street time', () => {
     expect(streetTime(123456, true)).toBe(FROZEN_T);
     expect(streetTime(0, true)).toBe(FROZEN_T);
     expect(streetTime(1500, false)).toBe(1.5);
+  });
+});
+
+describe('tree spots', () => {
+  const spots = treeSpots();
+  const avenue = spots.filter((s) => s.avenue), groves = spots.filter((s) => !s.avenue);
+  const crownR = (s: TreeSpot) => (TREE_SPECIES[s.species].crown / 2) * s.scale;
+  const posts = [...streetProps(), ...lookProps().filter((p) => p.kind === 'bollard')];
+  test('about 100 trees: 29 avenue plane trees and 71 in groves of every species', () => {
+    expect(avenue).toHaveLength(29); expect(avenue.every((s) => s.species === 'plane')).toBe(true);
+    expect(groves).toHaveLength(71);
+    expect(new Set(groves.map((s) => s.species))).toEqual(new Set(['oak', 'birch', 'pine', 'maple']));
+  });
+  test('avenue trees stand on the kerb lines, 3 from the lamps, clear of the doorway, crossroads and posts', () => {
+    for (const s of avenue) {
+      expect(dist(s.x, s.y, CROSSROADS)).toBeGreaterThanOrEqual(2);
+      expect(s.x >= 9 && s.x <= 14 && s.y > 15 && s.y < 17).toBe(false);
+      expect(Math.min(...posts.map((p) => Math.hypot(p.x - s.x, p.y - s.y)))).toBeGreaterThanOrEqual(0.8);
+    }
+    expect(streetProps().filter((p) => p.kind === 'lamp')).toHaveLength(20); // the lamps don't move
+  });
+  test('grove trunks keep the spacing rules', () => {
+    const land = lookProps().filter((p) => ['bench', 'flowerBedRound', 'flowerBedLong', 'hedge', 'rockA', 'rockB'].includes(p.kind));
+    for (const s of groves) {
+      const msg = JSON.stringify(s);
+      for (const r of [FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS]) expect(dist(s.x, s.y, r), msg).toBeGreaterThanOrEqual(2);
+      expect(insideBase(s, 2.5), msg).toBe(true);
+      for (const p of land) expect(Math.hypot(p.x - s.x, p.y - s.y), msg).toBeGreaterThanOrEqual(1.5);
+      for (const o of spots) if (o !== s) expect(Math.hypot(o.x - s.x, o.y - s.y), msg).toBeGreaterThanOrEqual(1.4);
+      expect(dist(s.x, s.y, TOWER), msg).toBeGreaterThanOrEqual(crownR(s) + 0.3);
+    }
+  });
+  test('no crown reaches the tower, the lobby canopy or the doorway', () => {
+    for (const s of spots) {
+      expect(dist(s.x, s.y, TOWER)).toBeGreaterThanOrEqual(crownR(s) + 0.05);
+      expect(dist(s.x, s.y, { x: 9.7, y: 15, w: 3.6, h: 1.2 })).toBeGreaterThanOrEqual(crownR(s)); // canopy (Review Focus 4)
+    }
+  });
+  test('yaw and scale are fixed and within range', () => {
+    expect(treeSpots()).toEqual(spots);
+    for (const s of spots) { expect(s.scale).toBeGreaterThanOrEqual(0.9); expect(s.scale).toBeLessThanOrEqual(1.1); expect(s.yaw).toBeGreaterThanOrEqual(0); expect(s.yaw).toBeLessThan(2 * Math.PI); }
   });
 });

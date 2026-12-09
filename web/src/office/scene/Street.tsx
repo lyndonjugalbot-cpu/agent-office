@@ -18,8 +18,8 @@ import { boxOf, cloneCharacter, prepareModel, useOfficeModels, type CharacterRig
 import type { LookState } from '../lookState';
 import { prefersReducedMotion } from '../motion';
 import {
-  CAR_LEN, carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, lookProps, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime,
-  type LightState, type LookPropKind, type Mover, type Road, type StreetProp,
+  CAR_LEN, carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, lookProps, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime, treeSpots,
+  type LightState, type LookPropKind, type Mover, type Road, type StreetProp, type TreeSpecies,
 } from '../street';
 import type { TileRect } from '../tiles';
 import type { Staging } from '../transition';
@@ -216,7 +216,10 @@ function InstancedPart({ mesh, at }: { mesh: Mesh; at: readonly Spot[] }): JSX.E
 
 const PROPS = streetProps();
 const LAMP_SPOTS: readonly Spot[] = PROPS.filter((p) => p.kind === 'lamp').map(spot);
-const TREE_SPOTS: readonly (readonly Spot[])[] = TREES.map((_, v) => PROPS.filter((p) => p.kind === 'tree' && p.variant === v).map(spot));
+// Until the new trees are drawn, each species stands in as a Kenney tree: plane, birch and maple as treeA, pine treeB, oak treeC.
+const KENNEY_OF: Record<TreeSpecies, number> = { plane: 0, birch: 0, maple: 0, pine: 1, oak: 2 };
+const TREE_SPOTS: readonly (readonly Spot[])[] = TREES.map((_, v) =>
+  treeSpots().filter((t) => KENNEY_OF[t.species] === v).map((t) => ({ x: t.x, y: t.y, h: standOn(t.x, t.y), yaw: t.yaw })));
 const LIGHT_PROPS: readonly StreetProp[] = PROPS.filter((p) => p.kind === 'trafficLight');
 const LIGHT_SPOTS: readonly Spot[] = LIGHT_PROPS.map(spot);
 
