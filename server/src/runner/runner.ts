@@ -184,9 +184,11 @@ export class Runner {
       read: for await (const m of stream) {
         // P16, R14: only the Claude sign-in may run, and the check fails closed. A session with any other credential
         // source, or none given, ends the run at once: before its first model turn, and before its session is saved.
-        // So does any work (text, tools, a result) before a session said it is on the sign-in. Usage data and API
-        // errors may come first: an error still explains itself (e.g. "Not logged in").
-        const early = !sourceChecked && m.kind !== 'session' && m.kind !== 'rate_limit' && m.kind !== 'error';
+        // So does any work (text, tools, a result) before a session said it is on the sign-in. Usage data and error
+        // reports may come first: an API error, or a result flagged as an error or after one, explains itself (e.g.
+        // "Not logged in"). An error report carries no model output, so accepting it accepts nothing (M3).
+        const errorReport = m.kind === 'error' || (m.kind === 'result' && (m.isError || apiError !== null));
+        const early = !sourceChecked && m.kind !== 'session' && m.kind !== 'rate_limit' && !errorReport;
         if (early || (m.kind === 'session' && m.apiKeySource !== 'none')) {
           refused = true;
           controller.abort();
@@ -237,12 +239,14 @@ export class Runner {
             if (m.isError) this.emit(task.id, 'action_failed', m.content.split('\n')[0]!.slice(0, 300), { toolUseId: m.toolUseId });
             break;
           case 'result': {
+            subtype = m.subtype;
+            resultError = m.isError ? { status: m.apiErrorStatus, text: m.errorText } : null;
+            // M3: an error report before any session counts for nothing: no cost, no session total, no event.
+            if (!sourceChecked) break;
             // A lower total than the last one means the SDK started a fresh session.
             const runCost = m.costUsd >= lastSessionTotal ? m.costUsd - lastSessionTotal : m.costUsd;
             lastSessionTotal = m.costUsd;
             costUsd += runCost;
-            subtype = m.subtype;
-            resultError = m.isError ? { status: m.apiErrorStatus, text: m.errorText } : null;
             d.store.tasks.update(task.id, { sessionCostUsd: m.costUsd });
             this.emit(task.id, 'finished', m.subtype === 'success' ? 'Finished' : `Ended: ${m.subtype}`, {
               costUsd: runCost, sessionTotalUsd: m.costUsd, numTurns: m.numTurns, durationMs: m.durationMs, subtype: m.subtype,
@@ -255,6 +259,8 @@ export class Runner {
       if (refused) return { status: 'failed', costUsd, error: SUBSCRIPTION_ONLY_MESSAGE };
       if (limitAt) return waiting(limitAt);
       if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      // A result before any session was taken only as an error report (M3): never done, the SDK's error explains it.
+      if (!sourceChecked && subtype !== null) return failed(resultError?.text ?? apiError?.text, sdkError());
       if (subtype === 'error_max_budget_usd') return { status: 'budget_reached', costUsd, error: null };
       // Never `done` when the result is flagged as an error, whatever the subtype says. An assistant error code only
       // explains a failed run: the turn may have gone on and succeeded after it.

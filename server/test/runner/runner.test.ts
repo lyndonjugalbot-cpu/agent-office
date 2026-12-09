@@ -587,6 +587,52 @@ describe('Runner: no work before the subscription check (R14)', () => {
     expect((await runner.run(req)).error).toBe(NOT_SIGNED_IN_MESSAGE);
   });
 
+  it('M3: an error result before any session fails with the SDK error text, not the subscription message', async () => {
+    const early = (o: { errorText?: string; apiErrorStatus?: number }) => async function* () {
+      yield { kind: 'result' as const, subtype: 'error_during_execution', costUsd: 0, numTurns: 0, durationMs: 1, isError: true, ...o };
+    };
+    for (const [o, want] of [
+      [{ errorText: 'Not logged in · Please run /login' }, NOT_SIGNED_IN_MESSAGE],
+      [{ errorText: 'Invalid API key', apiErrorStatus: 401 }, SIGN_IN_EXPIRED_MESSAGE],
+      [{ errorText: 'Something broke\nmore' }, 'Something broke'],
+      [{}, 'The agent stopped with an error (error_during_execution).'],
+    ] as const) {
+      build([[]]);
+      engine.run = early(o);
+      expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: want });
+    }
+  });
+
+  it('M3: an API error then a result before any session fails with the API error, never done', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'error', code: 'authentication_failed', text: 'Invalid API key' };
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: SIGN_IN_EXPIRED_MESSAGE });
+  });
+
+  it('M3: an early error result adds no cost, keeps the session total and says nothing', async () => {
+    const t = store.tasks.update(task.id, { sessionCostUsd: 0.4 });
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'result', subtype: 'error_during_execution', costUsd: 0.9, numTurns: 0, durationMs: 1, isError: true, errorText: 'boom' };
+    };
+    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'failed', costUsd: 0, error: 'boom' });
+    expect(store.events.list(task.id)).toEqual([]);
+    expect(store.tasks.get(task.id)).toMatchObject({ sessionId: 's1', sessionCostUsd: 0.4 });
+  });
+
+  it('M3: work after an early error result is still refused (R14)', async () => {
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'result', subtype: 'error_during_execution', costUsd: 0, numTurns: 0, durationMs: 1, isError: true, errorText: 'boom' };
+      yield { kind: 'text', text: 'hello' };
+    };
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: SUBSCRIPTION_ONLY_MESSAGE });
+    expect(store.events.list(task.id).some((e) => e.kind === 'said')).toBe(false);
+  });
+
   it('a throw before any message keeps the explained error', async () => {
     build([[]]);
     engine.run = async function* () {
