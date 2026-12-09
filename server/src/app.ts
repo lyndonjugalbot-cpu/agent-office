@@ -1,7 +1,11 @@
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { RosterStatus } from '@agent-office/shared';
 import { Approvals } from './approvals/approvals.js';
 import { appPaths, blockedRoots, ensureAppDirs, type AppPaths } from './config/paths.js';
+import { ClaudeAuth, binaryProbe, fakeProbe, FAKE_AUTH_FILE, type AuthProbe } from './claude/auth-status.js';
+import { resolveClaudeBinary } from './claude/binary.js';
+import { REMOVED_KEY_LOG, removeStoredApiKey } from './config/config-file.js';
 import { createSettings, type SettingsService } from './config/settings.js';
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS } from './gate/findings.js';
@@ -34,6 +38,18 @@ export interface AppDeps {
   runner: Runner;
   scheduler: TaskScheduler;
   settings: SettingsService;
+  claude: ClaudeAuth;
+}
+
+const isFake = (o: { engine?: AgentEngine }): boolean => o.engine !== undefined || process.env.AGENT_OFFICE_ENGINE === 'fake';
+
+/** Fake auth whenever the engine is fake (P3); otherwise the bundled binary answers. */
+function pickProbe(o: { engine?: AgentEngine; authProbe?: AuthProbe }, paths: AppPaths): AuthProbe {
+  if (o.authProbe) return o.authProbe;
+  if (isFake(o)) {
+    return fakeProbe({ envValue: process.env.AGENT_OFFICE_FAKE_AUTH, overrideFile: join(paths.root, FAKE_AUTH_FILE) });
+  }
+  return binaryProbe(paths.claudeConfigDir, resolveClaudeBinary());
 }
 
 function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: string): AgentEngine {
@@ -55,10 +71,12 @@ function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: stri
  * `home` is the app-data base (its `.agent-office` folder; AGENT_OFFICE_HOME, else the home folder).
  * `realHome` is the owner's real home, used by the gate, Projects and the folder browser (R31).
  */
-export function createApp(o: { home?: string; realHome?: string; engine?: AgentEngine } = {}): AppDeps {
+export function createApp(o: { home?: string; realHome?: string; engine?: AgentEngine; authProbe?: AuthProbe } = {}): AppDeps {
   const paths = appPaths(o.home);
   const realHome = o.realHome ?? homedir();
   ensureAppDirs(paths); // before openStore: the store's folder must exist, owner-only
+  const probe = pickProbe(o, paths); // before the store opens: an invalid AGENT_OFFICE_FAKE_AUTH stops start-up here
+  if (removeStoredApiKey(paths)) console.log(REMOVED_KEY_LOG);
   const store = openStore(paths.db);
   const events = new EventBus();
   const roster = new Roster({ dir: paths.rosterDir, url: process.env.AGENT_OFFICE_ROSTER_URL ?? DEFAULT_ROSTER_URL, git: execGit });
@@ -76,13 +94,22 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     events,
     onPendingChanged: (taskId, n) => sched().onPendingChanged(taskId, n),
   });
+  // The settings view reads the sign-in status; the status's onChange announces it and starts the queue.
+  let settingsRef: SettingsService | undefined;
+  const claude = new ClaudeAuth({
+    probe,
+    onChange: (st) => {
+      settingsRef?.announce();
+      if (st.state === 'signed_in') sched().kick();
+    },
+  });
   const settings = createSettings({
     store,
-    paths,
     events,
-    onApiKeySaved: () => sched().apiKeyChanged(),
+    claude: () => claude.status(),
     onLimitsChanged: () => sched().kick(),
   });
+  settingsRef = settings;
   const runner = new Runner({
     engine: pickEngine(o, paths, realHome),
     store,
@@ -101,12 +128,12 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     team,
     projects,
     settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
-    onApiKeyRejected: () => settings.markKeyRejected(),
-    // No usable key (none saved, or the saved one was rejected): queued tasks wait until a key is saved.
-    paused: !settings.view().apiKeySet,
+    // Nothing starts until a sign-in is known; a sign-in failure asks for a new check.
+    signedIn: () => claude.signedIn(),
+    onSignInFailed: () => void claude.check(),
   });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, claude };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */

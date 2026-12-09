@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
-import { explainError, explainResultError } from '../../src/runner/explain-error.js';
+import { NOT_SIGNED_IN_MESSAGE, SIGN_IN_EXPIRED_MESSAGE, explainError, explainResultError, isSignInFailure } from '../../src/runner/explain-error.js';
 import { buildFirstPrompt, buildPersonaBlock } from '../../src/runner/persona.js';
 import { summarizeToolUse } from '../../src/runner/summarize.js';
 import type { AgentRow } from '../../src/store/types.js';
@@ -59,7 +59,7 @@ describe('summarizeToolUse', () => {
 
 describe('explainError', () => {
   it('rate limits', () => expect(explainError(new Error('429 rate_limit_error'))).toBe("Claude's rate limit was reached. Try again in a minute."));
-  it('auth', () => expect(explainError(new Error('401 authentication_error'))).toBe('The API key was rejected. Check it in Settings.'));
+  it('auth', () => expect(explainError(new Error('401 authentication_error'))).toBe(SIGN_IN_EXPIRED_MESSAGE));
   it('overloaded', () => expect(explainError(new Error('overloaded_error'))).toBe('Claude is overloaded right now. Try again shortly.'));
   it('network', () => expect(explainError(new Error('getaddrinfo ENOTFOUND x'))).toBe("Couldn't reach Claude. Check your internet connection."));
   it('process exit', () => expect(explainError(new Error('Claude Code process exited with code 1'))).toBe('The agent process stopped unexpectedly.'));
@@ -69,17 +69,17 @@ describe('explainError', () => {
   });
   it('M3: status codes match whole tokens, in order', () => {
     expect(explainError(new Error('took 4012ms'))).toBe('took 4012ms');
-    expect(explainError(new Error('401 and rate_limit'))).toBe('The API key was rejected. Check it in Settings.');
+    expect(explainError(new Error('401 and rate_limit'))).toBe(SIGN_IN_EXPIRED_MESSAGE);
   });
   it('I2: a bare "authentication" (a proxy 407) is not a rejected key', () => {
     expect(explainError(new Error('407 Proxy Authentication Required'))).toBe('407 Proxy Authentication Required');
     expect(explainError(new Error('proxy authentication failed'))).toBe('proxy authentication failed');
-    expect(explainError(new Error('authentication_error: invalid x-api-key'))).toBe('The API key was rejected. Check it in Settings.');
-    expect(explainError(new Error('authentication_failed'))).toBe('The API key was rejected. Check it in Settings.');
+    expect(explainError(new Error('authentication_error: invalid x-api-key'))).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    expect(explainError(new Error('authentication_failed'))).toBe(SIGN_IN_EXPIRED_MESSAGE);
   });
   it('accepts non-Error values', () => {
     expect(explainError('429 slow down')).toBe("Claude's rate limit was reached. Try again in a minute.");
-    expect(explainError({ status: 401 })).toBe('The API key was rejected. Check it in Settings.');
+    expect(explainError({ status: 401 })).toBe(SIGN_IN_EXPIRED_MESSAGE);
     expect(explainError({ status: 529, message: 'x' })).toBe('Claude is overloaded right now. Try again shortly.');
     expect(explainError(undefined)).toBe('');
     expect(explainError(null)).toBe('');
@@ -87,11 +87,26 @@ describe('explainError', () => {
   });
 });
 
+describe('sign-in messages', () => {
+  it('maps Claude Code "Not logged in" to NOT_SIGNED_IN_MESSAGE', () => {
+    expect(explainError('Not logged in · Please run /login')).toBe(NOT_SIGNED_IN_MESSAGE);
+  });
+  it('isSignInFailure is true for the two sign-in messages only', () => {
+    expect(isSignInFailure(SIGN_IN_EXPIRED_MESSAGE)).toBe(true);
+    expect(isSignInFailure(NOT_SIGNED_IN_MESSAGE)).toBe(true);
+    expect(isSignInFailure(null)).toBe(false);
+    expect(isSignInFailure('x')).toBe(false);
+  });
+});
+
 describe('explainResultError (I2)', () => {
   it('maps SDK error codes and statuses to owner messages', () => {
-    expect(explainResultError({ code: 'authentication_failed' })).toBe('The API key was rejected. Check it in Settings.');
-    expect(explainResultError({ status: 401, text: 'Invalid API key' })).toBe('The API key was rejected. Check it in Settings.');
-    expect(explainResultError({ code: 'billing_error' })).toBe('Your Anthropic account has a billing problem. Check it in the Anthropic Console.');
+    expect(explainResultError({ code: 'authentication_failed' })).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    expect(explainResultError({ status: 401, text: 'Invalid API key' })).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    for (const code of ['authentication_failed', 'oauth_org_not_allowed', 'billing_error']) {
+      expect(explainResultError({ code })).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    }
+    expect(explainResultError({ text: 'Login expired · Please run /login' })).toBe(SIGN_IN_EXPIRED_MESSAGE);
     expect(explainResultError({ code: 'rate_limit' })).toBe("Claude's rate limit was reached. Try again in a minute.");
     expect(explainResultError({ status: 429 })).toBe("Claude's rate limit was reached. Try again in a minute.");
     expect(explainResultError({ code: 'overloaded' })).toBe('Claude is overloaded right now. Try again shortly.');

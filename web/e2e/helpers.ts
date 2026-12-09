@@ -4,16 +4,8 @@ import type { StateSnapshot, TaskStatus } from '@agent-office/shared';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { prepareE2eEnv } from './prepare';
 
-export const E2E_API_KEY = 'sk-test-e2e-000000000000';
-
-/** Saves the API key through the API if the fresh server has none yet, then opens the office. Later tasks add helpers here. */
+/** Opens the office. The e2e server runs with fake auth signed in, so nothing needs setting up first. */
 export async function setup(page: Page): Promise<void> {
-  const headers = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
-  const settings = await (await page.request.get('/api/settings', { headers })).json();
-  if (!settings.apiKeySet) {
-    const res = await page.request.put('/api/settings', { headers, data: { apiKey: E2E_API_KEY } });
-    expect(res.ok()).toBeTruthy();
-  }
   await page.goto('/');
   await expect(page.getByTestId('topbar-spend')).toBeVisible();
 }

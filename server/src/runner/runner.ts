@@ -14,7 +14,7 @@ import { buildPersonaBlock } from './persona.js';
 import { summarizeToolUse } from './summarize.js';
 
 export { buildFirstPrompt, buildPersonaBlock } from './persona.js';
-export { explainError, API_KEY_REJECTED_MESSAGE } from './explain-error.js';
+export { explainError, SIGN_IN_EXPIRED_MESSAGE, isSignInFailure } from './explain-error.js';
 export { summarizeToolUse } from './summarize.js';
 
 export interface RunRequest {

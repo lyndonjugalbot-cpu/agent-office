@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { SIGN_IN_EXPIRED_MESSAGE } from '../../src/runner/explain-error.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerEvent } from '@agent-office/shared';
@@ -128,7 +129,7 @@ describe('Runner', () => {
 
   it('I2: a success result with is_error and status 401 is a rejected key, not done', async () => {
     expect(await runFake([{ result: { costUsd: 0, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' } }])).toEqual({
-      status: 'failed', costUsd: 0, error: 'The API key was rejected. Check it in Settings.',
+      status: 'failed', costUsd: 0, error: SIGN_IN_EXPIRED_MESSAGE,
     });
   });
 
@@ -138,7 +139,7 @@ describe('Runner', () => {
     });
   });
 
-  it('I2: an assistant error code decides the message (billing), and the run is not done', async () => {
+  it('I2: an assistant error code decides the message (billing, now a sign-in problem), and the run is not done', async () => {
     build([[]]);
     engine.run = async function* () {
       yield { kind: 'session', sessionId: 's1' };
@@ -146,7 +147,7 @@ describe('Runner', () => {
       yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, errorText: 'Credit balance is too low' };
     };
     expect(await runner.run(req)).toEqual({
-      status: 'failed', costUsd: 0, error: 'Your Anthropic account has a billing problem. Check it in the Anthropic Console.',
+      status: 'failed', costUsd: 0, error: SIGN_IN_EXPIRED_MESSAGE,
     });
   });
 
@@ -164,7 +165,7 @@ describe('Runner', () => {
     engine.run = async function* () {
       yield { kind: 'error', code: 'authentication_failed', text: 'Invalid API key' };
     };
-    expect((await runner.run(req)).error).toBe('The API key was rejected. Check it in Settings.');
+    expect((await runner.run(req)).error).toBe(SIGN_IN_EXPIRED_MESSAGE);
   });
 
   it('stop during work: stopped, approvals cancelled, second run works', async () => {
@@ -392,7 +393,7 @@ describe('Runner group C round 2', () => {
       yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' };
       throw new Error('Claude Code returned an error result: Invalid API key');
     };
-    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: 'The API key was rejected. Check it in Settings.' });
+    expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: SIGN_IN_EXPIRED_MESSAGE });
   });
 
   it('1: a throw with no collected error keeps explainError', async () => {

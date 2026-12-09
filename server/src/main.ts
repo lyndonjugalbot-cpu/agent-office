@@ -34,8 +34,9 @@ async function main(): Promise<void> {
   const app = await buildServer(deps, { port: PORT, dev, ...(dev ? {} : { webDist: WEB_DIST }) });
   await app.listen({ host: '127.0.0.1', port: PORT });
   console.log(`Agent Office is running at http://localhost:${PORT}`);
-  // 6. Only now start the tasks left queued (recovery starts nothing, so a failed start runs no agent).
-  deps.scheduler.kick();
+  // 6. Only now look at the Claude sign-in: its first result starts the tasks left queued (recovery starts nothing,
+  // so a failed start runs no agent), and while signed out it is re-checked every few minutes.
+  deps.claude.start();
 
   // 7. Shutdown: stop the running agents, sweep pending approvals, then close (bounded by a short grace).
   let closing = false;
@@ -43,6 +44,7 @@ async function main(): Promise<void> {
     if (closing) return;
     closing = true;
     console.log(`${signal} received, shutting down…`);
+    deps.claude.stop();
     void shutdown(deps, () => app.close(), { release: lock.release }).finally(() => process.exit(0));
   };
   process.on('SIGINT', () => onSignal('SIGINT'));

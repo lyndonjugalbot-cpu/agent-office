@@ -8,7 +8,6 @@ const errText = (e: unknown, fallback: string): string => (e instanceof Error ? 
 export function SettingsPanel() {
   const snapshot = useOffice((s) => s.snapshot)!;
   const setScreen = useOffice((s) => s.setScreen);
-  const [apiKey, setApiKey] = useState('');
   const [budget, setBudget] = useState(String(snapshot.settings.defaultBudgetUsd));
   const [concurrency, setConcurrency] = useState(snapshot.settings.concurrency);
   const [saved, setSaved] = useState(false);
@@ -23,11 +22,9 @@ export function SettingsPanel() {
     setSaved(false);
     try {
       await api.putSettings({
-        ...(apiKey.trim() ? { apiKey } : {}),
         defaultBudgetUsd: Number(budget),
         concurrency,
       });
-      setApiKey('');
       setSaved(true);
     } catch (err) {
       setError(errText(err, 'Could not save the settings'));
@@ -55,10 +52,6 @@ export function SettingsPanel() {
           <button className="ml-auto text-muted hover:text-ink" onClick={() => setScreen('office')}>Close</button>
         </div>
         <form onSubmit={save} className="space-y-3">
-          <label className="block">Replace API key
-            <input data-testid="settings-api-key" type="password" autoComplete="new-password" value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)} placeholder="Leave empty to keep the current key" className={field} />
-          </label>
           <label className="block">Default budget per task (USD)
             <input data-testid="settings-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" value={budget}
               onChange={(e) => setBudget(e.target.value)} className={field} />

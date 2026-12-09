@@ -110,10 +110,19 @@ export const Approval = z.object({
 });
 export type Approval = z.infer<typeof Approval>;
 
+export const ClaudeStatus = z.object({
+  state: z.enum(CLAUDE_STATES),
+  email: z.string().nullable(),
+  plan: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  checkedAt: z.string().nullable(),
+});
+export type ClaudeStatus = z.infer<typeof ClaudeStatus>;
+
 export const SettingsView = z.object({
-  apiKeySet: z.boolean(),
   defaultBudgetUsd: z.number(),
   concurrency: z.number(),
+  claude: ClaudeStatus,
 });
 export type SettingsView = z.infer<typeof SettingsView>;
 
@@ -182,19 +191,11 @@ export const ApprovalDecisionBody = z.object({
 });
 export type ApprovalDecisionBody = z.infer<typeof ApprovalDecisionBody>;
 
-export const SettingsPutBody = z.object({
-  // Trimmed before it is checked and saved; real keys are far longer than 20 characters.
-  apiKey: z.string().trim().min(20).optional(),
-  defaultBudgetUsd: money.optional(),
-  concurrency: z.number().int().min(CONCURRENCY_MIN).max(CONCURRENCY_MAX).optional(),
-});
+// Strict: any unknown field, an old `apiKey` included, is a 400 (P18).
+export const SettingsPutBody = z
+  .object({
+    defaultBudgetUsd: money.optional(),
+    concurrency: z.number().int().min(CONCURRENCY_MIN).max(CONCURRENCY_MAX).optional(),
+  })
+  .strict();
 export type SettingsPutBody = z.infer<typeof SettingsPutBody>;
-
-export const ClaudeStatus = z.object({
-  state: z.enum(CLAUDE_STATES),
-  email: z.string().nullable(),
-  plan: z.string().nullable(),
-  expiresAt: z.string().nullable(),
-  checkedAt: z.string().nullable(),
-});
-export type ClaudeStatus = z.infer<typeof ClaudeStatus>;

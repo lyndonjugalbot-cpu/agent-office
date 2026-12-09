@@ -10,6 +10,7 @@ import { EventBus } from '../../src/events/bus.js';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
 import { Projects } from '../../src/projects/projects.js';
 import { FakeEngine, type FakeStep } from '../../src/runner/fake-engine.js';
+import { SIGN_IN_EXPIRED_MESSAGE } from '../../src/runner/explain-error.js';
 import { buildFirstPrompt } from '../../src/runner/persona.js';
 import { Runner } from '../../src/runner/runner.js';
 import { openStore } from '../../src/store/store.js';
@@ -33,7 +34,8 @@ let projectId: number;
 let agents: number[];
 let concurrency: number;
 let emitted: ServerEvent[];
-let onApiKeyRejected: ReturnType<typeof vi.fn>;
+let onSignInFailed: ReturnType<typeof vi.fn>;
+let signedIn = true;
 let nowDate: Date;
 
 const roster = {
@@ -41,7 +43,7 @@ const roster = {
   divisions: () => [{ slug: 'engineering', label: 'Engineering Dept', color: '#fff', order: 0 }],
 };
 
-function build(scripts: FakeStep[][], o: { paused?: boolean } = {}) {
+function build(scripts: FakeStep[][]) {
   engine = new FakeEngine(scripts);
   runner = new Runner({
     engine, store, events: bus, approvals: approvalsRef, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
@@ -52,7 +54,7 @@ function build(scripts: FakeStep[][], o: { paused?: boolean } = {}) {
     team: new Team({ store, roster, events: bus }),
     projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
     settings: () => ({ concurrency, defaultBudgetUsd: 5 }),
-    onApiKeyRejected: () => onApiKeyRejected(), now: () => nowDate, ...o,
+    signedIn: () => signedIn, onSignInFailed: () => onSignInFailed(), now: () => nowDate,
   });
 }
 let approvalsRef: Approvals;
@@ -86,7 +88,8 @@ beforeEach(() => {
   bus.subscribe((e) => emitted.push(e));
   concurrency = 3;
   nowDate = new Date(2026, 11, 1, 15, 30);
-  onApiKeyRejected = vi.fn();
+  onSignInFailed = vi.fn();
+  signedIn = true;
   approvalsRef = new Approvals({ store, events: bus, onPendingChanged: (id, n) => sched.onPendingChanged(id, n) });
   agents = [0, 1, 2].map(
     (i) =>
@@ -302,20 +305,20 @@ describe('TaskScheduler', () => {
     expect(sched.view(t.id)).not.toHaveProperty('sessionCostUsd');
   });
 
-  it('a rejected key notifies settings', async () => {
+  it('a 401 error asks for a sign-in re-check', async () => {
     build([[{ throw: '401 authentication_error' }]]);
     const t = sched.create(body());
     await settle();
-    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
-    expect(status(t.id)).toBe('failed');
+    expect(onSignInFailed).toHaveBeenCalledTimes(1);
+    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SIGN_IN_EXPIRED_MESSAGE });
   });
 
-  it('I2: an is_error result with status 401 takes the rejected-key path', async () => {
+  it('I2: an is_error result with status 401 takes the sign-in failure path', async () => {
     build([[{ result: { costUsd: 0, isError: true, apiErrorStatus: 401, errorText: 'Invalid API key' } }]]);
     const t = sched.create(body());
     await settle();
-    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
-    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: 'The API key was rejected. Check it in Settings.' });
+    expect(onSignInFailed).toHaveBeenCalledTimes(1);
+    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SIGN_IN_EXPIRED_MESSAGE });
   });
 
   it('a rejecting runner.run becomes failed and the queue still pumps', async () => {
@@ -426,39 +429,24 @@ describe('TaskScheduler', () => {
     expect(sched.view(t.id).error).toBe('bad [redacted] token');
   });
 
-  it('a rejected key pauses the queue until kick()', async () => {
-    concurrency = 1;
-    build([[{ throw: '401 authentication_error' }], HOLD, HOLD]);
-    const t1 = sched.create(body(0));
-    const t2 = sched.create(body(1));
-    const t3 = sched.create(body(2));
+  it('starts nothing while not signed in', async () => {
+    build([[{ say: 'hi' }, { result: { costUsd: 0.01 } }]]);
+    signedIn = false;
+    const t = sched.create(body());
     await settle();
-    expect(status(t1.id)).toBe('failed');
-    expect([status(t2.id), status(t3.id)]).toEqual(['queued', 'queued']);
-    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
+    expect(status(t.id)).toBe('queued');
+    signedIn = true;
     sched.kick();
-    expect([status(t2.id), status(t3.id)]).toEqual(['queued', 'queued']);
-    sched.apiKeyChanged();
-    expect(status(t2.id)).toBe('working');
+    await settle();
+    expect(status(t.id)).toBe('done');
   });
 
-  it('M2: a successful run does not lift the key-rejection pause; only apiKeyChanged() does', async () => {
-    concurrency = 2;
-    let finishT2: (o: { status: 'done'; costUsd: number; error: null }) => void = () => {};
-    vi.spyOn(runner, 'run')
-      .mockRejectedValueOnce(new Error('401 authentication_error'))
-      .mockImplementationOnce(() => new Promise((res) => { finishT2 = res; }));
-    const t1 = sched.create(body(0));
-    const t2 = sched.create(body(1));
-    const t3 = sched.create(body(2));
-    await vi.waitFor(() => expect(status(t1.id)).toBe('failed'));
-    expect(status(t3.id)).toBe('queued');
-    finishT2({ status: 'done', costUsd: 0.1, error: null });
-    await vi.waitFor(() => expect(status(t2.id)).toBe('done'));
+  it('a sign-in failure asks for a re-check once', async () => {
+    build([[{ throw: 'authentication_failed' }]]);
+    const t = sched.create(body());
     await settle();
-    expect(status(t3.id)).toBe('queued');
-    sched.apiKeyChanged();
-    expect(status(t3.id)).toBe('working');
+    expect(sched.view(t.id)).toMatchObject({ status: 'failed', error: SIGN_IN_EXPIRED_MESSAGE });
+    expect(onSignInFailed).toHaveBeenCalledTimes(1);
   });
 
   it('cost is added on a stopped or failed outcome that reports cost', async () => {
@@ -483,7 +471,6 @@ describe('TaskScheduler', () => {
     expect(status(t2.id)).toBe('queued');
     expect(sched.activeCount()).toBe(0);
     sched.kick();
-    sched.apiKeyChanged();
     expect(status(t2.id)).toBe('queued');
   });
 
@@ -497,7 +484,7 @@ describe('TaskScheduler', () => {
     mkdirSync(folder);
   });
 
-  it('round 2: a throw after an is_error 401 result pauses the queue as a rejected key', async () => {
+  it('round 2: a throw after an is_error 401 result is a sign-in failure', async () => {
     build([[]]);
     engine.run = async function* () {
       yield { kind: 'session', sessionId: 'x' };
@@ -507,11 +494,9 @@ describe('TaskScheduler', () => {
     };
     concurrency = 1;
     const t1 = sched.create(body(0));
-    const t2 = sched.create(body(1));
     await vi.waitFor(() => expect(status(t1.id)).toBe('failed'));
-    expect(sched.view(t1.id).error).toBe('The API key was rejected. Check it in Settings.');
-    expect(onApiKeyRejected).toHaveBeenCalledTimes(1);
-    expect(status(t2.id)).toBe('queued');
+    expect(sched.view(t1.id).error).toBe(SIGN_IN_EXPIRED_MESSAGE);
+    expect(onSignInFailed).toHaveBeenCalledTimes(1);
   });
 
   it('an owner Stop stays stopped, even when shutdown follows before the run ends', async () => {
@@ -522,20 +507,6 @@ describe('TaskScheduler', () => {
     await settle();
     expect(status(t1.id)).toBe('stopped');
     expect(status(t2.id)).toBe('interrupted');
-  });
-
-  it('starts paused when asked (no usable key): recovery leaves queued tasks queued until a key is saved', async () => {
-    build([HOLD, HOLD], { paused: true });
-    const t1 = sched.create(body(0));
-    expect(status(t1.id)).toBe('queued');
-    const t2 = row({ status: 'working' });
-    sched.recoverOnStartup();
-    expect(status(t1.id)).toBe('queued');
-    expect(status(t2.id)).toBe('interrupted');
-    sched.kick();
-    expect(status(t1.id)).toBe('queued');
-    sched.apiKeyChanged();
-    expect(status(t1.id)).toBe('working');
   });
 });
 

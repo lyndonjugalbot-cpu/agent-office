@@ -10,7 +10,7 @@ import type { Projects } from '../projects/projects.js';
 import { redactSecrets } from '../redact.js';
 import { explainError } from '../runner/explain-error.js';
 import { buildFirstPrompt } from '../runner/persona.js';
-import { API_KEY_REJECTED_MESSAGE, hasBudgetLeft, type RunOutcome, type Runner } from '../runner/runner.js';
+import { hasBudgetLeft, isSignInFailure, type RunOutcome, type Runner } from '../runner/runner.js';
 import type { Store, TaskRow } from '../store/types.js';
 import type { Team } from '../team/team.js';
 
@@ -33,11 +33,6 @@ export class TaskScheduler {
   /** Tasks whose run is in flight (status working or waiting_for_you), by task id -> agent id. */
   private active = new Map<number, number>();
   private readonly now: () => Date;
-  /**
-   * Set after the API key was rejected: queued tasks wait until apiKeyChanged() (a new key was saved). Nothing else
-   * lifts it, not even a run that ends `done`: the settings' rejected flag stays the source of truth.
-   */
-  private paused = false;
   /** Set by stopAll() at shutdown: nothing new starts again in this process. */
   private halted = false;
   /** Running tasks the owner asked to stop: they end `stopped`. */
@@ -54,14 +49,14 @@ export class TaskScheduler {
       team: Team;
       projects: Projects;
       settings: () => { concurrency: number; defaultBudgetUsd: number };
-      onApiKeyRejected?: () => void;
-      /** Start paused, as after a rejected key: set when there is no usable key at startup. apiKeyChanged() lifts it. */
-      paused?: boolean;
+      /** Nothing starts while this is false (no Claude sign-in known yet, or signed out). */
+      signedIn: () => boolean;
+      /** A run ended with a sign-in failure: the owner's sign-in should be checked again. */
+      onSignInFailed?: () => void;
       now?: () => Date;
     },
   ) {
     this.now = d.now ?? (() => new Date());
-    this.paused = d.paused ?? false;
   }
 
   private get(taskId: number): TaskRow {
@@ -84,14 +79,8 @@ export class TaskScheduler {
     return text === undefined ? first : `${first}\n\n${text}`;
   }
 
-  /** Starts queued tasks. Call when concurrency rises. Does not lift a key-rejection pause. */
+  /** Starts queued tasks. Call when concurrency rises or the Claude sign-in turns up. */
   kick(): void {
-    this.pump();
-  }
-
-  /** The API key was replaced: lift the key-rejection pause and start queued tasks. */
-  apiKeyChanged(): void {
-    this.paused = false;
     this.pump();
   }
 
@@ -216,7 +205,7 @@ export class TaskScheduler {
   private pump(): void {
     const { store } = this.d;
     for (;;) {
-      if (this.halted || this.paused || this.active.size >= this.d.settings().concurrency) return;
+      if (this.halted || !this.d.signedIn() || this.active.size >= this.d.settings().concurrency) return;
       const busy = new Set(this.active.values());
       const next = store.tasks.list({ statuses: ['queued'] }).find((t) => !busy.has(t.agentId));
       if (!next) return;
@@ -272,10 +261,7 @@ export class TaskScheduler {
         });
         this.changed(taskId);
       }
-      if (outcome.error === API_KEY_REJECTED_MESSAGE) {
-        this.paused = true;
-        this.d.onApiKeyRejected?.();
-      }
+      if (isSignInFailure(outcome.error)) this.d.onSignInFailed?.();
     } catch (err) {
       console.error('TaskScheduler: finishing a task failed:', err);
     } finally {
