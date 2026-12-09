@@ -21,16 +21,23 @@ Until then the app runs, but agents cannot do real work.
 
 ```sh
 pnpm install
+```
+
+Set up the real engine once, before you start the app:
+
+1. Sign in with `pnpm claude-login`.
+2. Run `pnpm spike` and `pnpm test:smoke`, and record their findings as the "Unlock conditions" in
+   [`docs/superpowers/spikes/2026-11-30-sdk-permissions.md`](docs/superpowers/spikes/2026-11-30-sdk-permissions.md)
+   describe. That unlocks the real engine.
+
+Start the app:
+
+```sh
 pnpm start
 ```
 
-Then set up the real engine once:
-
-1. Sign in with `pnpm claude-login`.
-2. Run `pnpm spike` and `pnpm test:smoke` to unlock the real engine.
-
-Then open <http://localhost:7420>. `pnpm start` builds the web client and starts the server, which
-listens on this machine only.
+It builds the web client and starts the server, which listens on this machine only and keeps running in the
+foreground. Open <http://localhost:7420>.
 
 For development, `pnpm dev` runs the server and the Vite dev server together; open
 <http://localhost:7421>.
@@ -52,12 +59,12 @@ For development, `pnpm dev` runs the server and the Vite dev server together; op
 - Keep extra usage turned off in your Claude account settings.
 - At the limit, work waits for the reset.
 
-`pnpm claude-logout` signs the app's Claude folder out. The sign-in lives in `~/.agent-office/claude`, separate from your own Claude Code.
+`pnpm claude-logout` signs the app's Claude folder out. The sign-in lives in `~/.agent-office/claude`, separate from your own Claude Code. On macOS the credential itself is kept in the Keychain, tied to that folder.
 
 ## Where your data lives
 
-Everything is stored in `~/.agent-office` (database, settings, the cloned roster). Set
-`AGENT_OFFICE_HOME` to keep it under another folder instead.
+Everything is stored in `~/.agent-office` (database, settings, the cloned roster, and the app's Claude sign-in
+folder, `~/.agent-office/claude`). Set `AGENT_OFFICE_HOME` to keep it under another folder instead.
 
 ## How approvals work
 

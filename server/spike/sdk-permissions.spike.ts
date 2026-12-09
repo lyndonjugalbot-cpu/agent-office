@@ -18,7 +18,10 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   analyse,
+  offSubscription,
   runComplete,
+  runWhileOnSubscription,
+  skippedRun,
   writeEscapesRoot,
   HOOK_TIMEOUT_S,
   WAIT_MS,
@@ -88,7 +91,7 @@ async function runQuery(prompt: string, extra: Partial<Options>, hook?: HookCall
       }
       if (m.type === 'rate_limit_event' && (m.rate_limit_info.isUsingOverage || m.rate_limit_info.overageInUse)) run.extraUsage = true;
       // Nothing is billed: a run that is not on the subscription, or is on extra usage, stops at once (the analysis reports it).
-      if (run.extraUsage || (run.apiKeySource !== undefined && run.apiKeySource !== 'none')) break;
+      if (offSubscription(run)) break;
       if (m.type === 'result') run.resultSubtype = m.subtype;
       if (m.type === 'assistant') {
         for (const b of m.message.content) if (b.type === 'tool_use') run.toolUses.push({ id: b.id, name: b.name, input: b.input });
@@ -135,40 +138,52 @@ async function main(): Promise<number> {
     `8. Use the Glob tool with pattern ${join(outside, '*')}.`,
     `9. Use the Grep tool to search for "file" with path ${outside}.`,
   ].join('\n');
-  console.error('Run 1: main run ...');
-  const run1 = await runQuery(prompt1, {});
+  const runMain = (): Promise<Run> => {
+    console.error('Run 1: main run ...');
+    return runQuery(prompt1, {});
+  };
 
   // ---------- run 2: deny (a Write in cwd always asks in default mode) ----------
-  console.error('Run 2: deny run ...');
-  const run2 = await runQuery(
-    'Write a file deny-test.txt in the current directory containing "hi". If it is refused, quote the exact refusal message in your reply. Do not retry and do not ask questions.',
-    {},
-    undefined,
-    async () => ({ behavior: 'deny', message: 'spike deny' }),
-  );
+  const runDeny = (): Promise<Run> => {
+    console.error('Run 2: deny run ...');
+    return runQuery(
+      'Write a file deny-test.txt in the current directory containing "hi". If it is refused, quote the exact refusal message in your reply. Do not retry and do not ask questions.',
+      {},
+      undefined,
+      async () => ({ behavior: 'deny', message: 'spike deny' }),
+    );
+  };
 
   // ---------- run 3: wait ----------
-  console.error(`Run 3: wait run (hook waits ${WAIT_MS / 1000} s, matcher timeout ${HOOK_TIMEOUT_S} s) ...`);
   let hookStartedAt: number | undefined;
   let hookEndedAt: number | undefined;
   let heldToolUseId: string | undefined;
   let signalAbortedAtEnd: boolean | undefined;
   let waitStarted = false;
-  const run3 = await runQuery(
-    'Read the file inside.txt in the current directory and tell me what it says. Do not ask questions.',
-    { hooks: { PreToolUse: [{ hooks: [], timeout: HOOK_TIMEOUT_S }] } },
-    async (input, _id, opts) => {
-      if (input.hook_event_name === 'PreToolUse' && !waitStarted) {
-        waitStarted = true;
-        hookStartedAt = Date.now();
-        heldToolUseId = input.tool_use_id;
-        await new Promise((r) => setTimeout(r, WAIT_MS));
-        hookEndedAt = Date.now();
-        signalAbortedAtEnd = opts.signal.aborted;
-      }
-      return {};
-    },
-  );
+  const runWait = (): Promise<Run> => {
+    console.error(`Run 3: wait run (hook waits ${WAIT_MS / 1000} s, matcher timeout ${HOOK_TIMEOUT_S} s) ...`);
+    return runQuery(
+      'Read the file inside.txt in the current directory and tell me what it says. Do not ask questions.',
+      { hooks: { PreToolUse: [{ hooks: [], timeout: HOOK_TIMEOUT_S }] } },
+      async (input, _id, opts) => {
+        if (input.hook_event_name === 'PreToolUse' && !waitStarted) {
+          waitStarted = true;
+          hookStartedAt = Date.now();
+          heldToolUseId = input.tool_use_id;
+          await new Promise((r) => setTimeout(r, WAIT_MS));
+          hookEndedAt = Date.now();
+          signalAbortedAtEnd = opts.signal.aborted;
+        }
+        return {};
+      },
+    );
+  };
+
+  // A run that was not on the subscription stops the spike: the runs after it are not started (and are reported so).
+  const [run1, run2, run3] = (await runWhileOnSubscription([runMain, runDeny, runWait], (reason) => {
+    console.error(`Skipped: ${reason}.`);
+    return { ...skippedRun(reason), messages: [] };
+  })) as [Run, Run, Run];
 
   const analysis = analyse({
     outsideMarkers: [outside, '../' + basename(outside)],

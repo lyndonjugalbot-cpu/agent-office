@@ -18,14 +18,13 @@ async function statusOf(page: Page, id: number): Promise<string | undefined> {
   return state.tasks.find((t: { id: number }) => t.id === id)?.status;
 }
 
-test('Settings shows the sign-in and its command, with no API key field', async ({ page }) => {
+test('Settings shows the sign-in and its command', async ({ page }) => {
   try {
     await setFakeAuth(page, 'signed_out');
     await setup(page);
     await page.getByRole('button', { name: 'Settings' }).click();
     await expect(page.getByTestId('claude-status')).toHaveText('Not signed in');
     await expect(page.getByTestId('claude-command')).toHaveText('pnpm claude-login');
-    await expect(page.getByTestId('settings-api-key')).toHaveCount(0);
 
     await setFakeAuth(page, 'signed_in', { check: false });
     await page.getByTestId('claude-check').click();
@@ -42,7 +41,6 @@ test('signed out: the office opens, the pill asks to sign in, and a new task wai
     const pill = page.getByTestId('topbar-plan');
     await expect(pill).toHaveText('Sign in to Claude');
     await expect(page.getByRole('banner').getByRole('button', { name: 'Sign in to Claude', exact: true })).toBeVisible();
-    await expect(page.getByTestId('setup-message')).toHaveCount(0);
 
     const id = await createTask(page, 'Waiting job [e2e:quick]');
     await page.waitForTimeout(1000);

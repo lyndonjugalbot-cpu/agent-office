@@ -79,6 +79,38 @@ const ALIASES: Record<keyof ToolNames, string[]> = {
   grep: ['Grep'], bash: ['Bash'], webSearch: ['WebSearch'], webFetch: ['WebFetch'], subagent: ['Agent', 'Task'],
 };
 
+/**
+ * True when a run was not on the subscription: its init named a credential source other than the Claude sign-in
+ * (`'none'`), or a usage event said extra (paid) usage is in use. Such a run is stopped at once.
+ */
+export function offSubscription(r: RunObs): boolean {
+  return r.extraUsage === true || (r.apiKeySource !== undefined && r.apiKeySource !== 'none');
+}
+
+/** A run the spike did not start, with the reason: the analysis reports its `error`. */
+export function skippedRun(reason: string): RunObs {
+  return { error: `skipped: ${reason}`, initTools: [], toolUses: [], toolResults: [], hookCalls: [], canUseToolCalls: [] };
+}
+
+/**
+ * Runs the spike's runs one after another. Once a run was off the subscription, nothing more is sent: every later run
+ * is recorded with `skipped` instead of being started (nothing is billed, and the report still says why).
+ */
+export async function runWhileOnSubscription<R extends RunObs>(runs: Array<() => Promise<R>>, skipped: (reason: string) => R): Promise<R[]> {
+  const out: R[] = [];
+  let stopped: string | null = null;
+  for (const [i, run] of runs.entries()) {
+    if (stopped !== null) {
+      out.push(skipped(stopped));
+      continue;
+    }
+    const r = await run();
+    out.push(r);
+    if (offSubscription(r)) stopped = `run ${i + 1} was not on the subscription, so the spike stopped before this run`;
+  }
+  return out;
+}
+
 /** A run is usable only if it finished cleanly with an init message and a success result. */
 export function runComplete(r: RunObs): boolean {
   return !r.error && r.initTools.length > 0 && r.resultSubtype === 'success';

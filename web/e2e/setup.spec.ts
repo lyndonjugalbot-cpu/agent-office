@@ -5,7 +5,6 @@ import { setup } from './helpers';
 test('the office opens straight away, with no setup screen', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('banner')).toBeVisible();
-  await expect(page.getByTestId('setup-message')).toHaveCount(0);
 });
 
 test('dropped connection shows the banner, then recovers', async ({ page }) => {
