@@ -1,9 +1,21 @@
 # Agent SDK permissions spike (spec §8.4)
 
-**Status: not run yet.** The owner has not run it on their Claude subscription yet. It needs no API key: it uses the
-app's own Claude sign-in and refuses to start without one. `server/src/gate/findings.ts`
-keeps its conservative defaults (`verified: false`) and `server/test/gate/findings.test.ts` stays
-skipped until it runs.
+**Status: unlocked 2026-12-13, with unlock conditions 1 and 3 still open.** The spike ran on the owner's Claude subscription
+(`apiKeySource: 'none'`, no extra usage on any run) and was conclusive: every outside-folder tool call
+reached `canUseTool`, the Bash sandbox blocked the outside write, a deny reached the agent, and a
+PreToolUse hook waited 90 s under a 3600 s matcher timeout. The measured findings are recorded in
+`server/src/gate/findings.ts`, and the sanitised fixture `server/test/fixtures/sdk-messages.json` was
+reviewed (paths reduced to `/tmp/project` and `/tmp/outside`; no names or key fragments).
+The owner then set `verified: true` and un-skipped `server/test/gate/findings.test.ts`, unlocking
+the real Claude engine before every unlock condition below held:
+
+- **Condition 1 (F5) is open.** `pnpm test:smoke` fails on the recorded findings (two runs on
+  2026-12-13): after `seq 1 200000` the agent's read of the saved output is denied by the gate's
+  blocked-root rule ("Agents can't access the app's own data or your Claude settings."). Until it is
+  fixed, agents lose oversized tool outputs. Every other smoke assertion passed.
+- **Condition 3 is not yet decided.** In the smoke test's stop-then-resume log, the stopped run
+  reported a usage estimate of about $0.0014, not 0, and the resumed session's total rose by the
+  stopped and resumed runs together. The owner has not yet accepted or rejected this behaviour.
 
 ## What the defaults mean
 
