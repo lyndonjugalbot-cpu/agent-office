@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FALLBACK_COLOUR } from '../src/office/colour';
 import { facingYaw, nearSides, WALL_HIGH, type Side } from '../src/office/iso';
 import { layoutBuilding, type FloorMap } from '../src/office/layout';
-import { floorParts, FLOOR_COLOUR, mix, type FloorParts } from '../src/office/scene/parts';
+import { floorParts, mix, type FloorParts } from '../src/office/scene/parts'; 
 
 const agent = (id: number): HiredAgent => ({
   id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', model: 'claude-haiku-5-5',
@@ -78,13 +78,35 @@ describe('floorParts', () => {
     expect(p.floors.some((f) => f.x === 11 && f.y === 14)).toBe(true);
   });
 
-  it('tints only the work area', () => {
+  it('designs each floor by department theme', () => {
     const p = floorParts(floor, { sitting: true, turn: 0 });
     const at = (x: number, y: number) => p.floors.find((f) => f.x === x && f.y === y)?.color;
-    expect(at(5, 5)).toBe(mix(FLOOR_COLOUR, '#123456', 0.25));
-    expect(at(15, 5)).toBe(FLOOR_COLOUR);
+    // Engineering: slate-blue work floor, a shade lighter on checker tiles, break corner its own tone.
+    expect(p.theme.name).toBe('engineering');
+    expect(p.theme.feature).toBe('server');
+    expect(at(5, 5)).toBe(p.theme.floorWork);
+    expect(at(5, 6)).toBe(mix(p.theme.floorWork, '#ffffff', 0.05));
+    expect(at(17, 5)).toBe(p.theme.floorBreak);
+    expect(at(14, 5)).toBe(mix(p.theme.corridor, '#ffffff', 0.05));
     expect(at(0, 0)).toBeUndefined(); // wall
-    expect(new Set(floorParts(lobby, { sitting: true, turn: 0 }).floors.map((f) => f.color))).toEqual(new Set([FLOOR_COLOUR]));
+    expect(p.rugs).toHaveLength(2);
+    expect(p.wallArt).toHaveLength(4);
+    expect(p.lamps).toHaveLength(3);
+    expect(p.feature).toEqual({ x: 15, y: 1, w: 2, h: 1 });
+    expect(p.meetingTable).toEqual({ x: 16, y: 8, w: 3, h: 2 });
+    const l = floorParts(lobby, { sitting: true, turn: 0 });
+    expect(l.theme.name).toBe('lobby');
+    expect(l.rugs).toHaveLength(3);
+  });
+
+  it('gives design and marketing their own identities', () => {
+    const mk = (division: string, label: string) => floorParts(
+      layoutBuilding([{ division, label, color: '#123456', order: 0, agentIds: [1] }], [agent(1)])[1],
+      { sitting: true, turn: 0 },
+    ).theme;
+    expect(mk('design', 'Design')).toMatchObject({ name: 'design', feature: 'easel' });
+    expect(mk('marketing', 'Marketing')).toMatchObject({ name: 'marketing', feature: 'board' });
+    expect(mk('wizardry', 'Wizardry').name).toBe('department');
   });
 
   it('places desks, screens, keyboards and chairs for each desk', () => {
@@ -103,7 +125,10 @@ describe('floorParts', () => {
     expect(p.coffee).toEqual({ x: 20.5, y: 2.5, yaw: facingYaw('left') });
     expect(p.water).toEqual({ x: 20.5, y: 5.5, yaw: facingYaw('left') });
     expect(p.sofas).toEqual([{ x: 17, y: 13.5, yaw: facingYaw('up') }]);
-    expect(p.plants).toEqual([{ x: 1.5, y: 1.5, yaw: 0 }, { x: 20.5, y: 13.5, yaw: 0 }]);
+    expect(p.plants).toEqual([
+      { x: 1.5, y: 1.5, yaw: 0 }, { x: 20.5, y: 13.5, yaw: 0 },
+      { x: 15.5, y: 13.5, yaw: 0 }, { x: 12.5, y: 12.5, yaw: 0 },
+    ]); 
     expect(p.hiringDesk).toBeNull();
     expect(p.board).toBeNull();
     const l = floorParts(lobby, { sitting: true, turn: 0 });

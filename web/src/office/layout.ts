@@ -45,6 +45,10 @@ export interface FloorMap extends Grid {
   sofas: TileRect[];
   hiringDesk: TileRect | null;
   projectBoard: TileRect | null;
+  /** The themed feature piece against the break corner's back wall (server, easel, board, shelf). */
+  feature: TileRect | null;
+  /** A meeting table in the break corner (department) or waiting table (lobby). */
+  meetingTable: TileRect | null;
   spots: Spot[];
 }
 
@@ -66,7 +70,7 @@ function floorShell(base: FloorBase): FloorMap {
     windows: [{ x: 1, y: 0 }, { x: 13, y: 0 }],
     plants: [], lift, entrance: null,
     coffee: { x: 0, y: 0 }, water: { x: 0, y: 0 }, sofas: [],
-    hiringDesk: null, projectBoard: null, spots: [],
+    hiringDesk: null, projectBoard: null, feature: null, meetingTable: null, spots: [],
   };
 }
 
@@ -84,9 +88,13 @@ function lobbyFloor(): FloorMap {
   f.coffee = { x: 1, y: 8 };
   f.water = { x: 20, y: 8 };
   f.sofas = [{ x: 5, y: 13, w: 2, h: 1 }, { x: 15, y: 13, w: 2, h: 1 }];
-  f.plants = [{ x: 1, y: 1 }, { x: 20, y: 1 }];
+  f.plants = [{ x: 1, y: 1 }, { x: 20, y: 1 }, { x: 1, y: 13 }, { x: 20, y: 13 }];
+  f.feature = { x: 9, y: 1, w: 4, h: 1 };
+  f.meetingTable = { x: 10, y: 11, w: 3, h: 1 };
   fillRect(f, f.hiringDesk, 'furniture');
   fillRect(f, f.projectBoard, 'furniture');
+  fillRect(f, f.feature, 'furniture');
+  fillRect(f, f.meetingTable, 'furniture');
   setTile(f, f.coffee, 'furniture');
   setTile(f, f.water, 'furniture');
   f.sofas.forEach((s) => fillRect(f, s, 'furniture'));
@@ -98,14 +106,18 @@ function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   const f = floorShell(base);
   f.work = { x: 1, y: 1, w: 13, h: 13 };
   f.breakCorner = { x: 15, y: 1, w: 6, h: 13 };
-  f.plants = [{ x: 1, y: 1 }, { x: 20, y: 13 }];
+  f.plants = [{ x: 1, y: 1 }, { x: 20, y: 13 }, { x: 15, y: 13 }, { x: 12, y: 12 }];
   f.coffee = { x: 20, y: 2 };
   f.water = { x: 20, y: 5 };
   f.sofas = [{ x: 16, y: 13, w: 2, h: 1 }];
+  f.feature = { x: 15, y: 1, w: 2, h: 1 };
+  f.meetingTable = { x: 16, y: 8, w: 3, h: 2 };
   f.plants.forEach((p) => setTile(f, p, 'furniture'));
   setTile(f, f.coffee, 'furniture');
   setTile(f, f.water, 'furniture');
   f.sofas.forEach((s) => fillRect(f, s, 'furniture'));
+  fillRect(f, f.feature, 'furniture');
+  fillRect(f, f.meetingTable, 'furniture');
 
   const division = base.division;
   const spot = (id: string, kind: SpotKind, at: Pt, besideAgentId: number | null = null): Spot =>
