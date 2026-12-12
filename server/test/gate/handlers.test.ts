@@ -36,7 +36,9 @@ beforeEach(() => {
   ac = new AbortController();
   signal = ac.signal;
   h = createPermissionHandlers({ ctx, approvals, taskId: 1, findings: SPIKE_FINDINGS });
-  hBypass = createPermissionHandlers({ ctx, approvals, taskId: 1, findings: { ...SPIKE_FINDINGS, toolsBypassingCanUseTool: ['Read'] } });
+  hBypass = createPermissionHandlers({
+    ctx, approvals, taskId: 1, findings: { ...SPIKE_FINDINGS, toolsBypassingCanUseTool: ['Read'], preToolUseCanWait: false },
+  });
   hWait = createPermissionHandlers({ ctx, approvals, taskId: 1, findings: waitFindings });
 });
 afterEach(() => {
