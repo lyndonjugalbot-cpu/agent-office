@@ -95,3 +95,23 @@ export const LOOK_PARTS = {
 
 /** Node names of a look car's two axles, which turn its wheels. */
 export const AXLES = { front: 'axle_front', rear: 'axle_rear' } as const;
+
+/** The interior prop kit (art/blender/interior.py): one model per piece, origin at the centre of its footprint. */
+export const INTERIOR_NAMES = [
+  'sofa', 'coffee-table', 'rug', 'desk', 'chair', 'easel', 'server', 'whiteboard', 'chart-board', 'bookshelf', 'stool',
+  'plant-large', 'pendant', 'art-frame', 'coffee-counter', 'water-cooler', 'floor-lamp', 'side-table', 'fruit-bowl', 'clock',
+  'fridge', 'ottoman', 'neon-sign', 'snack-shelf', 'reception', 'key-board', 'chandelier', 'luggage-cart', 'suitcase',
+  'stanchion', 'rope', 'armchair', 'big-tv',
+  'low-shelf', 'round-rug', 'island', 'tv-unit', 'arcade-cabinet', 'pinball-table', 'planter-box', 'credenza',
+  'standing-table', 'side-cabinet', 'team-table', 'window-wide', 'feature-wall', 'project-board',
+] as const;
+export type InteriorName = (typeof INTERIOR_NAMES)[number];
+export const INTERIOR = Object.fromEntries(
+  INTERIOR_NAMES.map((n) => [n, `${OL}/interior-${n}.glb`]),
+) as Record<InteriorName, string>;
+
+/**
+ * The kit desk's monitor face in the model's own glTF units: centre (x, y = height, z), size w x h.
+ * The desk's front (chair side) is +z; the face looks toward +z.
+ */
+export const KIT_SCREEN = { x: -0.3, y: 1.09, z: -0.3, w: 0.54, h: 0.36 };

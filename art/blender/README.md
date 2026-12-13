@@ -33,6 +33,7 @@ executable. It stops with an error if Blender is missing or a script fails. Comm
 | `windows.py` | The window pictures, rendered with EEVEE: `office-a.png` to `office-d.png`, `reception-a.png` and `reception-b.png`. |
 | `trees.py` | The trees, two variants of each species: `tree-plane-a.glb` and `tree-plane-b.glb`, and likewise `tree-oak-*`, `tree-birch-*`, `tree-pine-*` and `tree-maple-*`. Each is grown from a seed to its species' size in `dimensions.json`, with bark and leaf-cluster textures it renders with EEVEE. |
 | `cars.py` | The street's cars: `car-hatchback.glb` (electric), `car-saloon.glb`, `car-taxi.glb`, `car-suv.glb`, `car-pickup.glb` and `car-van.glb`. Each is a body node plus two axle nodes, `axle_front` and `axle_rear`, that the app turns to roll the wheels. |
+| `interior.py` | The floors' interior kit: one `interior-<name>.glb` per piece (desks, chairs, sofas, shelves, the island, the arcade, windows, the lobby's reception and more). Each origin is the centre of the piece's footprint on the floor, front +y. The `main`, `accent`, `accent2`, `rug` and `rug_border` materials are tinted by the app per department theme. Set `INTERIOR_ONLY=desk,chair` to rebuild only some pieces. |
 
 ## Conventions
 

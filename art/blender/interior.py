@@ -1,0 +1,801 @@
+"""
+Builds the interior prop kit (interior-*.glb) for the department-designed floors, modelled
+after the concept render: chunky rounded furniture, cushions, patterned rugs, easels, server
+racks, chart boards, bookshelves, pendant lamps, plants with real leaves, desk clutter.
+
+Each prop's origin is the centre of its footprint on the ground; its front faces app +y.
+Materials named main / accent / accent2 / rug / rug_border are tinted by the app per
+department theme; the rest (wood, dark, white, leaf, glow_warm, screen...) are baked.
+See common.py for coordinates. Run via build.sh / pnpm art, or directly:
+    blender -b --factory-startup --python art/blender/interior.py -- web/public/assets/office-look
+"""
+import math
+import os
+import random
+import sys
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from common import (  # noqa: E402
+    beam, box, cylinder, export, glow_warm, material, mesh_object, out_dir, quad, reset,
+    rounded_box, smooth_by_angle, sphere, tile,
+)
+
+# --- materials (main/accent/accent2/rug/rug_border are placeholders the app tints) ---
+
+def main(): return material("main", "#8a6bb5", roughness=0.85)
+def accent(): return material("accent", "#facc15", roughness=0.8)
+def accent2(): return material("accent2", "#f472b6", roughness=0.8)
+def rug(): return material("rug", "#f3e2c7", roughness=0.95)
+def rug_border(): return material("rug_border", "#d96f4e", roughness=0.95)
+def wood(): return material("wood", "#b07a4a", roughness=0.7)
+def wood_dark(): return material("wood_dark", "#7c5233", roughness=0.75)
+def white(): return material("white", "#f8f5ee", roughness=0.6)
+def paper(): return material("paper", "#fffdf5", roughness=0.9)
+def dark(): return material("dark", "#2e3440", roughness=0.55, metallic=0.25)
+def metal(): return material("metal", "#9aa3ad", roughness=0.35, metallic=0.7)
+def leaf(): return material("leaf", "#4d8a48", roughness=0.9)
+def leaf_dark(): return material("leaf_dark", "#38663a", roughness=0.9)
+def terracotta(): return material("terracotta", "#b56545", roughness=0.85)
+def screen(): return material("screen", "#12242e", emission="#2dd4ee", strength=0.9, roughness=0.3)
+def screen_off(): return material("screen_off", "#151c24", roughness=0.35)
+def screen_warm(): return material("screen_warm", "#2e2412", emission="#ffb86b", strength=0.9, roughness=0.3)
+
+BOOKS = ["#ef476f", "#ffd166", "#06d6a0", "#118ab2", "#f78c6b", "#a78bfa", "#f4f1e8", "#2a9d8f"]
+def book(i): return material(f"book_{i % len(BOOKS)}", BOOKS[i % len(BOOKS)], roughness=0.85)
+
+# --- extra shapes ---
+
+def soft_box(name, x0, y0, h0, x1, y1, h1, mat, width=0.05):
+    """A box with every edge rounded (cushions, chunky furniture): the concept render's look."""
+    obj = box(name, x0, y0, h0, x1, y1, h1, mat)
+    mesh = obj.data
+    for f in mesh.polygons:
+        f.use_smooth = True
+    bevel = obj.modifiers.new("round", "BEVEL")
+    bevel.width = min(width, (x1 - x0) / 2.2, (y1 - y0) / 2.2, (h1 - h0) / 2.2)
+    bevel.segments = 3
+    bevel.harden_normals = True
+    return obj
+
+def cone(name, x, y, h0, h1, r0, r1, mat, segments=20):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=segments, radius1=r0, radius2=r1, depth=h1 - h0)
+    bmesh.ops.translate(bm, verts=bm.verts, vec=tile(x, y, (h0 + h1) / 2))
+    smooth_by_angle(bm)
+    return mesh_object(name, bm, mat)
+
+def ellipsoid(name, x, y, h, rx, ry, rz, mat, yaw=0.0, pitch=0.0):
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=2, radius=1.0)
+    m = Matrix.Rotation(yaw, 4, "Z") @ Matrix.Rotation(pitch, 4, "X")
+    for v in bm.verts:
+        v.co = tile(x, y, h) + m @ Vector((v.co.x * rx, v.co.y * ry, v.co.z * rz))
+    smooth_by_angle(bm)
+    return mesh_object(name, bm, mat)
+
+def torus(name, x, y, h, radius, tube, mat, flat=True):
+    bm = bmesh.new()
+    rings, sides = 20, 8
+    verts = []
+    for i in range(rings):
+        a = 2 * math.pi * i / rings
+        for j in range(sides):
+            b = 2 * math.pi * j / sides
+            px = x + (radius + tube * math.cos(b)) * math.cos(a)
+            py = y + (radius + tube * math.cos(b)) * math.sin(a)
+            ph = h + tube * math.sin(b)
+            verts.append(bm.verts.new(tile(px, py, ph)))
+    for i in range(rings):
+        for j in range(sides):
+            a = verts[i * sides + j]
+            b = verts[i * sides + (j + 1) % sides]
+            c = verts[((i + 1) % rings) * sides + (j + 1) % sides]
+            d = verts[((i + 1) % rings) * sides + j]
+            bm.faces.new((a, b, c, d))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    smooth_by_angle(bm)
+    return mesh_object(name, bm, mat)
+
+def mug(x, y, h, mat):
+    cylinder("mug", x, y, h, h + 0.11, 0.05, mat, segments=14)
+    cylinder("coffee_top", x, y, h + 0.095, h + 0.105, 0.042, material("coffee", "#4a2c1a", roughness=0.4), segments=14)
+    torus("mug_handle", x + 0.065, y, h + 0.055, 0.032, 0.011, mat)
+
+def book_stack(x, y, h, n=3, seed=0):
+    rng = random.Random(seed)
+    for i in range(n):
+        w, d = 0.3 - i * 0.03, 0.22 - i * 0.02
+        dx, dy = (rng.random() - 0.5) * 0.04, (rng.random() - 0.5) * 0.04
+        soft_box("book", x - w / 2 + dx, y - d / 2 + dy, h + i * 0.055, x + w / 2 + dx, y + d / 2 + dy,
+                 h + (i + 1) * 0.055, book(seed + i), width=0.015)
+
+def pencil_cup(x, y, h):
+    cylinder("cup", x, y, h, h + 0.13, 0.055, accent2(), segments=14)
+    for i, (dx, dy, lean) in enumerate(((-0.02, 0, -0.12), (0.02, 0.01, 0.1), (0, -0.02, 0.05), (0.01, 0.02, -0.06))):
+        beam("pencil", (x + dx, y + dy, h + 0.05), (x + dx + lean, y + dy, h + 0.3), 0.018, book(i + 2))
+
+def small_plant(x, y, h, s=1.0):
+    cone("pot", x, y, h, h + 0.14 * s, 0.075 * s, 0.095 * s, terracotta(), segments=14)
+    for i in range(6):
+        a = i * math.pi / 3 + 0.4
+        ellipsoid("leaf", x + 0.09 * s * math.cos(a), y + 0.09 * s * math.sin(a), h + 0.24 * s,
+                  0.05 * s, 0.11 * s, 0.035 * s, leaf() if i % 2 else leaf_dark(), yaw=-a, pitch=0.7)
+
+def papers(x, y, h, n=3, seed=1):
+    rng = random.Random(seed)
+    for i in range(n):
+        dx, dy = (rng.random() - 0.5) * 0.08, (rng.random() - 0.5) * 0.08
+        box("paper", x - 0.16 + dx, y - 0.22 + dy, h + i * 0.008, x + 0.16 + dx, y + 0.22 + dy, h + (i + 1) * 0.008, paper())
+
+# --- props ---
+
+def build_sofa():
+    # 2 wide, front +y, seat height ~0.42 like the render's chunky sofa.
+    soft_box("base", -1.0, -0.42, 0.12, 1.0, 0.42, 0.42, main(), 0.09)
+    soft_box("back", -1.0, -0.48, 0.12, 1.0, -0.24, 0.95, main(), 0.1)
+    soft_box("arm_l", -1.02, -0.46, 0.12, -0.76, 0.46, 0.72, main(), 0.1)
+    soft_box("arm_r", 0.76, -0.46, 0.12, 1.02, 0.46, 0.72, main(), 0.1)
+    for sx in (-0.38, 0.38):
+        soft_box("seat", sx - 0.36, -0.2, 0.4, sx + 0.36, 0.4, 0.55, main(), 0.08)
+        soft_box("back_cushion", sx - 0.35, -0.3, 0.52, sx + 0.35, -0.08, 0.92, main(), 0.09)
+    soft_box("pillow_a", -0.68, -0.14, 0.52, -0.34, 0.02, 0.86, accent(), 0.07)
+    soft_box("pillow_b", 0.36, -0.14, 0.52, 0.7, 0.02, 0.86, accent2(), 0.07)
+    for sx in (-0.88, 0.88):
+        for sy in (-0.32, 0.32):
+            cylinder("leg", sx, sy, 0, 0.13, 0.04, wood_dark(), segments=10)
+
+def build_coffee_table():
+    soft_box("top", -0.55, -0.32, 0.38, 0.55, 0.32, 0.46, wood(), 0.04)
+    box("shelf", -0.48, -0.26, 0.12, 0.48, 0.26, 0.17, wood_dark())
+    for sx in (-0.48, 0.48):
+        for sy in (-0.25, 0.25):
+            cylinder("leg", sx, sy, 0, 0.4, 0.035, wood_dark(), segments=10)
+    mug(-0.32, 0.08, 0.46, accent())
+    book_stack(0.26, -0.05, 0.46, 2, seed=3)
+    small_plant(0.05, 0.16, 0.46, 0.8)
+
+def build_rug():
+    # 4 x 3 patterned rug: border, field, diamond motif grid, fringe at both short ends.
+    box("border", -2, -1.5, 0, 2, 1.5, 0.025, rug_border())
+    box("field", -1.78, -1.28, 0.012, 1.78, 1.28, 0.037, rug())
+    box("inner_border", -1.55, -1.05, 0.024, 1.55, 1.05, 0.045, rug_border())
+    box("inner_field", -1.42, -0.92, 0.034, 1.42, 0.92, 0.052, rug())
+    for ix in range(-2, 3):
+        for iy in range(-1, 2):
+            cx, cy = ix * 0.62, iy * 0.62
+            s = 0.2
+            quad("diamond", [(cx, cy - s, 0.056), (cx + s, cy, 0.056), (cx, cy + s, 0.056), (cx - s, cy, 0.056)],
+                 (0, 0, 1), rug_border())
+            s2 = 0.09
+            quad("diamond_core", [(cx, cy - s2, 0.06), (cx + s2, cy, 0.06), (cx, cy + s2, 0.06), (cx - s2, cy, 0.06)],
+                 (0, 0, 1), accent())
+    for sx in (-2.12, 2.12):
+        for i in range(13):
+            y = -1.44 + i * 0.24
+            box("fringe", sx - 0.09, y - 0.035, 0.004, sx + 0.09, y + 0.035, 0.018, rug())
+
+def build_desk():
+    # 1.9 x 0.9 desk, front +y (chair side), monitor at the back. Origin centre footprint.
+    soft_box("top", -0.95, -0.45, 0.68, 0.95, 0.45, 0.76, wood(), 0.035)
+    soft_box("drawers", 0.45, -0.4, 0.08, 0.9, 0.4, 0.68, main(), 0.04)
+    for i, h in enumerate((0.18, 0.38, 0.55)):
+        box("drawer_face", 0.5, 0.4, h, 0.85, 0.43, h + 0.14, accent() if i == 1 else main())
+        cylinder("handle", 0.675, 0.45, h + 0.06, h + 0.08, 0.02, metal(), segments=8)
+    for sx in (-0.86,):
+        for sy in (-0.36, 0.36):
+            cylinder("leg", sx, sy, 0, 0.7, 0.045, wood_dark(), segments=10)
+    box("modesty", -0.9, -0.44, 0.15, 0.42, -0.38, 0.66, main())
+    # monitor: dark when nobody sits here (the app draws the lit panel for an owner)
+    soft_box("monitor", -0.62, -0.38, 0.86, 0.02, -0.31, 1.32, dark(), 0.03)
+    quad("screen_face", [(-0.57, -0.305, 0.91), (-0.03, -0.305, 0.91), (-0.03, -0.305, 1.27), (-0.57, -0.305, 1.27)],
+         (0, 1, 0), screen_off())
+    cylinder("stand", -0.3, -0.34, 0.76, 0.88, 0.035, dark(), segments=10)
+    soft_box("stand_foot", -0.45, -0.42, 0.76, -0.15, -0.26, 0.8, dark(), 0.02)
+    # keyboard, mug, lamp, clutter
+    soft_box("keyboard", -0.58, 0.02, 0.76, -0.02, 0.24, 0.8, white(), 0.02)
+    for r in range(3):
+        for c in range(8):
+            box("key", -0.54 + c * 0.065, 0.05 + r * 0.06, 0.8, -0.5 + c * 0.065, 0.09 + r * 0.06, 0.82,
+                accent() if (r + c) % 7 == 0 else metal())
+    mug(0.18, 0.12, 0.76, accent2())
+    pencil_cup(0.34, -0.28, 0.76)
+    book_stack(0.68, 0.18, 0.76, 3, seed=5)
+    papers(-0.78, 0.18, 0.76, 2, seed=2)
+    small_plant(-0.8, -0.3, 0.76, 0.85)
+    # desk lamp
+    cylinder("lamp_base", 0.82, -0.3, 0.76, 0.8, 0.09, dark(), segments=14)
+    beam("lamp_arm", (0.82, -0.3, 0.8), (0.6, -0.18, 1.22), 0.035, dark())
+    cone("lamp_shade", 0.56, -0.16, 1.14, 1.3, 0.13, 0.06, accent(), segments=16)
+    sphere("lamp_bulb", 0.56, -0.16, 1.13, 0.05, glow_warm())
+
+def build_chair():
+    # Office chair facing -y (toward a desk in front of it); app yaws it as needed.
+    soft_box("seat", -0.3, -0.28, 0.42, 0.3, 0.3, 0.56, main(), 0.07)
+    soft_box("back", -0.28, 0.2, 0.56, 0.28, 0.36, 1.18, main(), 0.08)
+    soft_box("headrest", -0.18, 0.22, 1.18, 0.18, 0.34, 1.34, accent(), 0.05)
+    for sx in (-0.36, 0.36):
+        beam("arm_post", (sx, 0.05, 0.5), (sx, 0.05, 0.74), 0.045, dark())
+        soft_box("arm", sx - 0.05, -0.22, 0.74, sx + 0.05, 0.22, 0.8, dark(), 0.025)
+    cylinder("post", 0, 0.02, 0.14, 0.44, 0.045, metal(), segments=12)
+    for i in range(5):
+        a = i * 2 * math.pi / 5 + 0.5
+        ex, ey = 0.34 * math.cos(a), 0.02 + 0.34 * math.sin(a)
+        beam("spoke", (0, 0.02, 0.13), (ex, ey, 0.09), 0.04, dark())
+        sphere("wheel", ex, ey, 0.055, 0.055, dark())
+
+def build_easel():
+    for sx in (-0.42, 0.42):
+        beam("leg", (sx, 0.18, 0), (sx * 0.8, -0.05, 1.55), 0.055, wood_dark())
+    beam("back_leg", (0, -0.42, 0), (0, -0.05, 1.5), 0.055, wood_dark())
+    box("tray", -0.5, 0.08, 0.52, 0.5, 0.2, 0.58, wood())
+    soft_box("canvas", -0.48, -0.02, 0.58, 0.48, 0.05, 1.52, white(), 0.02)
+    # geometric art on the canvas
+    quad("art_tri", [(-0.4, 0.055, 0.7), (0.05, 0.055, 0.7), (-0.18, 0.055, 1.15)], (0, 1, 0), accent2())
+    quad("art_tri2", [(0.02, 0.055, 1.0), (0.42, 0.055, 1.0), (0.42, 0.055, 1.44)], (0, 1, 0), accent())
+    cylinder("art_sun", 0.24, 0.06, 0.68, 0.72, 0.13, book(1), segments=20)
+    for i in range(4):
+        cylinder("paint_pot", -0.36 + i * 0.24, 0.14, 0.58, 0.68, 0.055, book(i), segments=12)
+
+def build_server():
+    soft_box("rack", -0.42, -0.3, 0.04, 0.42, 0.3, 1.78, dark(), 0.04)
+    for i in range(6):
+        h = 0.18 + i * 0.26
+        box("unit", -0.36, 0.28, h, 0.36, 0.32, h + 0.2, metal())
+        for j in range(4):
+            sphere("led", -0.28 + j * 0.13, 0.33, h + 0.1, 0.022, glow_warm() if j else screen())
+        box("vent", 0.08, 0.32, h + 0.04, 0.32, 0.335, h + 0.16, dark())
+    soft_box("top_box", -0.3, -0.2, 1.78, 0.3, 0.2, 1.94, metal(), 0.03)
+    torus("cable", 0.1, 0.55, 0.035, 0.2, 0.032, dark())
+    torus("cable2", -0.25, 0.62, 0.03, 0.14, 0.028, accent())
+
+def build_whiteboard():
+    soft_box("board", -0.95, -0.05, 0.55, 0.95, 0.02, 1.85, white(), 0.02)
+    box("frame_top", -0.98, -0.06, 1.85, 0.98, 0.03, 1.92, metal())
+    box("tray", -0.9, 0.02, 0.5, 0.9, 0.12, 0.55, metal())
+    # diagram: boxes and connecting lines, like the render's flow chart
+    rng = random.Random(11)
+    pts = []
+    for i in range(7):
+        x = -0.78 + (i % 3) * 0.55 + rng.random() * 0.12
+        h = 0.85 + (i // 3) * 0.45 + rng.random() * 0.1
+        pts.append((x, h))
+        box("diagram_box", x - 0.14, 0.025, h - 0.1, x + 0.14, 0.04, h + 0.1, paper())
+        box("diagram_edge", x - 0.15, 0.02, h - 0.11, x + 0.15, 0.026, h + 0.11, dark())
+    for a, b in ((0, 1), (1, 2), (1, 4), (3, 4), (4, 5), (4, 6)):
+        beam("diagram_line", (pts[a][0], 0.045, pts[a][1]), (pts[b][0], 0.045, pts[b][1]), 0.018, dark())
+    stickies = [(-0.82, 1.62), (0.72, 1.58), (0.8, 0.72), (-0.6, 1.7), (-0.82, 1.42), (0.55, 1.72), (0.82, 1.38),
+                (0.6, 0.66), (-0.8, 0.7), (0.05, 1.72), (-0.15, 0.66)]
+    for i, (x, h) in enumerate(stickies):
+        quad("sticky", [(x - 0.09, 0.045, h - 0.09), (x + 0.09, 0.045, h - 0.09), (x + 0.09, 0.045, h + 0.09),
+                        (x - 0.09, 0.045, h + 0.09)], (0, 1, 0), book(i + 1))
+    for sx in (-0.85, 0.85):
+        beam("leg", (sx, 0, 0.55), (sx, 0.22, 0), 0.05, metal())
+        beam("leg_b", (sx, 0, 0.55), (sx, -0.22, 0), 0.05, metal())
+
+def build_chart_board():
+    soft_box("board", -0.95, -0.05, 0.55, 0.95, 0.02, 1.85, material("cork", "#c9a06c", roughness=0.9), 0.02)
+    box("frame", -0.98, -0.06, 1.85, 0.98, 0.03, 1.92, wood_dark())
+    # pinned chart cards with bars
+    for ci, cx in enumerate((-0.55, 0.05, 0.6)):
+        quad("card", [(cx - 0.24, 0.03, 1.05), (cx + 0.24, 0.03, 1.05), (cx + 0.24, 0.03, 1.68), (cx - 0.24, 0.03, 1.68)],
+             (0, 1, 0), paper())
+        for j, bh in enumerate((0.18, 0.32, 0.24, 0.42)):
+            x = cx - 0.17 + j * 0.11
+            quad("bar", [(x, 0.04, 1.14), (x + 0.07, 0.04, 1.14), (x + 0.07, 0.04, 1.14 + bh), (x, 0.04, 1.14 + bh)],
+                 (0, 1, 0), book(ci + j))
+        sphere("pin", cx, 0.05, 1.64, 0.03, accent2())
+    for i in range(6):
+        x = -0.8 + i * 0.32
+        h = 0.72 + (i % 2) * 0.16
+        quad("sticky", [(x - 0.1, 0.035, h - 0.1), (x + 0.1, 0.035, h - 0.1), (x + 0.1, 0.035, h + 0.1),
+                        (x - 0.1, 0.035, h + 0.1)], (0, 1, 0), book(i))
+    for sx in (-0.85, 0.85):
+        beam("leg", (sx, 0, 0.55), (sx, 0.22, 0), 0.05, wood_dark())
+        beam("leg_b", (sx, 0, 0.55), (sx, -0.22, 0), 0.05, wood_dark())
+
+def build_bookshelf():
+    soft_box("case", -0.85, -0.22, 0, 0.85, 0.22, 1.7, wood(), 0.03)
+    rng = random.Random(4)
+    for shelf in range(4):
+        h = 0.14 + shelf * 0.4
+        box("shelf_board", -0.78, 0.2, h + 0.34, 0.78, 0.24, h + 0.38, wood_dark())
+        x = -0.72
+        while x < 0.55:
+            w = 0.07 + rng.random() * 0.05
+            bh = 0.26 + rng.random() * 0.07
+            box("book", x, 0.08, h, x + w, 0.22, h + bh, book(rng.randrange(8)))
+            x += w + 0.015
+        if shelf == 1:
+            small_plant(0.62, 0.14, h, 0.9)
+        if shelf == 3:
+            book_stack(0.58, 0.14, h, 2, seed=8)
+
+
+def build_stool():
+    soft_box("seat", -0.27, -0.27, 0.4, 0.27, 0.27, 0.54, accent(), 0.07)
+    soft_box("back", -0.25, 0.18, 0.54, 0.25, 0.3, 0.95, accent(), 0.07)
+    for sx in (-0.2, 0.2):
+        for sy in (-0.2, 0.2):
+            cylinder("leg", sx, sy, 0, 0.42, 0.032, wood_dark(), segments=10)
+
+def build_plant_large():
+    cone("pot", 0, 0, 0, 0.42, 0.24, 0.3, terracotta(), segments=18)
+    cylinder("soil", 0, 0, 0.4, 0.44, 0.27, material("soil", "#3a2a1e", roughness=1), segments=18)
+    rng = random.Random(9)
+    for i in range(9):
+        a = i * 2 * math.pi / 9 + rng.random() * 0.4
+        top = 0.95 + rng.random() * 0.55
+        ex, ey = 0.42 * math.cos(a), 0.42 * math.sin(a)
+        beam("stem", (0, 0, 0.42), (ex, ey, top), 0.03, leaf_dark())
+        ellipsoid("leaf", ex * 1.25, ey * 1.25, top + 0.12, 0.16, 0.3, 0.05,
+                  leaf() if i % 2 else leaf_dark(), yaw=-a, pitch=0.85)
+    ellipsoid("leaf_top", 0, 0, 1.62, 0.17, 0.32, 0.05, leaf(), yaw=0.6, pitch=0.5)
+
+def build_pendant():
+    # Hangs from h=2.5 (wall top) down; origin on the ground under it.
+    cylinder("cord", 0, 0, 2.14, 2.5, 0.014, dark(), segments=8)
+    cone("shade", 0, 0, 1.92, 2.16, 0.24, 0.07, accent(), segments=22)
+    sphere("bulb", 0, 0, 1.9, 0.075, glow_warm())
+
+def build_art_frame():
+    soft_box("frame", -0.42, -0.035, 0, 0.42, 0.035, 1.05, wood_dark(), 0.02)
+    quad("canvas", [(-0.36, 0.04, 0.06), (0.36, 0.04, 0.06), (0.36, 0.04, 0.99), (-0.36, 0.04, 0.99)], (0, 1, 0), paper())
+    quad("shape_a", [(-0.36, 0.05, 0.06), (0.1, 0.05, 0.06), (-0.36, 0.05, 0.62)], (0, 1, 0), accent2())
+    quad("shape_b", [(0.36, 0.05, 0.45), (0.36, 0.05, 0.99), (-0.08, 0.05, 0.99)], (0, 1, 0), accent())
+    cylinder("shape_c", 0.12, 0.055, 0.3, 0.34, 0.16, book(3), segments=22)
+
+def build_coffee_counter():
+    soft_box("counter", -0.6, -0.3, 0.0, 0.6, 0.3, 0.82, white(), 0.04)
+    soft_box("counter_top", -0.66, -0.36, 0.82, 0.66, 0.36, 0.9, wood(), 0.03)
+    box("stripe", -0.6, 0.3, 0.55, 0.6, 0.315, 0.68, accent())
+    # espresso machine
+    soft_box("machine", -0.42, -0.24, 0.9, 0.05, 0.16, 1.32, dark(), 0.04)
+    box("machine_face", -0.36, 0.16, 1.08, -0.02, 0.19, 1.26, metal())
+    sphere("machine_light", -0.19, 0.2, 1.2, 0.03, glow_warm())
+    cylinder("spout", -0.19, 0.14, 0.98, 1.08, 0.03, metal(), segments=10)
+    mug(-0.19, 0.14, 0.9, accent2())
+    # cups, beans jar, pastry dome
+    for i in range(3):
+        cylinder("cup_stack", 0.28, -0.18 + i * 0.001, 0.9 + i * 0.07, 0.97 + i * 0.07, 0.055, white(), segments=12)
+    cylinder("jar", 0.48, 0.12, 0.9, 1.12, 0.09, material("beans", "#5a3a22", roughness=0.5), segments=14)
+    cylinder("jar_lid", 0.48, 0.12, 1.12, 1.16, 0.095, wood_dark(), segments=14)
+    sphere("dome", 0.3, 0.18, 0.92, 0.14, material("glass", "#cfe8ef", roughness=0.15, alpha=0.45), squash=0.75)
+    torus("pastry", 0.3, 0.18, 0.93, 0.07, 0.035, material("pastry", "#d9a05b", roughness=0.8))
+
+def build_water_cooler():
+    soft_box("body", -0.22, -0.22, 0, 0.22, 0.22, 0.95, white(), 0.05)
+    box("stripe", -0.22, 0.22, 0.6, 0.22, 0.235, 0.72, accent())
+    cylinder("bottle", 0, 0, 0.95, 1.42, 0.17, material("water", "#7ec8e3", roughness=0.2, alpha=0.75), segments=18)
+    cone("bottle_neck", 0, 0, 0.88, 0.98, 0.07, 0.15, material("water", "#7ec8e3", roughness=0.2, alpha=0.75), segments=14)
+    for sx, mat in ((-0.09, accent2()), (0.09, accent())):
+        cylinder("tap", sx, 0.24, 0.78, 0.86, 0.035, mat, segments=10)
+    box("drip_tray", -0.16, 0.2, 0.42, 0.16, 0.3, 0.47, metal())
+
+def build_floor_lamp():
+    cylinder("base", 0, 0, 0, 0.05, 0.2, dark(), segments=18)
+    cylinder("pole", 0, 0, 0.05, 1.5, 0.028, metal(), segments=10)
+    cone("shade", 0, 0, 1.42, 1.78, 0.27, 0.19, accent(), segments=22)
+    sphere("bulb", 0, 0, 1.48, 0.09, glow_warm())
+
+def build_side_table():
+    cylinder("top", 0, 0, 0.52, 0.58, 0.34, wood(), segments=22)
+    cylinder("post", 0, 0, 0.06, 0.52, 0.04, wood_dark(), segments=10)
+    cylinder("foot", 0, 0, 0, 0.06, 0.24, wood_dark(), segments=18)
+    book_stack(0.05, 0, 0.58, 2, seed=12)
+    mug(-0.16, 0.12, 0.58, accent())
+
+
+def build_fruit_bowl():
+    cone("bowl", 0, 0, 0, 0.14, 0.12, 0.26, accent2(), segments=20)
+    for i, (x, y) in enumerate(((-0.1, 0), (0.1, 0.02), (0, -0.11), (0.02, 0.12), (0, 0))):
+        sphere("fruit", x, y, 0.17 + (0.07 if i == 4 else 0), 0.085, book(i + 1))
+
+
+PROPS = {
+    "sofa": build_sofa,
+    "coffee-table": build_coffee_table,
+    "rug": build_rug,
+    "desk": build_desk,
+    "chair": build_chair,
+    "easel": build_easel,
+    "server": build_server,
+    "whiteboard": build_whiteboard,
+    "chart-board": build_chart_board,
+    "bookshelf": build_bookshelf,
+    "stool": build_stool,
+    "plant-large": build_plant_large,
+    "pendant": build_pendant,
+    "art-frame": build_art_frame,
+    "coffee-counter": build_coffee_counter,
+    "water-cooler": build_water_cooler,
+    "floor-lamp": build_floor_lamp,
+    "side-table": build_side_table,
+    "fruit-bowl": build_fruit_bowl,
+}
+
+
+
+# --- detail pass: extra props ---
+
+
+def build_clock():
+    # Wall clock facing +y, origin at its centre base (place with a lift).
+    ellipsoid("rim", 0, 0, 0.36, 0.36, 0.045, 0.36, wood_dark())
+    ellipsoid("face", 0, 0.03, 0.36, 0.31, 0.04, 0.31, white())
+    for i in range(12):
+        a = i * math.pi / 6
+        box("tick", 0.25 * math.cos(a) - 0.016, 0.06, 0.36 + 0.25 * math.sin(a) - 0.016,
+            0.25 * math.cos(a) + 0.016, 0.08, 0.36 + 0.25 * math.sin(a) + 0.016, dark())
+    beam("hour_hand", (0, 0.085, 0.36), (0.14, 0.085, 0.47), 0.035, dark())
+    beam("minute_hand", (0, 0.09, 0.36), (-0.06, 0.09, 0.58), 0.025, accent2())
+    sphere("pin", 0, 0.09, 0.36, 0.035, accent())
+
+
+
+def build_fridge():
+    soft_box("body", -0.42, -0.34, 0.05, 0.42, 0.34, 1.72, accent(), 0.06)
+    box("door_split", -0.42, 0.34, 1.18, 0.42, 0.355, 1.21, dark())
+    cylinder("handle_top", 0.32, 0.38, 1.28, 1.58, 0.025, metal(), segments=10)
+    cylinder("handle_bottom", 0.32, 0.38, 0.78, 1.1, 0.025, metal(), segments=10)
+    for i, (x, h) in enumerate(((-0.24, 1.42), (-0.05, 1.5), (-0.18, 1.28), (0.08, 1.34))):
+        quad("magnet_note", [(x - 0.07, 0.36, h - 0.09), (x + 0.07, 0.36, h - 0.09),
+                             (x + 0.07, 0.36, h + 0.09), (x - 0.07, 0.36, h + 0.09)], (0, 1, 0), book(i + 2))
+        sphere("magnet", x, 0.37, h + 0.07, 0.025, accent2())
+    for sx in (-0.32, 0.32):
+        cylinder("foot", sx, 0.22, 0, 0.06, 0.045, dark(), segments=10)
+
+def build_ottoman():
+    soft_box("cushion", -0.42, -0.32, 0.16, 0.42, 0.32, 0.46, accent2(), 0.1)
+    soft_box("base", -0.38, -0.28, 0.06, 0.38, 0.28, 0.18, main(), 0.05)
+    for sx in (-0.3, 0.3):
+        for sy in (-0.2, 0.2):
+            cylinder("leg", sx, sy, 0, 0.08, 0.035, wood_dark(), segments=10)
+    book_stack(0.1, 0, 0.46, 2, seed=33)
+
+
+def build_neon_sign():
+    # A glowing bolt in a ring on the back wall, facing +y. Origin at base centre.
+    neon = material("neon", "#ff5da2", emission="#ff5da2", strength=3.2)
+    cyan = material("neon_cyan", "#38e1ff", emission="#38e1ff", strength=3.2)
+    for i in range(24):
+        a0, a1 = i * 2 * math.pi / 24, (i + 1) * 2 * math.pi / 24
+        beam("ring", (0.48 * math.cos(a0), 0, 0.55 + 0.48 * math.sin(a0)),
+             (0.48 * math.cos(a1), 0, 0.55 + 0.48 * math.sin(a1)), 0.04, neon)
+    pts = [(0.08, 0.92), (-0.14, 0.52), (0.02, 0.52), (-0.1, 0.16), (0.2, 0.6), (0.04, 0.6)]
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        beam("bolt", (a[0], 0.02, a[1]), (b[0], 0.02, b[1]), 0.045, cyan)
+
+def build_snack_shelf():
+    soft_box("case", -0.55, -0.2, 0, 0.55, 0.2, 1.25, wood(), 0.03)
+    rng = random.Random(41)
+    for shelf in range(3):
+        h = 0.12 + shelf * 0.38
+        box("board", -0.48, 0.18, h + 0.3, 0.48, 0.22, h + 0.34, wood_dark())
+        x = -0.42
+        while x < 0.32:
+            w = 0.1 + rng.random() * 0.06
+            soft_box("snack", x, 0.02, h, x + w, 0.18, h + 0.24 + rng.random() * 0.05, book(rng.randrange(8)), width=0.015)
+            x += w + 0.03
+
+
+PROPS.update({
+    "clock": build_clock,
+    "fridge": build_fridge,
+    "ottoman": build_ottoman,
+    "neon-sign": build_neon_sign,
+    "snack-shelf": build_snack_shelf,
+})
+
+# --- hotel lobby props ---
+
+def brass(): return material("brass", "#b08d3e", roughness=0.3, metallic=0.85)
+def marble(): return material("marble", "#ece5d8", roughness=0.25)
+
+def build_reception():
+    """Grand hotel reception desk: marble top, panelled front, brass trim, bell, key board behind is separate."""
+    soft_box("body", -1.7, -0.4, 0.08, 1.7, 0.4, 0.95, wood_dark(), 0.03)
+    soft_box("top", -1.85, -0.52, 0.95, 1.85, 0.52, 1.06, marble(), 0.03)
+    box("kick", -1.6, 0.38, 0, 1.6, 0.44, 0.1, brass())
+    for i in range(5):
+        x = -1.36 + i * 0.68
+        box("panel", x - 0.26, 0.4, 0.22, x + 0.26, 0.44, 0.82, main())
+        box("panel_trim", x - 0.29, 0.395, 0.19, x + 0.29, 0.405, 0.85, brass())
+    # desk bell + ledger + small lamp + flower vase
+    cone("bell", 0.9, 0.15, 1.06, 1.16, 0.09, 0.03, brass())
+    sphere("bell_top", 0.9, 0.15, 1.18, 0.025, brass())
+    book_stack(-0.9, 0.1, 1.06, 2, seed=7)
+    papers(0.1, 0.15, 1.06, 2, seed=3)
+    cone("vase", -1.45, -0.1, 1.06, 1.3, 0.07, 0.045, accent2())
+    for dx, dy, c in ((-0.06, 0, 0), (0.06, 0.03, 1), (0, -0.06, 3)):
+        sphere("flower", -1.45 + dx, -0.1 + dy, 1.42, 0.07, book(c))
+    cylinder("lamp_stem", 1.5, -0.15, 1.06, 1.38, 0.02, brass())
+    cone("lamp_shade", 1.5, -0.15, 1.34, 1.52, 0.14, 0.09, accent())
+    sphere("lamp_bulb", 1.5, -0.15, 1.36, 0.045, glow_warm())
+
+def build_key_board():
+    soft_box("board", -1.1, -0.06, 0, 1.1, 0.06, 1.15, wood_dark(), 0.03)
+    box("inner", -1.0, 0.05, 0.1, 1.0, 0.07, 1.05, main())
+    for r in range(4):
+        for c in range(8):
+            x = -0.84 + c * 0.24; h = 0.22 + r * 0.22
+            sphere("hook", x, 0.1, h + 0.12, 0.018, brass())
+            if (r * 8 + c) % 3 != 0:
+                box("keytag", x - 0.045, 0.08, h - 0.04, x + 0.045, 0.11, h + 0.1, accent() if (r + c) % 2 else accent2())
+
+def build_chandelier():
+    cylinder("rod", 0, 0, 2.15, 2.6, 0.025, brass())
+    sphere("hub", 0, 0, 2.12, 0.09, brass())
+    for ring_r, ring_h, n in ((0.55, 1.95, 8), (0.34, 2.18, 6)):
+        torus("ring", 0, 0, ring_h, ring_r, 0.025, brass())
+        for i in range(n):
+            a = i / n * math.tau
+            x, y = math.cos(a) * ring_r, math.sin(a) * ring_r
+            cylinder("candle", x, y, ring_h, ring_h + 0.14, 0.022, white())
+            sphere("flame", x, y, ring_h + 0.19, 0.035, glow_warm())
+            cone("crystal", x * 0.92, y * 0.92, ring_h - 0.16, ring_h - 0.03, 0.008, 0.03, marble())
+
+def build_luggage_cart():
+    box("deck", -0.55, -0.3, 0.16, 0.55, 0.3, 0.24, accent())
+    for sx in (-0.5, 0.5):
+        for sy in (-0.26, 0.26):
+            cylinder("post", sx, sy, 0.24, 1.45, 0.03, brass())
+            sphere("wheel", sx, sy, 0.09, 0.09, dark())
+    beam("top_l", (-0.5, -0.26, 1.45), (-0.5, 0.26, 1.45), 0.03, brass())
+    beam("top_r", (0.5, -0.26, 1.45), (0.5, 0.26, 1.45), 0.03, brass())
+    beam("top_c", (-0.5, 0, 1.58), (0.5, 0, 1.58), 0.03, brass())
+    sphere("finial", 0, 0, 1.64, 0.05, brass())
+    # suitcases stacked
+    soft_box("case1", -0.42, -0.22, 0.24, 0.3, 0.22, 0.62, accent2(), 0.04)
+    box("strap", -0.1, -0.23, 0.24, -0.02, 0.23, 0.63, wood_dark())
+    soft_box("case2", -0.3, -0.18, 0.62, 0.38, 0.18, 0.94, book(3), 0.04)
+    box("strap2", 0.0, -0.19, 0.62, 0.08, 0.19, 0.95, wood_dark())
+
+def build_suitcase():
+    soft_box("case", -0.3, -0.11, 0, 0.3, 0.11, 0.72, accent(), 0.05)
+    box("stripe", -0.31, -0.05, 0.3, 0.31, 0.05, 0.42, accent2())
+    beam("handle", (-0.12, 0, 0.72), (-0.12, 0, 0.84), 0.025, dark())
+    beam("handle2", (0.12, 0, 0.72), (0.12, 0, 0.84), 0.025, dark())
+    beam("grip", (-0.12, 0, 0.84), (0.12, 0, 0.84), 0.03, dark())
+    for sx in (-0.2, 0.2):
+        sphere("wheel", sx, 0, 0.04, 0.045, dark())
+
+def build_stanchion():
+    cylinder("base", 0, 0, 0, 0.05, 0.17, brass())
+    cylinder("post", 0, 0, 0.05, 0.82, 0.03, brass())
+    sphere("ball", 0, 0, 0.88, 0.055, brass())
+
+def build_rope():
+    """Velvet rope sagging between two stanchions 1.6 apart (place stanchions at ends)."""
+    pts = []
+    for i in range(9):
+        t = i / 8
+        pts.append((-0.8 + t * 1.6, 0, 0.82 - math.sin(t * math.pi) * 0.22))
+    for a, b in zip(pts, pts[1:]):
+        beam("rope", a, b, 0.035, accent())
+
+def build_armchair():
+    soft_box("seat", -0.42, -0.38, 0.28, 0.42, 0.4, 0.52, main(), 0.09)
+    soft_box("back", -0.42, 0.22, 0.45, 0.42, 0.44, 1.05, main(), 0.09)
+    soft_box("arm_l", -0.52, -0.38, 0.45, -0.34, 0.4, 0.78, main(), 0.07)
+    soft_box("arm_r", 0.34, -0.38, 0.45, 0.52, 0.4, 0.78, main(), 0.07)
+    soft_box("cushion", -0.3, -0.34, 0.5, 0.3, 0.24, 0.62, accent(), 0.06)
+    soft_box("pillow", -0.2, 0.08, 0.6, 0.2, 0.26, 0.92, accent2(), 0.07)
+    for sx in (-0.36, 0.36):
+        for sy in (-0.3, 0.32):
+            cylinder("leg", sx, sy, 0, 0.3, 0.035, wood_dark())
+
+PROPS.update({
+    "reception": build_reception,
+    "key-board": build_key_board,
+    "chandelier": build_chandelier,
+    "luggage-cart": build_luggage_cart,
+    "suitcase": build_suitcase,
+    "stanchion": build_stanchion,
+    "rope": build_rope,
+    "armchair": build_armchair,
+})
+
+def build_big_tv():
+    """Massive wall TV showing a movie: glowing screen with a little film scene, soundbar below."""
+    soft_box("frame", -1.7, -0.07, 0, 1.7, 0.07, 1.9, dark(), 0.03)
+    box("screen", -1.58, 0.06, 0.12, 1.58, 0.09, 1.78, material("movie_sky", "#1d3557", emission="#2a5a8a", strength=0.9, roughness=0.3))
+    # film scene: moon, mountains, city lights, hero silhouette
+    sphere("moon", 1.05, 0.11, 1.45, 0.17, material("movie_moon", "#f4e8c8", emission="#ffe9b0", strength=1.4))
+    for x, w, h, c in ((-1.2, 1.1, 0.75, "#274060"), (-0.35, 1.2, 0.95, "#1e3350"), (0.55, 1.15, 0.7, "#274060")):
+        cone("mountain", x, 0.1, 0.12, 0.12 + h, w / 2, 0.02, material(f"movie_m{c}", c, emission=c, strength=0.35), segments=4)
+    for i in range(14):
+        x = -1.45 + i * 0.22
+        box("city_light", x, 0.1, 0.2 + (i % 3) * 0.09, x + 0.07, 0.12, 0.3 + (i % 3) * 0.09,
+            material("movie_light", "#ffd166", emission="#ffb86b", strength=1.6))
+    box("subtitle", -0.55, 0.1, 0.16, 0.55, 0.12, 0.24, material("movie_sub", "#ffffff", emission="#ffffff", strength=0.8))
+    soft_box("soundbar", -1.1, 0.02, -0.22, 1.1, 0.16, -0.08, dark(), 0.04)
+    for i in range(7):
+        sphere("speaker_dot", -0.9 + i * 0.3, 0.17, -0.15, 0.035, metal())
+    sphere("led", 1.58, 0.09, 0.05, 0.02, material("movie_led", "#ff5a5a", emission="#ff5a5a", strength=2.0))
+
+PROPS.update({"big-tv": build_big_tv})
+
+# --- redesigned floors (docs/superpowers/specs/2026-12-13-floors-redesign-design.md) ---
+# Sizes are in tiles; each origin is the centre of the footprint on the ground, front +y.
+
+def build_low_shelf():
+    """Waist-high spine shelf, 0.45 deep, 3.6 long (runs along app y), open cubbies with books and plants."""
+    soft_box("body", -0.225, -1.8, 0, 0.225, 1.8, 0.9, main(), 0.03)
+    soft_box("top", -0.25, -1.82, 0.9, 0.25, 1.82, 0.95, wood(), 0.02)
+    for i in range(4):
+        y0 = -1.7 + i * 0.86
+        box("cubby", -0.2, y0, 0.12, 0.23, y0 + 0.78, 0.82, wood_dark())
+        book_stack(0.0, y0 + 0.25, 0.12, 4, seed=i)
+        if i % 2 == 0:
+            small_plant(0.0, y0 + 0.55, 0.95, 0.9)
+        else:
+            mug(0.0, y0 + 0.5, 0.95, accent())
+
+def build_round_rug():
+    """Round rug, radius 2.35, with a border ring and an inner ring."""
+    cylinder("border", 0, 0, 0, 0.025, 2.35, rug_border(), segments=48)
+    cylinder("field", 0, 0, 0.012, 0.037, 2.12, rug(), segments=48)
+    torus("ring", 0, 0, 0.04, 1.55, 0.05, rug_border())
+    cylinder("centre", 0, 0, 0.024, 0.05, 0.6, accent(), segments=32)
+
+def build_island():
+    """Pantry island 3.0 x 0.9 x 1.0, stone top, coffee machine and fruit bowl."""
+    soft_box("body", -1.45, -0.42, 0, 1.45, 0.42, 0.92, main(), 0.04)
+    soft_box("top", -1.5, -0.45, 0.92, 1.5, 0.45, 1.0, white(), 0.02)
+    for i in range(3):
+        x = -0.95 + i * 0.95
+        box("door", x - 0.4, 0.42, 0.1, x + 0.4, 0.44, 0.84, accent2())
+        cylinder("handle", x, 0.46, 0.7, 0.72, 0.02, metal(), segments=8)
+    soft_box("machine", -1.25, -0.25, 1.0, -0.8, 0.15, 1.42, dark(), 0.04)
+    box("machine_face", -1.18, 0.15, 1.1, -0.87, 0.16, 1.32, metal())
+    mug(-0.95, 0.25, 1.0, accent())
+    cylinder("bowl", 0.75, 0.0, 1.0, 1.08, 0.2, wood(), segments=16)
+    for i, (dx, dy) in enumerate(((-0.08, 0), (0.08, 0.04), (0, -0.08))):
+        sphere("fruit", 0.75 + dx, dy, 1.13, 0.07, book(i))
+
+def build_tv_unit():
+    """Low 3.0 cabinet with the big TV standing on it, facing +y."""
+    soft_box("cabinet", -1.5, -0.3, 0, 1.5, 0.3, 0.45, wood_dark(), 0.03)
+    for i in range(3):
+        x = -1.0 + i * 1.0
+        box("front", x - 0.45, 0.3, 0.06, x + 0.45, 0.32, 0.4, main())
+    soft_box("tv_frame", -1.4, -0.08, 0.6, 1.4, 0.0, 2.1, dark(), 0.03)
+    box("tv_screen", -1.32, 0.0, 0.68, 1.32, 0.02, 2.02,
+        material("tv_glow", "#1d3557", emission="#2a5a8a", strength=0.9, roughness=0.3))
+    sphere("moon", 0.8, 0.03, 1.7, 0.15, material("movie_moon", "#f4e8c8", emission="#ffe9b0", strength=1.4))
+    cylinder("stand", 0, -0.04, 0.45, 0.6, 0.06, dark(), segments=10)
+    small_plant(1.3, 0.0, 0.45, 0.8)
+
+def build_arcade_cabinet():
+    """Upright arcade cabinet, 0.8 x 0.9, screen and controls facing +y."""
+    soft_box("body", -0.38, -0.42, 0, 0.38, 0.3, 1.8, main(), 0.04)
+    box("side_art_l", -0.4, -0.4, 0.3, -0.38, 0.28, 1.6, accent())
+    box("side_art_r", 0.38, -0.4, 0.3, 0.4, 0.28, 1.6, accent())
+    soft_box("panel", -0.36, 0.1, 0.95, 0.36, 0.45, 1.05, dark(), 0.02)
+    box("screen", -0.3, 0.29, 1.15, 0.3, 0.31, 1.6, material("arcade_glow", "#14213d", emission="#7dd3fc", strength=1.1))
+    box("marquee", -0.34, 0.25, 1.65, 0.34, 0.31, 1.78, material("arcade_marquee", "#f472b6", emission="#f472b6", strength=1.3))
+    cylinder("stick", -0.15, 0.3, 1.05, 1.15, 0.015, metal(), segments=8)
+    sphere("stick_ball", -0.15, 0.3, 1.16, 0.035, accent2())
+    for i in range(3):
+        cylinder("button", 0.05 + i * 0.09, 0.3, 1.05, 1.07, 0.025, book(i), segments=10)
+
+def build_pinball_table():
+    """Pinball machine, 0.7 x 1.8, backbox at the far (-y) end, player side +y."""
+    soft_box("cabinet", -0.33, -0.85, 0.65, 0.33, 0.85, 0.95, main(), 0.03)
+    box("glass", -0.3, -0.82, 0.95, 0.3, 0.82, 0.96, material("pinball_field", "#1e293b", emission="#38bdf8", strength=0.5))
+    for sx in (-0.28, 0.28):
+        for sy in (-0.8, 0.8):
+            cylinder("leg", sx, sy, 0, 0.65, 0.03, metal(), segments=8)
+    soft_box("backbox", -0.33, -0.9, 0.95, 0.33, -0.72, 1.7, dark(), 0.03)
+    box("backglass", -0.29, -0.72, 1.05, 0.29, -0.71, 1.62, material("pinball_back", "#f59e0b", emission="#fbbf24", strength=1.2))
+    for i, (x, y) in enumerate(((-0.12, -0.3), (0.12, -0.25), (0.0, 0.0))):
+        cylinder("bumper", x, y, 0.96, 1.02, 0.06, book(i), segments=12)
+
+def build_planter_box():
+    """Long planter 1.6 x 0.6 with shrubs."""
+    soft_box("box", -0.8, -0.3, 0, 0.8, 0.3, 0.5, wood_dark(), 0.03)
+    box("soil", -0.74, -0.24, 0.45, 0.74, 0.24, 0.5, material("soil", "#3b2a1e", roughness=1.0))
+    for i in range(4):
+        x = -0.57 + i * 0.38
+        ellipsoid("shrub", x, 0, 0.72, 0.24, 0.22, 0.26, leaf() if i % 2 else leaf_dark())
+
+def build_credenza():
+    """Low cabinet 2.3 x 0.6 under the projects board."""
+    soft_box("body", -1.15, -0.3, 0.1, 1.15, 0.3, 0.8, wood(), 0.03)
+    for i in range(3):
+        x = -0.76 + i * 0.76
+        box("door", x - 0.35, 0.3, 0.16, x + 0.35, 0.32, 0.74, main())
+        cylinder("knob", x + 0.25, 0.33, 0.44, 0.46, 0.02, brass(), segments=8)
+    for sx in (-1.05, 1.05):
+        for sy in (-0.22, 0.22):
+            cylinder("leg", sx, sy, 0, 0.1, 0.03, wood_dark(), segments=8)
+    book_stack(-0.8, 0, 0.8, 3, seed=9)
+    small_plant(0.85, 0, 0.8, 0.9)
+
+def build_standing_table():
+    """Standing table 1.9 x 0.9 x 1.05."""
+    soft_box("top", -0.95, -0.45, 1.0, 0.95, 0.45, 1.05, wood(), 0.02)
+    for sx in (-0.8, 0.8):
+        box("leg", sx - 0.05, -0.35, 0, sx + 0.05, 0.35, 1.0, dark())
+    papers(-0.4, 0.0, 1.05, 3, seed=4)
+    mug(0.5, 0.1, 1.05, accent())
+
+def build_side_cabinet():
+    """Small cabinet beside the lift, 0.4 x 0.5."""
+    soft_box("body", -0.2, -0.25, 0, 0.2, 0.25, 0.75, main(), 0.03)
+    box("door", -0.17, 0.25, 0.06, 0.17, 0.27, 0.7, wood())
+    small_plant(0, 0, 0.75, 0.8)
+
+def build_team_table():
+    """Team table 2.6 x 1.2 in the round bay."""
+    soft_box("top", -1.3, -0.6, 0.7, 1.3, 0.6, 0.78, wood(), 0.04)
+    for sx in (-1.1, 1.1):
+        box("leg", sx - 0.06, -0.45, 0, sx + 0.06, 0.45, 0.7, dark())
+    papers(-0.5, 0.1, 0.78, 3, seed=6)
+    book_stack(0.6, -0.15, 0.78, 2, seed=2)
+    mug(0.15, 0.25, 0.78, accent())
+
+def build_window_wide():
+    """Wide dusk window, 2.8 x 1.5, its sill at h 0, the pane facing +y (into the room)."""
+    soft_box("frame", -1.4, -0.06, 0, 1.4, 0.04, 1.5, dark(), 0.02)
+    dusk = [("#f4a261", "#f4a261"), ("#e76f51", "#e9846b"), ("#7b5ea7", "#8f6fc0"), ("#2b3a67", "#3d5a99")]
+    for i, (c, e) in enumerate(dusk):
+        h0 = 0.08 + i * 0.335
+        box("pane", -1.32, 0.04, h0, 1.32, 0.05, h0 + 0.335, material(f"dusk_{i}", c, emission=e, strength=0.6, roughness=0.2))
+    for x in (-0.44, 0.44):
+        box("mullion", x - 0.03, 0.04, 0.08, x + 0.03, 0.07, 1.42, dark())
+    box("sill", -1.45, 0.0, -0.04, 1.45, 0.16, 0.02, wood())
+
+def build_feature_wall():
+    """Feature wall panel 4.8 x 2.0, facing +y, with rug_border trim."""
+    soft_box("panel", -2.4, -0.05, 0, 2.4, 0.04, 2.0, main(), 0.02)
+    box("trim_top", -2.42, 0.03, 1.94, 2.42, 0.07, 2.02, rug_border())
+    box("trim_bottom", -2.42, 0.03, -0.02, 2.42, 0.07, 0.06, rug_border())
+    for x in (-1.6, -0.8, 0, 0.8, 1.6):
+        box("slat", x - 0.04, 0.04, 0.1, x + 0.04, 0.07, 1.9, accent())
+
+def build_project_board():
+    """Projects board 2.3 wide, 1.0 high, facing +y, with coloured cards."""
+    soft_box("board", -1.15, -0.04, 0, 1.15, 0.03, 1.0, white(), 0.02)
+    box("frame", -1.18, -0.05, -0.03, 1.18, 0.0, 1.03, wood_dark())
+    for col in range(4):
+        x = -0.85 + col * 0.57
+        box("lane", x - 0.25, 0.03, 0.86, x + 0.25, 0.04, 0.93, accent())
+        for row in range(3 - col % 2):
+            h = 0.68 - row * 0.22
+            box("card", x - 0.2, 0.035, h - 0.08, x + 0.2, 0.05, h + 0.08, book(col * 3 + row))
+
+PROPS.update({
+    "low-shelf": build_low_shelf,
+    "round-rug": build_round_rug,
+    "island": build_island,
+    "tv-unit": build_tv_unit,
+    "arcade-cabinet": build_arcade_cabinet,
+    "pinball-table": build_pinball_table,
+    "planter-box": build_planter_box,
+    "credenza": build_credenza,
+    "standing-table": build_standing_table,
+    "side-cabinet": build_side_cabinet,
+    "team-table": build_team_table,
+    "window-wide": build_window_wide,
+    "feature-wall": build_feature_wall,
+    "project-board": build_project_board,
+})
+
+def main_build():
+    out = out_dir()
+    only = os.environ.get("INTERIOR_ONLY", "")
+    for name, build in PROPS.items():
+        if only and name not in only.split(","):
+            continue
+        reset()
+        build()
+        export(os.path.join(out, f"interior-{name}.glb"))
+
+if __name__ == "__main__":
+    main_build()

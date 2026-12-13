@@ -1,7 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { INTERIOR, type InteriorName } from '../src/office/art';
 import { boundsOf, dracoAttributes, folderBytes, type GltfJson, materialNames, meshBoundsByNode, pngSize, readGlb, triangles } from './glb';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -127,5 +128,46 @@ describe('every model', () => {
       expect(n.scale ?? [1, 1, 1], n.name).toEqual([1, 1, 1]);
       expect(n.matrix, n.name).toBeUndefined();
     }
+  });
+});
+
+describe('the interior prop kit', () => {
+  const file = (name: InteriorName): string => join(WEB, 'public', INTERIOR[name].replace(/^\//, ''));
+  const NAMES = Object.keys(INTERIOR) as InteriorName[];
+  /** Pieces that hang on a wall or from the ceiling, or rest on another piece. */
+  const HUNG: InteriorName[] = ['pendant', 'chandelier', 'clock', 'neon-sign', 'art-frame', 'key-board', 'big-tv',
+    'window-wide', 'feature-wall', 'project-board', 'fruit-bowl', 'rope'];
+
+  it('lists the kit the redesigned floors use', () => {
+    expect(NAMES).toEqual(expect.arrayContaining(['low-shelf', 'round-rug', 'island', 'tv-unit', 'arcade-cabinet', 'pinball-table',
+      'planter-box', 'credenza', 'standing-table', 'side-cabinet', 'team-table', 'window-wide', 'feature-wall', 'project-board']));
+    for (const gone of ['meeting-table', 'toolbox', 'wall-panel', 'wall-shelf', 'hanging-plant', 'desk-mat']) expect(NAMES).not.toContain(gone);
+    for (const n of NAMES) expect(INTERIOR[n]).toBe(`/assets/office-look/interior-${n}.glb`);
+  });
+
+  it.each(NAMES)('interior-%s.glb exists and is under 120 KB', (n) => {
+    expect(statSync(file(n)).size).toBeLessThan(120 * 1024);
+  });
+
+  it.each(NAMES.filter((n) => !HUNG.includes(n)))('interior-%s.glb stands on the floor', (n) => {
+    expect(Math.abs(boundsOf(readGlb(file(n))).min[1])).toBeLessThan(0.02);
+  });
+
+  it.each([
+    ['sofa', ['main', 'accent']],
+    ['chair', ['main']],
+    ['desk', ['main', 'accent2']],
+    ['island', ['main', 'accent2']],
+    ['rug', ['rug', 'rug_border']],
+    ['round-rug', ['rug', 'rug_border']],
+    ['feature-wall', ['rug_border']],
+  ] as Array<[InteriorName, string[]]>)('interior-%s.glb carries its tinted materials', (n, mats) => {
+    expect(materialNames(readGlb(file(n)))).toEqual(expect.arrayContaining(mats));
+  });
+
+  it('draws the desk monitor dark (the app lights an owned one)', () => {
+    const names = materialNames(readGlb(file('desk')));
+    expect(names).toContain('screen_off');
+    expect(names).not.toContain('screen');
   });
 });
