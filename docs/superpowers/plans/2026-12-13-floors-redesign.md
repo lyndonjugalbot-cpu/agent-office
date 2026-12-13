@@ -23,7 +23,7 @@
 - **`meeting` feature (spec Ruling 1):** drawn as a whiteboard with sticky notes.
 - **Public repo:** commit no personal names, emails, local paths or keys. Never commit `art/blender/merge_clips.py`, the `protagonist-*` or `kenney-*` files from the snapshot.
 - **Owner-only commands:** never run `pnpm test:smoke`, `pnpm spike` or `pnpm claude-login` / `claude-logout`.
-- **E2E lock:** browser tests run under the shared lock `/Volumes/ORICO/agent-office/.superpowers/e2e.lock` (mkdir to take, rmdir to release) on fixed ports 7420/7421. Stop the dev server first if it holds those ports, and only if this session started it.
+- **E2E lock:** browser tests run under the shared lock `.superpowers/e2e.lock` in the main checkout (mkdir to take, rmdir to release) on fixed ports 7420/7421. Stop the dev server first if it holds those ports, and only if this session started it.
 - **Commits:** small, with messages like `feat: ...` and the trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
@@ -54,11 +54,11 @@
 
 ### Task 0: Workspace (controller, no subagent)
 
-- [ ] **Step 1:** In `/Volumes/ORICO/agent-office`, check that `git status` shows only the known Muse changes. Then:
+- [ ] **Step 1:** In the main checkout, check that `git status` shows only the known earlier changes. Then:
   - run `git switch -c wip/department-themes-snapshot`, `git add -A` and `git commit -m "wip: snapshot of the department themes work"`;
   - never push this branch;
   - confirm with `git status` that the main checkout is clean.
-- [ ] **Step 2:** Run `git worktree add -b feature/floors-redesign /Volumes/ORICO/agent-office-floors origin/develop` and `pnpm install` there. Run `git merge --no-ff origin/chore/floors-redesign-spec` so the spec, the boards and this plan are on the branch. All later tasks run in `/Volumes/ORICO/agent-office-floors`.
+- [ ] **Step 2:** Run `git worktree add -b feature/floors-redesign ../agent-office-floors origin/develop` and `pnpm install` there. Run `git merge --no-ff origin/chore/floors-redesign-spec` so the spec, the boards and this plan are on the branch. All later tasks run in that worktree.
 - [ ] **Step 3:** Run `pnpm typecheck && pnpm test`. Expected: green on develop, which is the baseline.
 
 ### Task 1: Themes

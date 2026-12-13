@@ -35,7 +35,7 @@ Only what stands inside a floor changes. These stay as they are:
 
 - **Base:** the build branch starts from `develop`.
 - **Theme values:** the theme values are the ones the boards were drawn from: the uncommitted `web/src/office/theme.ts` in the main checkout. They are copied verbatim into the Appendix, so nothing depends on that uncommitted file.
-- **The Muse work:** the uncommitted work on `feature/department-office-themes` is kept on a local backup branch, `wip/department-themes-snapshot`, before anything else happens. That branch is never pushed. From that work, the build reuses:
+- **The earlier work:** the uncommitted work on `feature/department-office-themes` is kept on a local backup branch, `wip/department-themes-snapshot`, before anything else happens. That branch is never pushed. From that work, the build reuses:
   - the theme values;
   - the Blender interior prop kit (`art/blender/interior.py`), for every piece that matches a board.
 
