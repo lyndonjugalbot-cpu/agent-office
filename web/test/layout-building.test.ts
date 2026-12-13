@@ -1,6 +1,7 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { emptyFloor, layoutBuilding, LOBBY_COLOUR, walkable } from '../src/office/layout';
+import { DEPARTMENT_PLAN } from '../src/office/floorPlan';
+import { emptyFloor, layoutBuilding, LOBBY_COLOUR, tileAt, walkable } from '../src/office/layout';
 import { findPath } from '../src/office/path';
 
 const agent = (id: number, firedAt: string | null = null): HiredAgent => ({
@@ -36,7 +37,6 @@ describe('layoutBuilding', () => {
       expect(f.inner).toEqual({ x: 1, y: 1, w: 20, h: 13 });
       expect(f.lift).toEqual({ x: 17, y: 0 });
       expect(f.tiles[17]).toBe('door');
-      expect(f.windows).toEqual([{ x: 1, y: 0 }, { x: 13, y: 0 }]);
       expect(f.tiles[1]).toBe('wall');
       expect(f.tiles[13]).toBe('wall');
     }
@@ -84,47 +84,94 @@ describe('layoutBuilding', () => {
     expect(floors[2].number).toBe(2);
   });
 
-  it('places desks 3 tiles apart in 3 bands', () => {
-    const ids = range(1, 12);
-    const f = layoutBuilding([dept('e', 0, ids)], ids.map((i) => agent(i)))[1];
-    expect(f.desks[0].desk).toEqual({ x: 2, y: 3, w: 2, h: 1 });
-    expect(f.desks[5].desk).toEqual({ x: 5, y: 6, w: 2, h: 1 });
-    expect(f.desks[11].chair).toEqual({ x: 11, y: 10 });
-    expect(f.tiles[3 * 22 + 3]).toBe('desk');
-    expect(f.tiles[4 * 22 + 2]).toBe('chair');
+  it('always lays out twelve stations, filled in hire order', () => {
+    const f = layoutBuilding([dept('e', 0, [7, 8, 9])], [agent(7), agent(8), agent(9)])[1];
+    expect(f.stations.map((s) => s.number)).toEqual(range(1, 12));
+    expect(f.stations.map((s) => s.agentId)).toEqual([7, 8, 9, ...Array(9).fill(null)]);
+    expect(f.desks.map((d) => [d.agentId, d.deskIndex])).toEqual([[7, 0], [8, 1], [9, 2]]);
+    expect(f.desks[0]).toMatchObject({ desk: { x: 2, y: 3, w: 2, h: 1 }, chair: { x: 2, y: 2 }, seat: { x: 3, y: 2.55 }, facing: 'down' });
+    expect(f.desks[2]).toMatchObject({ chair: { x: 2, y: 5 }, seat: { x: 3, y: 5.45 }, facing: 'up' });
   });
 
-  it('lays out the department furniture and spots', () => {
+  it('blocks every desk and leaves chairs, the sofa and the window seat walkable', () => {
     const f = layoutBuilding([dept('e', 0, [1])], [agent(1)])[1];
-    expect(f.work).toEqual({ x: 1, y: 1, w: 13, h: 13 });
-    expect(f.breakCorner).toEqual({ x: 15, y: 1, w: 6, h: 13 });
-    expect(f.spots.map((s) => [s.id, s.at.x, s.at.y])).toEqual([
-      ['coffee', 19, 2], ['water', 19, 5], ['sofa:0', 16, 12], ['window:0', 1, 2], ['window:1', 13, 1], ['beside:1', 3, 4],
+    for (const s of f.stations) {
+      for (let x = s.desk.x; x < s.desk.x + s.desk.w; x++) expect(tileAt(f, { x, y: s.desk.y })).toBe('desk');
+      expect(tileAt(f, s.chair)).toBe('chair');
+    }
+    for (const x of [16, 17, 18]) expect(tileAt(f, { x, y: 12 })).toBe('chair');
+    expect(tileAt(f, { x: 1, y: 6 })).toBe('chair');
+    expect(tileAt(f, { x: 15, y: 5 })).toBe('furniture');
+    expect(tileAt(f, { x: 12, y: 3 })).toBe('furniture');
+  });
+
+  it('takes the wander spots from the plan, plus one beside each occupied desk', () => {
+    const f = layoutBuilding([dept('e', 0, [1, 2])], [agent(1), agent(2)])[1];
+    const planned = f.spots.filter((s) => s.kind !== 'beside');
+    expect(planned.map((s) => [s.id, s.at, s.facing, s.sit, s.seat])).toEqual(
+      DEPARTMENT_PLAN.spots.map((s) => [s.id, s.at, s.facing, s.sit, s.seat]));
+    expect(f.spots.filter((s) => s.kind === 'beside').map((s) => [s.id, s.at.x, s.at.y, s.besideAgentId])).toEqual([
+      ['beside:1', 3, 2, 1], ['beside:2', 5, 2, 2],
     ]);
     expect(f.spots.every((s) => s.division === 'e')).toBe(true);
-    expect(f.spots[5].besideAgentId).toBe(1);
   });
 
-  it('keeps every desk chair, spot and the lift reachable', () => {
-    const ids = range(1, 12);
+  it('lets no one walk through a floor lamp', () => {
+    const [lobbyMap, f] = layoutBuilding([dept('e', 0, [1])], [agent(1)]);
+    for (const m of [lobbyMap, f]) {
+      for (const l of m.plan.lights.filter((q) => q.kind === 'floor-lamp')) {
+        expect(walkable(m, { x: Math.floor(l.x), y: Math.floor(l.y) }), `${l.x},${l.y}`).toBe(false);
+      }
+    }
+  });
+
+  it('stands a desk visitor clear of the seated agent, not half a tile from them', () => {
+    const f = layoutBuilding([dept('e', 0, [1])], [agent(1)])[1];
+    const desk = f.desks[0];
+    const beside = f.spots.find((s) => s.id === 'beside:1')!;
+    expect(beside.seat).not.toBeNull();
+    expect(beside.seat!.x - desk.seat.x).toBeGreaterThanOrEqual(0.85);
+    // Still inside its own tile, so it never stands in the next desk's chair.
+    expect(Math.floor(beside.seat!.x)).toBe(beside.at.x);
+    expect(Math.floor(beside.seat!.y)).toBe(beside.at.y);
+  });
+
+  it('gives an overflow floor twelve stations with one owner', () => {
+    const ids = range(1, 13);
+    const floors = layoutBuilding([dept('e', 0, ids)], ids.map((i) => agent(i)));
+    expect(floors[2].stations).toHaveLength(12);
+    expect(floors[2].stations.filter((s) => s.agentId !== null).map((s) => s.agentId)).toEqual([13]);
+  });
+
+  it('lays out the lobby from its plan', () => {
+    const lobby = layoutBuilding([], [])[0];
+    expect(lobby.stations).toEqual([]);
+    expect(lobby.hiringDesk).toEqual({ x: 3, y: 3, w: 3, h: 2 });
+    expect(lobby.projectBoard).toEqual({ x: 18, y: 1, w: 3, h: 1 });
+    expect(tileAt(lobby, { x: 11, y: 14 })).toBe('door');
+    expect(findPath(lobby, lobby.lift, lobby.entrance!)).not.toBeNull();
+  });
+
+  it('keeps every station chair, spot and the lift reachable', () => {
+    const ids = range(1, 3);
     const floors = layoutBuilding([dept('e', 0, ids)], ids.map((i) => agent(i)));
     for (const f of floors) {
       expect(walkable(f, f.lift)).toBe(true);
       if (f.entrance) expect(findPath(f, f.lift, f.entrance)).not.toBeNull();
-      for (const d of f.desks) expect(findPath(f, f.lift, d.chair)).not.toBeNull();
+      for (const s of f.stations) expect(findPath(f, f.lift, s.chair)).not.toBeNull();
       for (const s of f.spots) expect(findPath(f, f.lift, s.at)).not.toBeNull();
     }
-    expect(floors[1].desks.length).toBe(12);
   });
 
-  it('emptyFloor drops desks and beside spots and frees their tiles', () => {
+  it('emptyFloor drops desks and beside spots but keeps the stations, unowned', () => {
     const f = layoutBuilding([dept('e', 0, [1, 2])], [agent(1), agent(2)])[1];
     const e = emptyFloor(f);
     expect(e.desks).toEqual([]);
     expect(e.spots.some((s) => s.id.startsWith('beside:'))).toBe(false);
-    expect(e.spots.length).toBe(5);
-    expect(walkable(e, f.desks[0].chair)).toBe(true);
-    expect(walkable(e, { x: f.desks[0].desk.x, y: f.desks[0].desk.y })).toBe(true);
-    expect(walkable(f, { x: f.desks[0].desk.x, y: f.desks[0].desk.y })).toBe(false);
+    expect(e.spots.length).toBe(DEPARTMENT_PLAN.spots.length);
+    expect(e.stations).toHaveLength(12);
+    expect(e.stations.every((s) => s.agentId === null)).toBe(true);
+    expect(tileAt(e, f.desks[0].chair)).toBe('chair');
+    expect(tileAt(e, { x: f.desks[0].desk.x, y: f.desks[0].desk.y })).toBe('desk');
   });
 });

@@ -43,7 +43,8 @@ const TAG_RISE = 0.2;
 /** Height of the lobby buttons over their piece. */
 const LOBBY_SIGN_H = 1.2;
 /** The point an agent's tag hangs from when the agent stands on tile (x, y). */
-const headOf = (x: number, y: number): WorldPt => ({ x: x + 0.5, h: FIGURE_H + TAG_RISE, y: y + 0.5 });
+/** Over a figure drawn at floor point (x, y). */
+const headOf = (x: number, y: number): WorldPt => ({ x, h: FIGURE_H + TAG_RISE, y });
 const MARGIN = 160;
 /**
  * Added to an anchor's depth before it becomes a z-index: depth is negative at turns 1-3 (down to about -37 on a
@@ -76,7 +77,7 @@ export function positionLabels(registry: LabelRegistry, cam: Cam, view: View, wa
   const byId = new Map(walkers.map((w) => [w.agentId, w]));
   for (const a of registry.anchors.values()) {
     const w = a.agentId === null ? undefined : byId.get(a.agentId);
-    const p = w ? headOf(w.x, w.y) : a.at;
+    const p = w ? headOf(w.drawX, w.drawY) : a.at;
     const s = toScreen(cam, view, p);
     const visible = s.x > -MARGIN && s.x < view.width + MARGIN && s.y > -MARGIN && s.y < view.height + MARGIN;
     if (visible !== a.shown) { a.el.style.visibility = visible ? 'visible' : 'hidden'; a.shown = visible; }
@@ -119,7 +120,7 @@ function StatusIcon({ testId, title, name, className = '' }: { testId: string; t
 }
 
 const AgentLabel = memo(function AgentLabel({ agent, x, y, status, action, alert, tick, registry }: {
-  agent: HiredAgent; /** The agent's chair tile, where the tag waits until its walker exists. */ x: number; y: number; status: AgentStatus; action: string | null; alert: boolean; tick: boolean; registry: LabelRegistry;
+  agent: HiredAgent; /** The agent's desk seat, where the tag waits until its walker exists. */ x: number; y: number; status: AgentStatus; action: string | null; alert: boolean; tick: boolean; registry: LabelRegistry;
 }) {
   const selectAgent = useOffice((s) => s.selectAgent);
   const id = agent.id;
@@ -231,7 +232,7 @@ function FloorLabels({ floor, agents, visuals, registry }: Extract<Props, { mode
         const v = visuals.get(d.agentId) ?? IDLE;
         // Everyone on the floor you are in shows their bubble.
         return (
-          <AgentLabel key={d.agentId} agent={agent} x={d.chair.x} y={d.chair.y}
+          <AgentLabel key={d.agentId} agent={agent} x={d.seat.x} y={d.seat.y}
             status={v.status} action={v.action} alert={v.alert} tick={v.tick} registry={registry} />
         );
       })}

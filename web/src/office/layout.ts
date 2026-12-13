@@ -1,11 +1,24 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
+import { coveredTiles, DEPARTMENT_PLAN, LOBBY_PLAN, type FloorPlan, type SpotKind, type StationPlan } from './floorPlan';
+import type { Facing } from './iso';
 import { FLOOR_D, FLOOR_W, type Pt, type TileKind, type TileRect } from './tiles';
 
-export interface DeskMap { agentId: number; deskIndex: number; desk: TileRect; chair: Pt }
+export type { SpotKind } from './floorPlan';
+/** An occupied desk: where its agent walks to (chair), sits (seat) and faces. */
+export interface DeskMap { agentId: number; deskIndex: number; desk: TileRect; chair: Pt; seat: { x: number; y: number }; facing: 'up' | 'down' }
+/** One of a department floor's twelve desks, owned or not. */
+export interface Station extends StationPlan { agentId: number | null }
 /** Anything with a tile grid (a `FloorMap`). */
 export interface Grid { width: number; height: number; tiles: TileKind[] }
-export type SpotKind = 'coffee' | 'water' | 'sofa' | 'window' | 'beside';
-export interface Spot { id: string; kind: SpotKind; at: Pt; division: string | null; besideAgentId: number | null }
+export interface Spot {
+  id: string; kind: SpotKind; at: Pt; division: string | null; besideAgentId: number | null;
+  /** Which way to face while staying. */
+  facing: Facing;
+  /** Sit down at this spot (sofa, window seat) instead of standing. */
+  sit: boolean;
+  /** The point to settle on once arrived; null means the spot tile's centre. */
+  seat: { x: number; y: number } | null;
+}
 
 export function tileAt(map: Grid, p: Pt): TileKind {
   if (p.x < 0 || p.y < 0 || p.x >= map.width || p.y >= map.height) return 'void';
@@ -29,20 +42,16 @@ export interface FloorMap extends Grid {
   label: string;
   color: string;
   inner: TileRect;
-  work: TileRect | null;
-  breakCorner: TileRect | null;
-  /** deskIndex is 0-11 on this floor. */
+  /** What stands on this floor (floorPlan.ts). */
+  plan: FloorPlan;
+  /** Department floors: all twelve desks, owned or not. The lobby: none. */
+  stations: Station[];
+  /** Occupied desks only; deskIndex is 0-11 on this floor. */
   desks: DeskMap[];
-  /** Wall tiles on the back wall. */
-  windows: Pt[];
-  plants: Pt[];
   /** A 'door' tile in the back wall. */
   lift: Pt;
   /** Lobby only: a 'door' tile in the front wall. */
   entrance: Pt | null;
-  coffee: Pt;
-  water: Pt;
-  sofas: TileRect[];
   hiringDesk: TileRect | null;
   projectBoard: TileRect | null;
   spots: Spot[];
@@ -53,7 +62,7 @@ export const DESKS_PER_FLOOR = 12;
 
 interface FloorBase { id: string; kind: FloorKind; division: string | null; number: number; label: string; color: string }
 
-/** The empty shell every floor shares: wall ring, floor inside, the lift door and the back-wall windows. */
+/** The empty shell every floor shares: wall ring, floor inside and the lift door. */
 function floorShell(base: FloorBase): FloorMap {
   const tiles: TileKind[] = new Array<TileKind>(FLOOR_W * FLOOR_D).fill('wall');
   for (let y = 1; y < FLOOR_D - 1; y++) for (let x = 1; x < FLOOR_W - 1; x++) tiles[y * FLOOR_W + x] = 'floor';
@@ -62,10 +71,8 @@ function floorShell(base: FloorBase): FloorMap {
   return {
     ...base, width: FLOOR_W, height: FLOOR_D, tiles,
     inner: { x: 1, y: 1, w: FLOOR_W - 2, h: FLOOR_D - 2 },
-    work: null, breakCorner: null, desks: [],
-    windows: [{ x: 1, y: 0 }, { x: 13, y: 0 }],
-    plants: [], lift, entrance: null,
-    coffee: { x: 0, y: 0 }, water: { x: 0, y: 0 }, sofas: [],
+    plan: LOBBY_PLAN, stations: [],
+    desks: [], lift, entrance: null,
     hiringDesk: null, projectBoard: null, spots: [],
   };
 }
@@ -75,58 +82,48 @@ function fillRect(f: Grid, r: TileRect, k: TileKind): void {
 }
 function setTile(f: Grid, p: Pt, k: TileKind): void { f.tiles[p.y * f.width + p.x] = k; }
 
+/** The plan's pieces onto the grid: each blocking piece's covered tiles take its tile kind. */
+function placePlan(f: FloorMap, plan: FloorPlan): void {
+  f.plan = plan;
+  for (const p of plan.pieces) {
+    if (p.blocks) coveredTiles(p.area).forEach((t) => setTile(f, t, p.blocks!));
+  }
+  // A floor lamp stands on its tile: nobody walks through it.
+  for (const l of plan.lights) if (l.kind === 'floor-lamp') setTile(f, { x: Math.floor(l.x), y: Math.floor(l.y) }, 'furniture');
+}
+
+/** The covered tiles of a plan piece, as one rect. */
+function pieceRect(plan: FloorPlan, kind: string): TileRect {
+  const t = coveredTiles(plan.pieces.find((p) => p.kind === kind)!.area);
+  const xs = t.map((q) => q.x), ys = t.map((q) => q.y);
+  return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + 1, h: Math.max(...ys) - Math.min(...ys) + 1 };
+}
+
 function lobbyFloor(): FloorMap {
   const f = floorShell({ id: 'lobby', kind: 'lobby', division: null, number: 0, label: 'Lobby', color: LOBBY_COLOUR });
   f.entrance = { x: 11, y: FLOOR_D - 1 };
   setTile(f, f.entrance, 'door');
-  f.hiringDesk = { x: 3, y: 4, w: 3, h: 1 };
-  f.projectBoard = { x: 16, y: 4, w: 3, h: 1 };
-  f.coffee = { x: 1, y: 8 };
-  f.water = { x: 20, y: 8 };
-  f.sofas = [{ x: 5, y: 13, w: 2, h: 1 }, { x: 15, y: 13, w: 2, h: 1 }];
-  f.plants = [{ x: 1, y: 1 }, { x: 20, y: 1 }];
-  fillRect(f, f.hiringDesk, 'furniture');
-  fillRect(f, f.projectBoard, 'furniture');
-  setTile(f, f.coffee, 'furniture');
-  setTile(f, f.water, 'furniture');
-  f.sofas.forEach((s) => fillRect(f, s, 'furniture'));
-  f.plants.forEach((p) => setTile(f, p, 'furniture'));
+  placePlan(f, LOBBY_PLAN);
+  f.hiringDesk = pieceRect(LOBBY_PLAN, 'hiring-desk');
+  f.projectBoard = pieceRect(LOBBY_PLAN, 'credenza');
   return f;
 }
 
 function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   const f = floorShell(base);
-  f.work = { x: 1, y: 1, w: 13, h: 13 };
-  f.breakCorner = { x: 15, y: 1, w: 6, h: 13 };
-  f.plants = [{ x: 1, y: 1 }, { x: 20, y: 13 }];
-  f.coffee = { x: 20, y: 2 };
-  f.water = { x: 20, y: 5 };
-  f.sofas = [{ x: 16, y: 13, w: 2, h: 1 }];
-  f.plants.forEach((p) => setTile(f, p, 'furniture'));
-  setTile(f, f.coffee, 'furniture');
-  setTile(f, f.water, 'furniture');
-  f.sofas.forEach((s) => fillRect(f, s, 'furniture'));
-
+  placePlan(f, DEPARTMENT_PLAN);
   const division = base.division;
-  const spot = (id: string, kind: SpotKind, at: Pt, besideAgentId: number | null = null): Spot =>
-    ({ id, kind, at, division, besideAgentId });
-  f.spots.push(
-    spot('coffee', 'coffee', { x: 19, y: 2 }),
-    spot('water', 'water', { x: 19, y: 5 }),
-    spot('sofa:0', 'sofa', { x: 16, y: 12 }),
-    spot('window:0', 'window', { x: 1, y: 2 }),
-    spot('window:1', 'window', { x: 13, y: 1 }),
-  );
-  f.desks = agentIds.map((agentId, deskIndex) => {
-    const band = Math.floor(deskIndex / 4);
-    const slot = deskIndex % 4;
-    const desk: TileRect = { x: 2 + 3 * slot, y: 3 + 3 * band, w: 2, h: 1 };
-    const chair: Pt = { x: desk.x, y: desk.y + 1 };
-    fillRect(f, desk, 'desk');
-    setTile(f, chair, 'chair');
-    f.spots.push(spot(`beside:${agentId}`, 'beside', { x: chair.x + 1, y: chair.y }, agentId));
-    return { agentId, deskIndex, desk, chair };
-  });
+  f.stations = DEPARTMENT_PLAN.stations.map((s, i) => ({ ...s, agentId: agentIds[i] ?? null }));
+  f.stations.forEach((s) => { fillRect(f, s.desk, 'desk'); setTile(f, s.chair, 'chair'); });
+  f.spots = DEPARTMENT_PLAN.spots.map((s) => ({ ...s, division, besideAgentId: null }));
+  f.desks = f.stations.flatMap((s, deskIndex): DeskMap[] => s.agentId === null ? [] : [{
+    agentId: s.agentId, deskIndex, desk: s.desk, chair: s.chair, seat: s.seat, facing: s.facing,
+  }]);
+  f.desks.forEach((d) => f.spots.push({
+    id: `beside:${d.agentId}`, kind: 'beside', at: { x: d.chair.x + 1, y: d.chair.y }, division,
+    // Drawn near the far edge of its tile, clear of the agent seated at the desk's middle.
+    besideAgentId: d.agentId, facing: 'left', sit: false, seat: { x: d.seat.x + 0.9, y: d.chair.y + 0.5 },
+  }));
   return f;
 }
 
@@ -150,10 +147,12 @@ export function layoutBuilding(departments: Department[], agents: HiredAgent[]):
   return floors;
 }
 
-/** The floor with its desks gone (desk and chair tiles back to floor, beside spots dropped): what a removed floor's leavers walk through. */
+/** The floor with its agents gone (stations unowned, beside spots dropped): what a removed floor's leavers walk through. */
 export function emptyFloor(floor: FloorMap): FloorMap {
-  const tiles = floor.tiles.slice();
-  const out: FloorMap = { ...floor, tiles, desks: [], spots: floor.spots.filter((s) => s.kind !== 'beside') };
-  floor.desks.forEach((d) => { fillRect(out, d.desk, 'floor'); setTile(out, d.chair, 'floor'); });
-  return out;
+  return {
+    ...floor,
+    stations: floor.stations.map((s) => ({ ...s, agentId: null })),
+    desks: [],
+    spots: floor.spots.filter((s) => s.kind !== 'beside'),
+  };
 }
