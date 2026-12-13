@@ -1,5 +1,5 @@
 import { toFloor, toScreen, type Cam, type View } from './camera';
-import { depth, FIGURE_H, type ScreenPt } from './iso';
+import { depth, FIGURE_H, nearSides, type ScreenPt } from './iso';
 import type { FloorMap } from './layout';
 import { storeyBase, STOREY_H, TOWER_RECT, towerHeight } from './tower';
 import type { TileRect } from './tiles';
@@ -26,6 +26,12 @@ export function hitFloor(floor: FloorMap, walkers: readonly Walker[], cam: Cam, 
     if (!best || depth(w.drawX, w.drawY, cam.turn) >= depth(best.drawX, best.drawY, cam.turn)) best = w;
   }
   if (best) return { kind: 'agent', agentId: best.agentId };
+  const hung = floor.plan.wall.find((w) => w.kind === 'project-board');
+  if (hung && hung.side === 'north' && !nearSides(cam.turn).includes('north')) {
+    // The board hangs on the north wall's inner face (y 1): hit its own face, not the floor behind the wall.
+    const face: TileRect = { x: hung.from, y: 1, w: hung.to - hung.from, h: 0.05 };
+    if (inBlock(face, hung.bottom, hung.top, cam, view, s)) return { kind: 'board' };
+  }
   const p = toFloor(cam, view, s);
   if (floor.hiringDesk && inTiles(floor.hiringDesk, p)) return { kind: 'hiring' };
   if (floor.projectBoard && inTiles(floor.projectBoard, p)) return { kind: 'board' };

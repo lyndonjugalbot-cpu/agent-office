@@ -116,6 +116,26 @@ describe('layoutBuilding', () => {
     expect(f.spots.every((s) => s.division === 'e')).toBe(true);
   });
 
+  it('lets no one walk through a floor lamp', () => {
+    const [lobbyMap, f] = layoutBuilding([dept('e', 0, [1])], [agent(1)]);
+    for (const m of [lobbyMap, f]) {
+      for (const l of m.plan.lights.filter((q) => q.kind === 'floor-lamp')) {
+        expect(walkable(m, { x: Math.floor(l.x), y: Math.floor(l.y) }), `${l.x},${l.y}`).toBe(false);
+      }
+    }
+  });
+
+  it('stands a desk visitor clear of the seated agent, not half a tile from them', () => {
+    const f = layoutBuilding([dept('e', 0, [1])], [agent(1)])[1];
+    const desk = f.desks[0];
+    const beside = f.spots.find((s) => s.id === 'beside:1')!;
+    expect(beside.seat).not.toBeNull();
+    expect(beside.seat!.x - desk.seat.x).toBeGreaterThanOrEqual(0.85);
+    // Still inside its own tile, so it never stands in the next desk's chair.
+    expect(Math.floor(beside.seat!.x)).toBe(beside.at.x);
+    expect(Math.floor(beside.seat!.y)).toBe(beside.at.y);
+  });
+
   it('gives an overflow floor twelve stations with one owner', () => {
     const ids = range(1, 13);
     const floors = layoutBuilding([dept('e', 0, ids)], ids.map((i) => agent(i)));

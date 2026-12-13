@@ -51,6 +51,12 @@ describe.each([0, 1, 2, 3])('hitFloor at turn %s', (t) => {
     const s = toScreen(rcam, view, { x: x + 0.5, h: 0, y: y + 0.5 });
     expect(hitFloor(floor, [], rcam, view, s)).toEqual(hit);
   });
+  it('hits the project board where it hangs on the north wall, while that wall stands', () => {
+    // The board hangs at x 18.3-20.6, from 1.1 to 2.1 high, on the north wall's inner face (y 1).
+    const s = toScreen(rcam, view, { x: 19.45, h: 1.6, y: 1 });
+    const northStands = t === 0 || t === 3;
+    expect(hitFloor(floor, [], rcam, view, s)).toEqual(northStands ? { kind: 'board' } : null);
+  });
   it('hits a seated agent where it is drawn, at its seat', () => {
     // Its tile far from where it is drawn, so only the drawn point can hit it.
     const seated: Walker = { ...walker(3, 8, 8), mode: 'seated', drawX: 3, drawY: 2.55 };

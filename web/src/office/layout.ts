@@ -88,6 +88,8 @@ function placePlan(f: FloorMap, plan: FloorPlan): void {
   for (const p of plan.pieces) {
     if (p.blocks) coveredTiles(p.area).forEach((t) => setTile(f, t, p.blocks!));
   }
+  // A floor lamp stands on its tile: nobody walks through it.
+  for (const l of plan.lights) if (l.kind === 'floor-lamp') setTile(f, { x: Math.floor(l.x), y: Math.floor(l.y) }, 'furniture');
 }
 
 /** The covered tiles of a plan piece, as one rect. */
@@ -119,7 +121,8 @@ function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   }]);
   f.desks.forEach((d) => f.spots.push({
     id: `beside:${d.agentId}`, kind: 'beside', at: { x: d.chair.x + 1, y: d.chair.y }, division,
-    besideAgentId: d.agentId, facing: 'left', sit: false, seat: null,
+    // Drawn near the far edge of its tile, clear of the agent seated at the desk's middle.
+    besideAgentId: d.agentId, facing: 'left', sit: false, seat: { x: d.seat.x + 0.9, y: d.chair.y + 0.5 },
   }));
   return f;
 }
