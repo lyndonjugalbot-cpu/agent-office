@@ -86,7 +86,7 @@ const FEATURE: Record<FeatureProp, Array<[InteriorName, number]>> = {
 };
 
 const MAIN_IS_ACCENT: ReadonlySet<string> = new Set(['sofa', 'stool', 'armchair', 'window-seat', 'ottoman']);
-const MAIN_IS_ACCENT2: ReadonlySet<string> = new Set(['desk', 'chair', 'office-chair', 'hiring-desk', 'island']);
+const MAIN_IS_ACCENT2: ReadonlySet<string> = new Set(['desk', 'chair', 'office-chair', 'hiring-desk', 'island', 'arcade', 'pinball', 'coffee-bar']);
 
 /** The theme colours for a model's tinted materials (spec "Colour roles"). */
 export function tintsFor(kind: PieceKind | 'rug' | WallKind, theme: FloorTheme): Record<string, string> {
@@ -127,6 +127,7 @@ function piecesOf(p: Piece, theme: FloorTheme): PlacedPiece[] {
   const c = centre(p.area);
   const yaw = facingYaw(p.facing);
   const tints = tintsFor(p.kind, theme);
+  if (p.tint) tints.main = theme[p.tint];
   if (p.kind === 'feature') {
     // Along the area's long side.
     const alongX = p.area.w >= p.area.h;

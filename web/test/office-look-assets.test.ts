@@ -158,11 +158,25 @@ describe('the interior prop kit', () => {
     ['chair', ['main']],
     ['desk', ['main', 'accent2']],
     ['island', ['main', 'accent2']],
+    ['coffee-counter', ['main']],
     ['rug', ['rug', 'rug_border']],
     ['round-rug', ['rug', 'rug_border']],
     ['feature-wall', ['rug_border']],
   ] as Array<[InteriorName, string[]]>)('interior-%s.glb carries its tinted materials', (n, mats) => {
     expect(materialNames(readGlb(file(n)))).toEqual(expect.arrayContaining(mats));
+  });
+
+  // The app tints `main` only on the pieces whose colour role says so; anywhere else it would show the kit's
+  // default purple, so these pieces are built in fixed materials as the boards draw them.
+  it.each(['credenza', 'feature-wall', 'key-board', 'low-shelf', 'reception', 'side-cabinet', 'tv-unit', 'fridge'] as InteriorName[])(
+    'interior-%s.glb has no untinted main material', (n) => {
+      expect(materialNames(readGlb(file(n)))).not.toContain('main');
+    });
+
+  it('builds the fridge in steel, not a theme colour', () => {
+    const names = materialNames(readGlb(file('fridge')));
+    expect(names).toContain('steel');
+    expect(names).not.toContain('accent');
   });
 
   it('draws the desk monitor dark (the app lights an owned one)', () => {

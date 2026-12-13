@@ -19,7 +19,11 @@ export type PieceKind =
   | 'stanchion' | 'rope' | 'planter-box' | 'luggage-cart' | 'side-cabinet';
 
 /** A standing piece. `blocks`: the tile kind it leaves under it ('chair' is walkable), or null for none. */
-export interface Piece { kind: PieceKind; area: Area; facing: Facing; blocks: 'furniture' | 'chair' | null }
+export interface Piece {
+  kind: PieceKind; area: Area; facing: Facing; blocks: 'furniture' | 'chair' | null;
+  /** Where a board draws this piece in the other accent than its kind's colour role. */
+  tint?: 'accent' | 'accent2';
+}
 
 export type WallKind = 'window' | 'art' | 'clock' | 'neon' | 'feature-wall' | 'key-board' | 'project-board';
 /** Hung on the inner face of a wall, from `from` to `to` along it, between heights `bottom` and `top`. */
@@ -56,6 +60,8 @@ export function coveredTiles(a: Area): Pt[] {
 }
 
 const area = (x: number, y: number, w: number, h: number): Area => ({ x, y, w, h });
+/** In the theme's `accent2` where the board draws it so, not its kind's usual colour. */
+const inAccent2 = (p: Piece): Piece => ({ ...p, tint: 'accent2' });
 const piece = (kind: PieceKind, a: Area, facing: Facing = 'down', blocks: Piece['blocks'] = 'furniture'): Piece =>
   ({ kind, area: a, facing, blocks });
 /** A small piece centred on a point. */
@@ -114,7 +120,7 @@ export const DEPARTMENT_PLAN: FloorPlan = {
     // Lounge.
     piece('tv-unit', area(16.2, 8.5, 3.0, 0.6)),
     piece('sofa', area(16.2, 11.9, 3.0, 1.0), 'up', 'chair'),
-    piece('armchair', area(15.0, 10.0, 1.0, 1.1), 'right'),
+    inAccent2(piece('armchair', area(15.0, 10.0, 1.0, 1.1), 'right')),
     piece('coffee-table', area(16.9, 10.2, 1.6, 0.8)),
     piece('ottoman', area(19.5, 10.2, 0.75, 0.8)),
     // Work-area edges.
@@ -157,7 +163,7 @@ export const DEPARTMENT_PLAN: FloorPlan = {
 
 /** One lobby lounge, `dx` tiles east of the west one (spec "Lobby" row 5). */
 const lounge = (dx: number): Piece[] => [
-  piece('sofa', area(2.4 + dx, 8.4, 0.9, 3.9), 'right', 'chair'),
+  inAccent2(piece('sofa', area(2.4 + dx, 8.4, 0.9, 3.9), 'right', 'chair')),
   piece('armchair', area(4.8 + dx, 9.0, 1.2, 1.1), 'down', 'chair'),
   piece('armchair', area(6.4 + dx, 9.0, 1.2, 1.1), 'down', 'chair'),
   piece('coffee-table', area(5.0 + dx, 10.7, 1.9, 1.1)),
@@ -180,8 +186,8 @@ export const LOBBY_PLAN: FloorPlan = {
     // 2 Hiring nook.
     piece('hiring-desk', area(3.0, 3.4, 2.9, 1.2)),
     piece('office-chair', area(4.15, 2.4, 0.6, 0.6)),
-    piece('armchair', area(2.6, 5.6, 1.4, 0.9), 'up', 'chair'),
-    piece('armchair', area(4.5, 5.6, 1.3, 0.9), 'up', 'chair'),
+    inAccent2(piece('armchair', area(2.6, 5.6, 1.4, 0.9), 'up', 'chair')),
+    inAccent2(piece('armchair', area(4.5, 5.6, 1.3, 0.9), 'up', 'chair')),
     piece('bookshelf', area(4.4, 1.05, 2.2, 0.5)),
     plant(3.2, 1.6),
     // 3 Projects wall.

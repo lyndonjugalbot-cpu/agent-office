@@ -38,6 +38,7 @@ def white(): return material("white", "#f8f5ee", roughness=0.6)
 def paper(): return material("paper", "#fffdf5", roughness=0.9)
 def dark(): return material("dark", "#2e3440", roughness=0.55, metallic=0.25)
 def metal(): return material("metal", "#9aa3ad", roughness=0.35, metallic=0.7)
+def steel(): return material("steel", "#d3d8de", roughness=0.4, metallic=0.3)
 def leaf(): return material("leaf", "#4d8a48", roughness=0.9)
 def leaf_dark(): return material("leaf_dark", "#38663a", roughness=0.9)
 def terracotta(): return material("terracotta", "#b56545", roughness=0.85)
@@ -113,6 +114,19 @@ def book_stack(x, y, h, n=3, seed=0):
         dx, dy = (rng.random() - 0.5) * 0.04, (rng.random() - 0.5) * 0.04
         soft_box("book", x - w / 2 + dx, y - d / 2 + dy, h + i * 0.055, x + w / 2 + dx, y + d / 2 + dy,
                  h + (i + 1) * 0.055, book(seed + i), width=0.015)
+
+def book_row(x, y0, y1, h, depth=0.16, seed=0):
+    """Upright books standing side by side along y, centred on x, from y0 to y1, on a shelf at height h."""
+    rng = random.Random(seed)
+    y, i = y0, 0
+    while True:
+        t = 0.045 + rng.random() * 0.03
+        if y + t > y1:
+            break
+        top = h + 0.26 + rng.random() * 0.1
+        box("book", x - depth / 2, y, h, x + depth / 2, y + t, top, book(seed + i))
+        y += t + 0.006
+        i += 1
 
 def pencil_cup(x, y, h):
     cylinder("cup", x, y, h, h + 0.13, 0.055, accent2(), segments=14)
@@ -350,7 +364,7 @@ def build_art_frame():
     cylinder("shape_c", 0.12, 0.055, 0.3, 0.34, 0.16, book(3), segments=22)
 
 def build_coffee_counter():
-    soft_box("counter", -0.6, -0.3, 0.0, 0.6, 0.3, 0.82, white(), 0.04)
+    soft_box("counter", -0.6, -0.3, 0.0, 0.6, 0.3, 0.82, main(), 0.04)
     soft_box("counter_top", -0.66, -0.36, 0.82, 0.66, 0.36, 0.9, wood(), 0.03)
     box("stripe", -0.6, 0.3, 0.55, 0.6, 0.315, 0.68, accent())
     # espresso machine
@@ -438,7 +452,7 @@ def build_clock():
 
 
 def build_fridge():
-    soft_box("body", -0.42, -0.34, 0.05, 0.42, 0.34, 1.72, accent(), 0.06)
+    soft_box("body", -0.42, -0.34, 0.05, 0.42, 0.34, 1.72, steel(), 0.06)
     box("door_split", -0.42, 0.34, 1.18, 0.42, 0.355, 1.21, dark())
     cylinder("handle_top", 0.32, 0.38, 1.28, 1.58, 0.025, metal(), segments=10)
     cylinder("handle_bottom", 0.32, 0.38, 0.78, 1.1, 0.025, metal(), segments=10)
@@ -503,7 +517,7 @@ def build_reception():
     box("kick", -1.6, 0.38, 0, 1.6, 0.44, 0.1, brass())
     for i in range(5):
         x = -1.36 + i * 0.68
-        box("panel", x - 0.26, 0.4, 0.22, x + 0.26, 0.44, 0.82, main())
+        box("panel", x - 0.26, 0.4, 0.22, x + 0.26, 0.44, 0.82, white())
         box("panel_trim", x - 0.29, 0.395, 0.19, x + 0.29, 0.405, 0.85, brass())
     # desk bell + ledger + small lamp + flower vase
     cone("bell", 0.9, 0.15, 1.06, 1.16, 0.09, 0.03, brass())
@@ -519,7 +533,7 @@ def build_reception():
 
 def build_key_board():
     soft_box("board", -1.1, -0.06, 0, 1.1, 0.06, 1.15, wood_dark(), 0.03)
-    box("inner", -1.0, 0.05, 0.1, 1.0, 0.07, 1.05, main())
+    box("inner", -1.0, 0.05, 0.1, 1.0, 0.07, 1.05, wood_dark())
     for r in range(4):
         for c in range(8):
             x = -0.84 + c * 0.24; h = 0.22 + r * 0.22
@@ -624,17 +638,22 @@ PROPS.update({"big-tv": build_big_tv})
 # Sizes are in tiles; each origin is the centre of the footprint on the ground, front +y.
 
 def build_low_shelf():
-    """Waist-high spine shelf, 0.45 deep, 3.6 long (runs along app y), open cubbies with books and plants."""
-    soft_box("body", -0.225, -1.8, 0, 0.225, 1.8, 0.9, main(), 0.03)
+    """Waist-high spine shelf, 0.45 deep, 3.6 long (runs along app y), open on both sides: a wood frame,
+    a thin centre back, books in every cubby on both faces, plants and mugs on top."""
+    box("plinth", -0.225, -1.8, 0, 0.225, 1.8, 0.1, wood_dark())
     soft_box("top", -0.25, -1.82, 0.9, 0.25, 1.82, 0.95, wood(), 0.02)
+    box("back", -0.015, -1.8, 0.1, 0.015, 1.8, 0.9, wood_dark())
+    for i in range(5):
+        y = -1.8 + i * 0.9
+        box("divider", -0.225, max(-1.8, y - 0.03), 0.1, 0.225, min(1.8, y + 0.03), 0.9, wood())
     for i in range(4):
-        y0 = -1.7 + i * 0.86
-        box("cubby", -0.2, y0, 0.12, 0.23, y0 + 0.78, 0.82, wood_dark())
-        book_stack(0.0, y0 + 0.25, 0.12, 4, seed=i)
+        yc = -1.35 + i * 0.9
+        for j, sx in enumerate((-0.12, 0.12)):
+            book_row(sx, yc - 0.4, yc + 0.4, 0.1, seed=7 * i + 3 * j)
         if i % 2 == 0:
-            small_plant(0.0, y0 + 0.55, 0.95, 0.9)
+            small_plant(0.0, yc, 0.95, 0.9)
         else:
-            mug(0.0, y0 + 0.5, 0.95, accent())
+            mug(0.0, yc, 0.95, accent())
 
 def build_round_rug():
     """Round rug, radius 2.35, with a border ring and an inner ring."""
@@ -663,7 +682,7 @@ def build_tv_unit():
     soft_box("cabinet", -1.5, -0.3, 0, 1.5, 0.3, 0.45, wood_dark(), 0.03)
     for i in range(3):
         x = -1.0 + i * 1.0
-        box("front", x - 0.45, 0.3, 0.06, x + 0.45, 0.32, 0.4, main())
+        box("front", x - 0.45, 0.3, 0.06, x + 0.45, 0.32, 0.4, wood_dark())
     soft_box("tv_frame", -1.4, -0.08, 0.6, 1.4, 0.0, 2.1, dark(), 0.03)
     box("tv_screen", -1.32, 0.0, 0.68, 1.32, 0.02, 2.02,
         material("tv_glow", "#1d3557", emission="#2a5a8a", strength=0.9, roughness=0.3))
@@ -709,7 +728,7 @@ def build_credenza():
     soft_box("body", -1.15, -0.3, 0.1, 1.15, 0.3, 0.8, wood(), 0.03)
     for i in range(3):
         x = -0.76 + i * 0.76
-        box("door", x - 0.35, 0.3, 0.16, x + 0.35, 0.32, 0.74, main())
+        box("door", x - 0.35, 0.3, 0.16, x + 0.35, 0.32, 0.74, wood())
         cylinder("knob", x + 0.25, 0.33, 0.44, 0.46, 0.02, brass(), segments=8)
     for sx in (-1.05, 1.05):
         for sy in (-0.22, 0.22):
@@ -727,7 +746,7 @@ def build_standing_table():
 
 def build_side_cabinet():
     """Small cabinet beside the lift, 0.4 x 0.5."""
-    soft_box("body", -0.2, -0.25, 0, 0.2, 0.25, 0.75, main(), 0.03)
+    soft_box("body", -0.2, -0.25, 0, 0.2, 0.25, 0.75, wood(), 0.03)
     box("door", -0.17, 0.25, 0.06, 0.17, 0.27, 0.7, wood())
     small_plant(0, 0, 0.75, 0.8)
 
@@ -753,7 +772,7 @@ def build_window_wide():
 
 def build_feature_wall():
     """Feature wall panel 4.8 x 2.0, facing +y, with rug_border trim."""
-    soft_box("panel", -2.4, -0.05, 0, 2.4, 0.04, 2.0, main(), 0.02)
+    soft_box("panel", -2.4, -0.05, 0, 2.4, 0.04, 2.0, dark(), 0.02)
     box("trim_top", -2.42, 0.03, 1.94, 2.42, 0.07, 2.02, rug_border())
     box("trim_bottom", -2.42, 0.03, -0.02, 2.42, 0.07, 0.06, rug_border())
     for x in (-1.6, -0.8, 0, 0.8, 1.6):

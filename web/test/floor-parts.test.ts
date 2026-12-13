@@ -137,12 +137,35 @@ describe('floorParts', () => {
     expect(got.map((x) => [x.name, Math.round((x.x - cx) * 100) / 100])).toEqual(models);
   });
 
+  it('takes the other accent where a board draws a piece in it', () => {
+    const t = themeFor(design);
+    const dept = floorParts(design, { turn: 0 });
+    const near = (name: string, x: number, y: number): PlacedPiece =>
+      dept.pieces.find((p) => p.name === name && Math.abs(p.x - x) < 0.6 && Math.abs(p.y - y) < 0.6)!;
+    // Design board: the lounge armchair is teal, the window seat beige.
+    expect(near('armchair', 15.5, 10.55).tints.main).toBe(t.accent2);
+    expect(near('armchair', 1.6, 6.6).tints.main).toBe(t.accent);
+    // Lobby board: blue sofas, blue hiring guest chairs and a blue-grey coffee bar; gold lounge armchairs.
+    const lp = floorParts(lobby, { turn: 0 });
+    const lt = lp.theme;
+    const all = (name: string) => named(lp, name);
+    expect(all('sofa').map((p) => p.tints.main)).toEqual([lt.accent2, lt.accent2]);
+    const armchairs = all('armchair');
+    expect(armchairs.filter((p) => p.y < 7).map((p) => p.tints.main)).toEqual([lt.accent2, lt.accent2]);
+    expect(armchairs.filter((p) => p.y > 7).every((p) => p.tints.main === lt.accent)).toBe(true);
+    expect(all('coffee-counter')[0].tints.main).toBe(lt.accent2);
+  });
+
   it('tints by colour role', () => {
     const t = themeFor(design);
     expect(tintsFor('sofa', t).main).toBe('#e8c39a');
     expect(tintsFor('chair', t).main).toBe('#2f6f6a');
     expect(tintsFor('island', t).main).toBe('#2f6f6a');
     expect(tintsFor('fridge', t).main).toBeUndefined();
+    // Both boards draw the arcade and pinball in accent2.
+    expect(tintsFor('arcade', t).main).toBe('#2f6f6a');
+    expect(tintsFor('pinball', t).main).toBe('#2f6f6a');
+    expect(tintsFor('coffee-bar', t).main).toBe('#2f6f6a');
     expect(tintsFor('rug', t)).toMatchObject({ rug: '#7a3b2e', rug_border: '#e8c39a', accent: '#e8c39a', accent2: '#2f6f6a' });
   });
 
