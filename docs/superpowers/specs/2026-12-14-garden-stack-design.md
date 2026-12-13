@@ -28,9 +28,11 @@ the authority: where this spec and the board disagree, the board wins. This spec
   outline on every side.
 - **Slab:** on top of the walls, at the full 22 × 15, a cream-trimmed slab 0.35 tall. Its top is `#494b64` and its
   edge is cream, `#eadfc8`. The overhang is the balcony line the plants hang from.
-- **Ribbon windows:** one continuous band of glass on all four faces, from 0.55 to 2.55 up. Thin graphite mullions
-  divide it into today's bays (7 on the south and north faces, 5 on the east and west), so the lit-office pictures
-  still hang behind the south and east bays.
+- **Ribbon windows:** one continuous band of glass from 0.55 to 2.55 up. Thin graphite mullions divide it into bays:
+  7 on the south and north faces, 5 on the west face, and 3 on the east face. The lit-office pictures still hang
+  behind the south and east bays.
+- **Name panel:** the south end of the east face, from y 8 to y 15, is plain graphite with no windows. The floor's
+  name sits there (section 5).
 - **Trough and plants:** a planter trough 0.3 wide runs round the slab's top edge. Trailing plants hang over it in
   clumps 0.4 to 1.2 tall, three greens from the board (`#2b4832`, `#365c3e`, `#437545`), spaced irregularly but fixed
   per face. They're static, merged into the module and instanced per storey (see Performance).
@@ -63,14 +65,16 @@ The roof has no cream rim, because its slab is the top storey's slab.
   - The roof moves with the top storey.
 - **Exterior only:** the offset applies only to the outside view. Inside a floor, the plan stays where it is today.
 - **Hit boxes:** a storey's hit box and its sign follow the storey's offset.
+- **Entering a floor:** while the storey you're entering fades out, its offset eases to zero, so the floor plan takes
+  its place without a jump.
 - **On the board:** the top storey (Support) sits nearly centred. The app keeps the alternation instead, so a new
   floor doesn't shift the ones below it.
 
 ### 5. Floor names set into the east face
-- **Where:** each storey's sign sits on its east face, between the ribbon windows and the slab, centred along the face.
-  This takes over PR #35's anchor.
+- **Where:** each storey's sign sits on its east face's name panel (y 8 to 15), centred on it at y 11.5, 1.5 up
+  from the storey floor. It moves with the storey's offset. This takes over PR #35's anchor.
 - **How it looks:** there's no plate or glow. The name is in bold cream letters (`#eadfc8`) with a small upright
-  marker in the department colour in front. The text is skewed so it runs along the face, using the angle the camera's
+  marker in the department colour in front. The marker is part of the sign itself, not the 3D model. The text is skewed so it runs along the face, using the angle the camera's
   projection gives that face, so it looks set into the wall rather than floating in front.
 - **What stays:** it remains a real button, so clicking it opens that floor and it keeps its test id.
 - **Hover:** hovering a storey lights its name and trim.
@@ -90,8 +94,8 @@ waiting for you or has an alert. The board has no band, so:
 - the drop and lift of storeys when you enter or leave a floor;
 - the framing and zoom levels;
 - the window pictures;
-- the fallback drawing if the modules fail to load (its blocks take the graphite and cream colours, but stay
-  unstaggered and plain).
+- the fallback drawing if the modules fail to load. Its blocks take the graphite and cream colours and the same
+  stagger, so clicking still lines up, but they have no plants or roof garden.
 
 ## Performance
 - **Plants:** the planting is the biggest risk, because the trees' start-up stutter came from detail. The hanging
@@ -108,8 +112,8 @@ waiting for you or has an alert. The board has no band, so:
   - hit boxes and sign anchors include the offset;
   - the marker takes the state colours;
   - the fallback still draws.
-- **Model tests:** each new `.glb` exists, is under its size and triangle limits, and has the material slots the app
-  recolours (`marker`, `trim`).
+- **Model tests:** each new `.glb` exists, is under its size and triangle limits, and has the `trim` material the
+  app lightens on hover. There is no `band` material.
 - **Parity:** a screenshot of the building view with the same ten floors as the board, compared with the board piece
   by piece. Every difference is fixed or listed in the PR with why.
 - **Browser tests:** the full suite passes, including clicking a floor's name and entering every floor.
