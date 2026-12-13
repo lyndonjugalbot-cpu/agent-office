@@ -86,13 +86,22 @@ describe('camera', () => {
     const a = toFloor(inward, view, at), b = toFloor(off, view, at);
     expect(a.x).toBeCloseTo(b.x, 9);
     expect(a.y).toBeCloseTo(b.y, 9);
-    expect(zoomAt({ ...cam, zoom: 90, turn: 0 }, view, at, 1, size).zoom).toBe(80);
+    expect(zoomAt({ ...cam, zoom: 90, turn: 0 }, view, at, 1, size).zoom).toBe(120);
     expect(zoomAt({ ...cam, zoom: 12, turn: 0 }, view, at, -1, size).zoom).toBe(16);
   });
   it('zoomAt stops at the ends', () => {
-    expect(zoomAt({ ...cam, zoom: 80, turn: 0 }, view, at, 1, size).zoom).toBe(80);
+    expect(zoomAt({ ...cam, zoom: 180, turn: 0 }, view, at, 1, size).zoom).toBe(180);
     expect(zoomAt({ ...cam, zoom: 16, turn: 0 }, view, at, -1, size).zoom).toBe(16);
-    expect(ZOOMS).toEqual([16, 24, 36, 54, 80]);
+    expect(ZOOMS).toEqual([16, 24, 36, 54, 80, 120, 180]);
+  });
+  it('zooms two steps closer than the closest framing', () => {
+    const in1 = zoomAt({ ...cam, zoom: 80, turn: 0 }, view, at, 1, size);
+    expect(in1.zoom).toBe(120);
+    expect(zoomAt(in1, view, at, 1, size).zoom).toBe(180);
+  });
+  it('never frames a view closer than 80, however much room there is', () => {
+    expect(overview(size, { width: 60000, height: 40000 }).zoom).toBe(80);
+    expect(frameRect({ x: 2, y: 3, w: 2, h: 2 }, { width: 60000, height: 40000 }, size).zoom).toBe(80);
   });
   it('clamps the centre to the office outline', () => {
     const b = outline(office, WALL_HIGH);
