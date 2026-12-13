@@ -14,9 +14,9 @@ export const ROOF_MODULE_H = 1.5;
 /** The top of the building: the storeys and the roof module (the framing and the top storey's hit box use it). */
 export const towerHeight = (count: number): number => count * STOREY_H + ROOF_MODULE_H;
 
-/** Where a storey's sign hangs: the middle of its front (south) face, 2.4 up. */
+/** Where a storey's sign hangs: the middle of its right-hand (east) face, 2.4 up, so the front stays clear. */
 export function signAnchor(i: number): WorldPt {
-  return { x: FLOOR_W / 2, h: storeyBase(i) + 2.4, y: FLOOR_D };
+  return { x: FLOOR_W, h: storeyBase(i) + 2.4, y: FLOOR_D / 2 };
 }
 
 export type WindowFace = 'south' | 'east';

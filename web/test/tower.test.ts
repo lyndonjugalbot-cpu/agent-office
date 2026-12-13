@@ -20,8 +20,8 @@ describe('tower geometry', () => {
     expect(towerHeight(1)).toBeCloseTo(STOREY_H + ROOF_MODULE_H);
   });
   it('towerHeight includes the roof module', () => expect(towerHeight(6)).toBeCloseTo(19.5));
-  it('hangs the sign on the front face', () => {
-    expect(signAnchor(1)).toEqual({ x: 11, h: 5.4, y: 15 });
+  it('hangs the sign on the middle of the right-hand (east) face, leaving the front clear', () => {
+    expect(signAnchor(1)).toEqual({ x: 22, h: 5.4, y: 7.5 });
   });
   it('puts 12 windows on each storey', () => {
     const w = towerWindows(2);

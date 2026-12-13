@@ -154,7 +154,7 @@ const AgentLabel = memo(function AgentLabel({ agent, x, y, status, action, alert
 
 export interface FloorSign { id: string; label: string; color: string; windows: WindowState; at: WorldPt }
 
-/** The building view's labels: one sign per storey, on the middle of its front face. */
+/** The building view's labels: one sign per storey, on the middle of its right-hand face, as one signboard. */
 export function floorSigns(floors: readonly FloorMap[], windows: readonly WindowState[]): FloorSign[] {
   return floors.map((f, i) => ({ id: f.id, label: f.label, color: f.color, windows: windows[i] ?? 'idle', at: signAnchor(i) }));
 }
@@ -167,7 +167,7 @@ const SignLabel = memo(function SignLabel({ sign, index, hovered, registry, onFl
       <button data-testid={`floor-sign-${sign.id}`} data-windows={sign.windows} data-hover={hovered ? 'true' : undefined}
         onClick={() => onFloor(index)}
         style={{ borderColor: sign.color, '--glow': sign.color } as CSSProperties}
-        className="pointer-events-auto whitespace-nowrap rounded-full border-2 bg-sign px-3 py-0.5 text-[11px] font-semibold text-white shadow-[0_0_12px_var(--glow)] hover:shadow-[0_0_20px_var(--glow)] data-[hover=true]:shadow-[0_0_20px_var(--glow)]">
+        className="pointer-events-auto w-36 truncate whitespace-nowrap rounded-md border-2 bg-sign px-2 py-0.5 text-center text-[11px] font-semibold text-white shadow-[0_0_12px_var(--glow)] hover:shadow-[0_0_20px_var(--glow)] data-[hover=true]:shadow-[0_0_20px_var(--glow)]">
         {sign.label}
       </button>
     </LabelAnchor>
