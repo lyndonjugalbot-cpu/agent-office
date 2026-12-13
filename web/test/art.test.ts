@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { CAR_FORWARD_YAW, CAR_MODELS, CHARACTERS, CLIPS, CLOTHES_MATERIAL, FURNITURE, STREET_PROPS } from '../src/office/art';
+import { CAR_FORWARD_YAW, CAR_MODELS, CHARACTERS, CLIPS, CLOTHES_MATERIAL, STREET_PROPS } from '../src/office/art';
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const file = (url: string): string => join(PUBLIC, url);
@@ -22,7 +22,7 @@ function readGlb(path: string): Gltf {
 }
 
 const STREET = [...CAR_MODELS, ...Object.values(STREET_PROPS).filter((u): u is string => u !== null)];
-const ALL = [...Object.values(FURNITURE), ...CHARACTERS, ...STREET];
+const ALL = [...CHARACTERS, ...STREET];
 
 describe('art index', () => {
   it('every model path exists under web/public', () => {

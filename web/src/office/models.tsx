@@ -1,5 +1,5 @@
 /**
- * Loading and preparing the Kenney models, cloning characters, and the three pieces drawn from simple shapes.
+ * Loading and preparing the interior kit and the Kenney characters, cloning characters, and the lift door.
  * Kenney origins sit at a model's left-front-bottom corner, so everything is placed by its bounding box instead.
  */
 import { useGLTF } from '@react-three/drei';
@@ -11,16 +11,10 @@ import {
   type AnimationAction, type BufferGeometry, type Material, type Object3D,
 } from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { CHARACTERS, CLIPS, CLOTHES_MATERIAL, FURNITURE, INTERIOR, INTERIOR_NAMES, SCREEN_FACE, type FurnitureName, type InteriorName } from './art';
+import { CHARACTERS, CLIPS, CLOTHES_MATERIAL, INTERIOR, INTERIOR_NAMES, type InteriorName } from './art';
 import { FIGURE_H } from './iso';
 import { LIFT_DOOR_H, type Placed } from './scene/parts';
 
-/** One uniform scale for every furniture model: a desk top stands about 0.5 high, about 55 % of FIGURE_H. */
-export const FURNITURE_SIZE = 1.3;
-/** Desks are stretched along their long axis to span this much of their 2-tile rect. */
-export const DESK_SPAN = 1.8;
-/** The window-wall panel keeps the kit's own size: 1 wide, 1.29 high. */
-export const WINDOW_SCALE = 1;
 /** How far a seated figure is lifted so the sit clip (which sits on the ground) lands on the chair seat. */
 export const SEAT_HEIGHT = 0.35;
 
@@ -28,22 +22,16 @@ export const SEAT_HEIGHT = 0.35;
 useGLTF.setDecoderPath('/draco/');
 
 export interface Model { scene: Object3D; animations: AnimationClip[] }
-export interface OfficeModels { furniture: Record<FurnitureName, Model>; characters: ReadonlyMap<string, Model> }
+export interface OfficeModels { characters: ReadonlyMap<string, Model> }
 
-const FURNITURE_NAMES = Object.keys(FURNITURE) as FurnitureName[];
-const PATHS = [...FURNITURE_NAMES.map((n) => FURNITURE[n]), ...CHARACTERS];
 
 /**
- * Every furniture and character model; suspends while they load. The same object on every render (useGLTF returns its
+ * Every character model; suspends while they load. The same object on every render (useGLTF returns its
  * cached array), so it is safe as an effect or memo dependency.
  */
 export function useOfficeModels(): OfficeModels {
-  const loaded: Model[] = useGLTF(PATHS);
-  return useMemo(() => {
-    const furniture = Object.fromEntries(FURNITURE_NAMES.map((n, i) => [n, loaded[i]])) as Record<FurnitureName, Model>;
-    const characters = new Map(CHARACTERS.map((p, i) => [p, loaded[FURNITURE_NAMES.length + i]]));
-    return { furniture, characters };
-  }, [loaded]);
+  const loaded: Model[] = useGLTF(CHARACTERS as string[]);
+  return useMemo(() => ({ characters: new Map(CHARACTERS.map((p, i) => [p, loaded[i]])) }), [loaded]);
 }
 
 const INTERIOR_PATHS = INTERIOR_NAMES.map((n) => INTERIOR[n]);
@@ -128,22 +116,6 @@ export function usePrepared(model: Model, scale: number, spanX?: number, tints?:
   );
   useEffect(() => () => prepared.meshes.forEach((m) => m.geometry.dispose()), [prepared]);
   return prepared;
-}
-
-/** The desk top's height once scaled. */
-export const deskTop = (models: OfficeModels): number => boxOf(models.furniture.desk).getSize(new Vector3()).y * FURNITURE_SIZE;
-
-/** The status panel of a screen model placed by prepareModel on a desk: its centre (model space, yaw 0) and size. */
-export function screenPanel(models: OfficeModels): { offset: Vector3; w: number; h: number } {
-  const box = boxOf(models.furniture.screen);
-  const c = box.getCenter(new Vector3());
-  const s = FURNITURE_SIZE;
-  const offset = new Vector3(
-    (SCREEN_FACE.x - c.x) * s,
-    deskTop(models) + (SCREEN_FACE.y - box.min.y) * s,
-    (SCREEN_FACE.z - c.z) * s + 0.004, // just in front of the model's own panel
-  );
-  return { offset, w: SCREEN_FACE.w * s, h: SCREEN_FACE.h * s };
 }
 
 export interface CharacterRig {
@@ -235,21 +207,6 @@ export function keepRingOnFloor(rig: CharacterRig, lift: number): void {
   if (rig.ring) rig.ring.position.y = RING_LIFT - lift;
 }
 
-/** A pale blue bottle on a white box. */
-export function WaterCooler({ x, y, yaw }: Placed): JSX.Element {
-  return (
-    <group position={[x, 0, y]} rotation={[0, yaw, 0]}>
-      <mesh position={[0, 0.3, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.36, 0.6, 0.36]} />
-        <meshStandardMaterial color="#ffffff" />
-      </mesh>
-      <mesh position={[0, 0.78, 0]} castShadow>
-        <cylinderGeometry args={[0.13, 0.13, 0.36, 20]} />
-        <meshStandardMaterial color="#bfe3f5" transparent opacity={0.85} />
-      </mesh>
-    </group>
-  );
-}
 
 /** A closed lift door, facing +z at yaw 0 with its back at z = 0: a frame, two panels and a lit call button beside it. */
 export function LiftDoor({ x, y, yaw }: Placed): JSX.Element {
@@ -272,33 +229,6 @@ export function LiftDoor({ x, y, yaw }: Placed): JSX.Element {
         <boxGeometry args={[call.w, call.h, call.d]} />
         <meshStandardMaterial color="#fde68a" emissive="#fde68a" emissiveIntensity={0.8} />
       </mesh>
-    </group>
-  );
-}
-
-const NOTES = ['#fde68a', '#a7f3d0', '#bfdbfe'];
-
-/** A whiteboard on two legs with three coloured notes, facing +z at yaw 0. */
-export function ProjectBoard({ x, y, yaw }: Placed): JSX.Element {
-  const w = 2.2, h = 1.1, bottom = 0.55, depth = 0.05;
-  return (
-    <group position={[x, 0, y]} rotation={[0, yaw, 0]}>
-      {[-1, 1].map((side) => (
-        <mesh key={side} position={[side * (w / 2 - 0.1), (bottom + h / 2) / 2, 0]} castShadow>
-          <boxGeometry args={[0.05, bottom + h / 2, 0.05]} />
-          <meshStandardMaterial color="#9ca3af" />
-        </mesh>
-      ))}
-      <mesh position={[0, bottom + h / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[w, h, depth]} />
-        <meshStandardMaterial color="#f8fafc" />
-      </mesh>
-      {NOTES.map((c, i) => (
-        <mesh key={c} position={[(i - 1) * 0.55, bottom + h / 2 + (i === 1 ? 0.15 : -0.05), depth / 2 + 0.003]}>
-          <planeGeometry args={[0.32, 0.32]} />
-          <meshStandardMaterial color={c} />
-        </mesh>
-      ))}
     </group>
   );
 }

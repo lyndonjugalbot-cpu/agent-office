@@ -43,6 +43,20 @@ describe.each([0, 1, 2, 3])('hitFloor at turn %s', (t) => {
     expect(hitFloor(floor, [a, b], rcam, view, s)).toEqual({ kind: 'agent', agentId: near });
     expect(hitFloor(floor, [b, a], rcam, view, s)).toEqual({ kind: 'agent', agentId: near });
   });
+  it.each([
+    [4, 4, { kind: 'hiring' }],
+    [19, 1, { kind: 'board' }],
+    [11, 8, null],
+  ] as const)('a lobby click on tile (%s, %s) gives %o', (x, y, hit) => {
+    const s = toScreen(rcam, view, { x: x + 0.5, h: 0, y: y + 0.5 });
+    expect(hitFloor(floor, [], rcam, view, s)).toEqual(hit);
+  });
+  it('hits a seated agent where it is drawn, at its seat', () => {
+    // Its tile far from where it is drawn, so only the drawn point can hit it.
+    const seated: Walker = { ...walker(3, 8, 8), mode: 'seated', drawX: 3, drawY: 2.55 };
+    const s = toScreen(rcam, view, { x: 3, h: FIGURE_H / 2, y: 2.55 });
+    expect(hitFloor(floor, [seated], rcam, view, s)).toEqual({ kind: 'agent', agentId: 3 });
+  });
   it('finds the hiring desk through the rotated projection', () => {
     const d = floor.hiringDesk!;
     const s = toScreen(rcam, view, { x: d.x + d.w / 2, h: 0, y: d.y + d.h / 2 });

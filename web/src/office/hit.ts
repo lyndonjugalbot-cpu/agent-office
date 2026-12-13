@@ -13,17 +13,17 @@ const MARGIN = 4;
 export type FloorHit = { kind: 'agent'; agentId: number } | { kind: 'hiring' } | { kind: 'board' } | null;
 
 /**
- * An agent's figure is a screen rectangle: +-0.3 tiles-worth of pixels across the foot, from the head down to the foot,
+ * An agent's figure, where it is drawn, is a screen rectangle: +-0.3 tiles-worth of pixels across the foot, from the head down to the foot,
  * grown by 4 px. The walker with the larger rotated x + y (depth) is in front and wins (a later walker wins a tie).
  */
 export function hitFloor(floor: FloorMap, walkers: readonly Walker[], cam: Cam, view: View, s: ScreenPt): FloorHit {
   let best: Walker | null = null;
   for (const w of walkers) {
-    const foot = toScreen(cam, view, { x: w.x + 0.5, h: 0, y: w.y + 0.5 });
-    const head = toScreen(cam, view, { x: w.x + 0.5, h: FIGURE_H, y: w.y + 0.5 });
+    const foot = toScreen(cam, view, { x: w.drawX, h: 0, y: w.drawY });
+    const head = toScreen(cam, view, { x: w.drawX, h: FIGURE_H, y: w.drawY });
     const half = 0.3 * cam.zoom + MARGIN;
     if (s.x < foot.x - half || s.x > foot.x + half || s.y < head.y - MARGIN || s.y > foot.y + MARGIN) continue;
-    if (!best || depth(w.x, w.y, cam.turn) >= depth(best.x, best.y, cam.turn)) best = w;
+    if (!best || depth(w.drawX, w.drawY, cam.turn) >= depth(best.drawX, best.drawY, cam.turn)) best = w;
   }
   if (best) return { kind: 'agent', agentId: best.agentId };
   const p = toFloor(cam, view, s);
