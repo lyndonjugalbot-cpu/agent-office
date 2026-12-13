@@ -66,7 +66,7 @@ describe('findPath', () => {
 
   it('null when either end is not walkable', () => {
     expect(findPath(m, { x: 0, y: 0 }, lift)).toBeNull();
-    expect(findPath(m, m.coffee, lift)).toBeNull(); // furniture
+    expect(findPath(m, { x: 15, y: 5 }, lift)).toBeNull(); // the pantry island
     expect(findPath(m, lift, { x: 2, y: 3 })).toBeNull(); // desk tile
   });
 

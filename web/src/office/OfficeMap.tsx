@@ -151,7 +151,7 @@ export function OfficeView() {
     floors, panelOpen, unavailable, gone, place, agentShown, cameraReset, root,
     cancelDrag: () => { drag.current = null; }, clearHover,
   });
-  const parts = useMemo(() => floorParts(sceneFloor, { sitting: CLIPS.sit !== null, turn: partsTurn }), [sceneFloor, partsTurn]);
+  const parts = useMemo(() => floorParts(sceneFloor, { turn: partsTurn }), [sceneFloor, partsTurn]);
 
   // One wander engine, for the floor shown: a new one (everyone at their desk) for another floor, else told the plan.
   const wander = useRef<Wander | null>(null);

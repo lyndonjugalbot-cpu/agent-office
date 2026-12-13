@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { FALLBACK_COLOUR } from '../src/office/colour';
 import { facingYaw, nearSides, WALL_HIGH, type Side } from '../src/office/iso';
 import { layoutBuilding, type FloorMap } from '../src/office/layout';
-import { floorParts, FLOOR_COLOUR, mix, type FloorParts } from '../src/office/scene/parts';
+import { DEPARTMENT_PLAN } from '../src/office/floorPlan';
+import { floorParts, tintsFor, type FloorParts, type PlacedPiece } from '../src/office/scene/parts';
+import { themeFor, type FeatureProp } from '../src/office/theme';
 
 const agent = (id: number): HiredAgent => ({
   id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', model: 'claude-haiku-5-5',
@@ -15,6 +17,11 @@ const [lobby, floor] = layoutBuilding(
   [{ division: 'engineering', label: 'Engineering', color: '#123456', order: 0, agentIds: ids }],
   ids.map(agent),
 ) as [FloorMap, FloorMap];
+/** A Design floor with three owners. */
+const design = layoutBuilding(
+  [{ division: 'design', label: 'Design', color: '#123456', order: 0, agentIds: [1, 2, 3] }], [1, 2, 3].map(agent),
+)[1];
+const named = (p: FloorParts, name: string): PlacedPiece[] => p.pieces.filter((x) => x.name === name);
 
 /** The sides of the 22 x 15 footprint a tile lies on (corners lie on two). */
 const sidesOf = (x: number, y: number): Side[] => [
@@ -27,7 +34,7 @@ const wallAt = (p: FloorParts, x: number, y: number) =>
 describe('floorParts', () => {
   it.each([[0, ['south', 'east']], [2, ['north', 'west']]] as const)('makes the near walls low at turn %s', (turn, near) => {
     expect(nearSides(turn)).toEqual(near);
-    const p = floorParts(floor, { sitting: true, turn });
+    const p = floorParts(floor, { turn });
     // The 70-tile wall ring, less the lift door.
     expect(p.walls).toHaveLength(69);
     for (const b of p.walls) {
@@ -39,7 +46,7 @@ describe('floorParts', () => {
   });
 
   it('keeps a corner high unless both its sides are near', () => {
-    const p = floorParts(floor, { sitting: true, turn: 0 });
+    const p = floorParts(floor, { turn: 0 });
     expect(wallAt(p, 0, 0)?.near).toBe(false); // NW: both far
     expect(wallAt(p, 21, 0)?.near).toBe(false); // NE: east near, north far
     expect(wallAt(p, 0, 14)?.near).toBe(false); // SW: south near, west far
@@ -50,27 +57,28 @@ describe('floorParts', () => {
     expect(wallAt(p, 0, 5)?.near).toBe(false);
   });
 
-  it('draws back-wall windows and the lift only while the north wall is far', () => {
-    // Interim until Task 6 draws the plan's wall pieces: the floor map no longer lists windows.
-    expect(floorParts(floor, { sitting: true, turn: 0 }).windows).toEqual([]);
-    expect(floorParts(floor, { sitting: true, turn: 0 }).lift).toEqual({ x: 17.5, y: 1, yaw: 0 });
-    expect(floorParts(floor, { sitting: true, turn: 1 }).windows).toHaveLength(0);
-    expect(floorParts(floor, { sitting: true, turn: 1 }).lift).toBeNull();
-    expect(floorParts(floor, { sitting: true, turn: 2 }).lift).toBeNull();
-    expect(floorParts(floor, { sitting: true, turn: 3 }).lift).toEqual({ x: 17.5, y: 1, yaw: 0 });
+  it.each([0, 1, 2, 3])('hangs only far-wall pieces at turn %s', (turn) => {
+    const p = floorParts(floor, { turn });
+    const near = nearSides(turn);
+    // Every department wall piece is on the north or west wall, both near at turn 2.
+    expect(p.wallPieces.length > 0).toBe(turn !== 2);
+    for (const w of p.wallPieces) expect(near).not.toContain(w.side);
+    const windows = p.wallPieces.filter((w) => w.name === 'window-wide');
+    expect(windows).toHaveLength(near.includes('north') ? 0 : 3);
+    expect(p.lift === null).toBe(near.includes('north'));
   });
 
   it('closes the gap above the lift door with a lintel only while the lift is drawn', () => {
     for (const turn of [0, 3]) {
-      expect(floorParts(floor, { sitting: true, turn }).liftLintel).toEqual({ rect: { x: 17, y: 0, w: 1, h: 1 }, bottom: 2.1, top: WALL_HIGH });
+      expect(floorParts(floor, { turn }).liftLintel).toEqual({ rect: { x: 17, y: 0, w: 1, h: 1 }, bottom: 2.1, top: WALL_HIGH });
     }
-    for (const turn of [1, 2]) expect(floorParts(floor, { sitting: true, turn }).liftLintel).toBeNull();
-    expect(floorParts(lobby, { sitting: true, turn: 0 }).liftLintel?.rect).toEqual({ x: 17, y: 0, w: 1, h: 1 });
+    for (const turn of [1, 2]) expect(floorParts(floor, { turn }).liftLintel).toBeNull();
+    expect(floorParts(lobby, { turn: 0 }).liftLintel?.rect).toEqual({ x: 17, y: 0, w: 1, h: 1 });
   });
 
   it('leaves door tiles without walls', () => {
-    expect(wallAt(floorParts(floor, { sitting: true, turn: 0 }), 17, 0)).toBeUndefined();
-    const p = floorParts(lobby, { sitting: true, turn: 0 });
+    expect(wallAt(floorParts(floor, { turn: 0 }), 17, 0)).toBeUndefined();
+    const p = floorParts(lobby, { turn: 0 });
     expect(wallAt(p, 17, 0)).toBeUndefined();
     expect(wallAt(p, 11, 14)).toBeUndefined();
     expect(p.walls).toHaveLength(68);
@@ -79,68 +87,84 @@ describe('floorParts', () => {
     expect(p.floors.some((f) => f.x === 11 && f.y === 14)).toBe(true);
   });
 
-  it('tints only the work area', () => {
-    const p = floorParts(floor, { sitting: true, turn: 0 });
-    const at = (x: number, y: number) => p.floors.find((f) => f.x === x && f.y === y)?.color;
-    expect(at(5, 5)).toBe(mix(FLOOR_COLOUR, '#123456', 0.25));
-    expect(at(15, 5)).toBe(FLOOR_COLOUR);
-    expect(at(0, 0)).toBeUndefined(); // wall
-    expect(new Set(floorParts(lobby, { sitting: true, turn: 0 }).floors.map((f) => f.color))).toEqual(new Set([FLOOR_COLOUR]));
+  it('lays the theme zone planes, with a floor under each door', () => {
+    const p = floorParts(design, { turn: 0 });
+    expect(p.floors.slice(0, 3)).toEqual([
+      { x: 1, y: 1, w: 12, h: 13, color: '#a97a50' },
+      { x: 13, y: 1, w: 1.5, h: 13, color: '#8a623d' },
+      { x: 14.5, y: 1, w: 6.5, h: 13, color: '#9c6f47' },
+    ]);
+    expect(p.wallColour).toBe('#b45a41');
+    expect(p.theme.name).toBe('design');
   });
 
-  it('places desks, screens, keyboards and chairs for each desk', () => {
-    const p = floorParts(floor, { sitting: true, turn: 0 });
-    expect(p.desks).toHaveLength(5);
-    // Desk 0 is { x: 2, y: 3, w: 2, h: 1 }, its chair at (2, 4).
-    expect(p.desks[0]).toEqual({ agentId: 1, x: 3, y: 3.5, yaw: 0 });
-    expect(p.screens[0]).toMatchObject({ agentId: 1, x: 2.5, yaw: 0 });
-    expect(p.keyboards).toHaveLength(5);
-    // Desk 1's chair is now north of it, at (2, 2) (interim drawing until Task 6).
-    expect(p.chairs[0]).toMatchObject({ agentId: 1, x: 2.5, y: 2.5 });
-    expect(floorParts(floor, { sitting: false, turn: 0 }).chairs[0].y).toBe(3);
+  it('places every plan piece and a desk and chair at each of the twelve stations', () => {
+    const p = floorParts(design, { turn: 0 });
+    const stationPieces = 24;
+    const featureExtra = 1; // the design easel feature is two models
+    expect(p.pieces).toHaveLength(DEPARTMENT_PLAN.pieces.length + stationPieces + featureExtra);
+    expect(named(p, 'desk')).toHaveLength(12);
+    expect(named(p, 'chair')).toHaveLength(12);
+    expect(p.screens.map((s) => s.agentId)).toEqual([1, 2, 3]);
+    expect(p.rugs.map((r) => r.name)).toEqual(['rug', 'rug', 'rug', 'round-rug', 'rug']);
+    expect(p.rugs[3].size).toEqual({ w: 4.7, d: 4.7 });
   });
 
-  it('places the break corner facing into the room', () => {
-    const p = floorParts(floor, { sitting: true, turn: 0 });
-    // Interim positions from the new plan until Task 6 draws every piece.
-    expect(p.coffee).toMatchObject({ x: 15.5, y: 5.5 });
-    expect(p.water).toMatchObject({ x: 14.5, y: 1.5 });
-    expect(p.sofas).toHaveLength(1);
-    expect(p.plants).toHaveLength(7);
-    expect(p.hiringDesk).toBeNull();
-    expect(p.board).toBeNull();
-    const l = floorParts(lobby, { sitting: true, turn: 0 });
-    expect(l.coffee).toMatchObject({ x: 1.5, y: 6.5 });
+  it('turns each desk away from its chair', () => {
+    const desks = named(floorParts(design, { turn: 0 }), 'desk');
+    expect(desks[0]).toMatchObject({ x: 3, y: 3.5, yaw: facingYaw('up') });
+    expect(desks[2]).toMatchObject({ x: 3, y: 4.5, yaw: facingYaw('down') });
   });
 
-  it('places the lobby pieces and nothing at desks', () => {
-    const p = floorParts(lobby, { sitting: true, turn: 0 });
-    expect(p.hiringDesk).toEqual({ x: 4.5, y: 4, yaw: 0 });
-    expect(p.board).toEqual({ x: 19.5, y: 1.5, yaw: 0 });
-    expect(p.desks).toEqual([]);
+  it('tucks an unowned chair 0.3 closer to its desk', () => {
+    const chairs = named(floorParts(design, { turn: 0 }), 'chair');
+    expect(chairs[0]).toMatchObject({ x: 3, y: 2.55 }); // owned, station 1: at its seat
+    expect(chairs[4].y).toBeCloseTo(2.55 + 0.3); // unowned, station 5 (pod B), south-facing like station 1
+  });
+
+  it.each([
+    ['server', [['server', -0.52], ['server', 0.52]]],
+    ['easel', [['easel', -0.6], ['easel', 0.6]]],
+    ['board', [['chart-board', 0]]],
+    ['meeting', [['whiteboard', 0]]],
+    ['shelf', [['bookshelf', 0]]],
+  ] as Array<[FeatureProp, Array<[string, number]>]>)('draws the %s feature', (feature, models) => {
+    const theme = { ...themeFor(design), feature };
+    const p = floorParts(design, { turn: 0, theme });
+    const f = DEPARTMENT_PLAN.pieces.find((x) => x.kind === 'feature')!.area;
+    const cx = f.x + f.w / 2;
+    const got = p.pieces.filter((x) => ['server', 'easel', 'chart-board', 'whiteboard', 'bookshelf'].includes(x.name) && x.y < 9);
+    expect(got.map((x) => [x.name, Math.round((x.x - cx) * 100) / 100])).toEqual(models);
+  });
+
+  it('tints by colour role', () => {
+    const t = themeFor(design);
+    expect(tintsFor('sofa', t).main).toBe('#e8c39a');
+    expect(tintsFor('chair', t).main).toBe('#2f6f6a');
+    expect(tintsFor('island', t).main).toBe('#2f6f6a');
+    expect(tintsFor('fridge', t).main).toBeUndefined();
+    expect(tintsFor('rug', t)).toMatchObject({ rug: '#7a3b2e', rug_border: '#e8c39a', accent: '#e8c39a', accent2: '#2f6f6a' });
+  });
+
+  it('lights the floor warmly at the plan lights', () => {
+    const p = floorParts(design, { turn: 0 });
+    expect(p.lights).toHaveLength(DEPARTMENT_PLAN.lights.length);
+    expect(p.lights.every((l) => l.colour === '#ffd9a0')).toBe(true);
+  });
+
+  it('sets out the lobby: reception, the hiring desk, the board at the credenza and the chandelier', () => {
+    const p = floorParts(lobby, { turn: 0 });
+    expect(named(p, 'reception')).toHaveLength(1);
+    expect(p.hiringDesk).toMatchObject({ x: 4.45, y: 4 });
+    expect(p.board!.x).toBeCloseTo(19.45);
+    expect(p.board!.y).toBeCloseTo(1.325);
+    expect(p.lights.some((l) => l.kind === 'chandelier')).toBe(true);
     expect(p.screens).toEqual([]);
-    expect(p.keyboards).toEqual([]);
-    expect(p.chairs).toEqual([]);
-    expect(p.sofas).toHaveLength(2);
-  });
-
-  it('lists the light pools: every desk and the break corner on a department floor', () => {
-    const p = floorParts(floor, { sitting: true, turn: 0 });
-    expect(p.pools).toHaveLength(p.desks.length + 1);
-    expect(p.pools.slice(0, -1)).toEqual(p.desks.map(({ x, y, yaw }) => ({ x, y, yaw })));
-    const b = floor.breakCorner!;
-    expect(p.pools[p.pools.length - 1]).toEqual({ x: b.x + b.w / 2, y: b.y + b.h / 2, yaw: 0 });
-  });
-
-  it('lists the lobby pools: the hiring desk, the project board and each sofa', () => {
-    const p = floorParts(lobby, { sitting: true, turn: 0 });
-    expect(p.pools).toHaveLength(2 + p.sofas.length);
-    expect(p.pools.slice(0, 2)).toEqual([p.hiringDesk, p.board]);
-    expect(p.pools.slice(2)).toEqual(p.sofas);
+    expect(named(p, 'desk')).toHaveLength(1); // the hiring desk
   });
 
   it('takes the accent from the floor colour', () => {
-    expect(floorParts(floor, { sitting: true, turn: 0 }).accent).toBe('#123456');
-    expect(floorParts({ ...floor, color: 'not a colour' }, { sitting: true, turn: 0 }).accent).toBe(FALLBACK_COLOUR);
+    expect(floorParts(floor, { turn: 0 }).accent).toBe('#123456');
+    expect(floorParts({ ...floor, color: 'not a colour' }, { turn: 0 }).accent).toBe(FALLBACK_COLOUR);
   });
 });

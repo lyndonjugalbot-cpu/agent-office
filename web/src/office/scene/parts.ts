@@ -1,21 +1,59 @@
 /**
- * The floor plan turned into placed 3D pieces. Pure: no three.js, so it can be unit-tested.
- * World units are tiles: a Placed point (x, y) is world (x, 0, y); yaw turns a model that faces +z (iso.ts).
+ * A floor's plan turned into placed 3D pieces in its theme. Pure: no three.js, so it can be unit-tested.
+ * World units are tiles: a placed point (x, y) is world (x, 0, y); yaw turns a model that faces +z (iso.ts).
+ * Every kit model's front is +z (app +y), except the chair, which faces -z (toward its desk).
  */
+import { KIT_SCREEN, type InteriorName } from '../art';
 import { FALLBACK_COLOUR, normaliseColour } from '../colour';
-import { facingYaw, nearSides, WALL_HIGH, type Side } from '../iso';
-import type { DeskMap, FloorMap } from '../layout';
-import { FLOOR_W, type Pt, type TileKind, type TileRect } from '../tiles';
+import type { Light, Piece, PieceKind, WallKind, WallPiece } from '../floorPlan';
+import { facingYaw, nearSides, WALL_HIGH, type Facing, type Side } from '../iso';
+import type { FloorMap, Station } from '../layout';
+import { themeFor, type FeatureProp, type FloorTheme } from '../theme';
+import type { TileRect } from '../tiles';
 
 export interface Placed { x: number; y: number; yaw: number }
 
-export const FLOOR_COLOUR = '#d4d8de';
-/** How much of a floor's colour tints its work area. */
-const ROOM_TINT = 0.25;
-/** Where the screen and keyboard stand across the desk's depth, from its back edge (desk.y). */
-export const SCREEN_DEPTH = 0.38, KEYBOARD_DEPTH = 0.62;
+export interface PlacedPiece {
+  name: InteriorName; x: number; y: number; yaw: number; tints: Record<string, string>;
+  /** Rugs only: the footprint the model is stretched to (x by w, z by d); null keeps the model's own size. */
+  size: { w: number; d: number } | null;
+}
+/** A piece hung on the inner face of a wall: centred at (x, y), `along` wide, its bottom at height `bottom`. */
+export interface PlacedWall {
+  name: InteriorName; side: Side; x: number; y: number; yaw: number; along: number; bottom: number;
+  tints: Record<string, string>;
+}
 
-const FLOOR_LIKE: ReadonlySet<TileKind> = new Set(['floor', 'door', 'desk', 'chair', 'furniture']);
+/** The lift door's frame height (models.tsx LiftDoor). */
+export const LIFT_DOOR_H = 2.1;
+/** A wall piece over a tile from height `bottom` to `top`. */
+export interface Lintel { rect: TileRect; bottom: number; top: number }
+/** A wall tile of a floor: drawn WALL_LOW when near (on the camera's side), else WALL_HIGH. */
+export interface WallBlock { rect: TileRect; near: boolean }
+
+export interface FloorParts {
+  /** The zone planes, then one tile under each door. */
+  floors: Array<{ x: number; y: number; w: number; h: number; color: string }>;
+  walls: WallBlock[];
+  wallColour: string;
+  rugs: PlacedPiece[];
+  /** Every plan piece, plus each station's desk and chair. */
+  pieces: PlacedPiece[];
+  /** Only those on a far wall. */
+  wallPieces: PlacedWall[];
+  /** Null while the north wall is near. */
+  lift: Placed | null;
+  /** The wall over the lift door, from the door's top to the wall's; null with the lift. */
+  liftLintel: Lintel | null;
+  /** The lit monitor panels of owned desks: centre on the floor plan, facing yaw (height KIT_SCREEN.y). */
+  screens: Array<Placed & { agentId: number }>;
+  /** Each pendant, lamp and chandelier: drawn as a model and a warm pool under it. */
+  lights: Array<Light & { colour: string }>;
+  hiringDesk: Placed | null; board: Placed | null;
+  theme: FloorTheme;
+  /** The floor's colour, for its edge glow. */
+  accent: string;
+}
 
 /** `amount` of `colour` mixed into `base`, as #rrggbb. */
 export function mix(base: string, colour: string, amount: number): string {
@@ -24,61 +62,98 @@ export function mix(base: string, colour: string, amount: number): string {
   return `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
-const inRect = (r: TileRect, x: number, y: number): boolean => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-const centreOf = (r: TileRect, yaw = 0): Placed => ({ x: r.x + r.w / 2, y: r.y + r.h / 2, yaw });
-const tileCentre = (p: Pt, yaw = 0): Placed => ({ x: p.x + 0.5, y: p.y + 0.5, yaw });
+/** The warm colour of every light pool. */
+export const LIGHT_COLOUR = '#ffd9a0';
+/** How far an unowned chair is pushed in under its desk. */
+export const TUCK = 0.3;
 
-type DeskParts = Pick<FloorParts, 'desks' | 'screens' | 'keyboards' | 'chairs'>;
+const MODEL: Partial<Record<PieceKind, InteriorName>> = {
+  'window-seat': 'armchair', arcade: 'arcade-cabinet', pinball: 'pinball-table', 'coffee-bar': 'coffee-counter',
+  'hiring-desk': 'desk', 'office-chair': 'chair', plant: 'plant-large',
+};
+const WALL_MODEL: Record<WallKind, InteriorName> = {
+  window: 'window-wide', art: 'art-frame', clock: 'clock', neon: 'neon-sign', 'feature-wall': 'feature-wall',
+  'key-board': 'key-board', 'project-board': 'project-board',
+};
+const LIGHT_MODEL: Record<Light['kind'], InteriorName> = { pendant: 'pendant', 'floor-lamp': 'floor-lamp', chandelier: 'chandelier' };
+/** The theme feature's models and their offsets along the feature's length. */
+const FEATURE: Record<FeatureProp, Array<[InteriorName, number]>> = {
+  server: [['server', -0.52], ['server', 0.52]],
+  easel: [['easel', -0.6], ['easel', 0.6]],
+  board: [['chart-board', 0]],
+  meeting: [['whiteboard', 0]],
+  shelf: [['bookshelf', 0]],
+};
 
-/** A desk, its screen and keyboard, and its chair for each desk. */
-function deskParts(at: readonly DeskMap[], sitting: boolean): DeskParts {
-  const out: DeskParts = { desks: [], screens: [], keyboards: [], chairs: [] };
-  for (const { agentId, desk, chair } of at) {
-    const column = chair.x + 0.5;
-    out.desks.push({ agentId, ...centreOf(desk) });
-    out.screens.push({ agentId, x: column, y: desk.y + SCREEN_DEPTH, yaw: 0 });
-    out.keyboards.push({ x: column, y: desk.y + KEYBOARD_DEPTH, yaw: 0 });
-    // The chair's back faces the camera; without a sit clip it is pushed back so the standing figure isn't inside it.
-    out.chairs.push({ agentId, x: column, y: chair.y + 0.5 + (sitting ? 0 : 0.5), yaw: facingYaw('up') });
+const MAIN_IS_ACCENT: ReadonlySet<string> = new Set(['sofa', 'stool', 'armchair', 'window-seat', 'ottoman']);
+const MAIN_IS_ACCENT2: ReadonlySet<string> = new Set(['desk', 'chair', 'office-chair', 'hiring-desk', 'island']);
+
+/** The theme colours for a model's tinted materials (spec "Colour roles"). */
+export function tintsFor(kind: PieceKind | 'rug' | WallKind, theme: FloorTheme): Record<string, string> {
+  const t: Record<string, string> = { accent: theme.accent, accent2: theme.accent2, rug: theme.rug, rug_border: theme.rugBorder };
+  if (MAIN_IS_ACCENT.has(kind)) t.main = theme.accent;
+  else if (MAIN_IS_ACCENT2.has(kind)) t.main = theme.accent2;
+  return t;
+}
+
+const opposite = (f: 'up' | 'down'): Facing => (f === 'down' ? 'up' : 'down');
+const centre = (a: { x: number; y: number; w: number; h: number }): { x: number; y: number } => ({ x: a.x + a.w / 2, y: a.y + a.h / 2 });
+
+/** A desk and a chair at a station; the chair at its seat when owned, tucked toward the desk when not. */
+function stationPieces(s: Station, theme: FloorTheme): PlacedPiece[] {
+  const yaw = facingYaw(opposite(s.facing));
+  const tuck = s.agentId === null ? (s.facing === 'down' ? TUCK : -TUCK) : 0;
+  return [
+    { name: 'desk', ...centre(s.desk), yaw, tints: tintsFor('desk', theme), size: null },
+    { name: 'chair', x: s.seat.x, y: s.seat.y + tuck, yaw, tints: tintsFor('chair', theme), size: null },
+  ];
+}
+
+/** The monitor panel of an owned desk, from KIT_SCREEN turned by the desk's yaw. */
+function screenOf(s: Station): Placed & { agentId: number } {
+  const yaw = facingYaw(opposite(s.facing));
+  const c = centre(s.desk);
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  return {
+    agentId: s.agentId!,
+    x: c.x + KIT_SCREEN.x * cos + KIT_SCREEN.z * sin,
+    y: c.y - KIT_SCREEN.x * sin + KIT_SCREEN.z * cos,
+    yaw,
+  };
+}
+
+/** A plan piece's models: the feature may be several. */
+function piecesOf(p: Piece, theme: FloorTheme): PlacedPiece[] {
+  const c = centre(p.area);
+  const yaw = facingYaw(p.facing);
+  const tints = tintsFor(p.kind, theme);
+  if (p.kind === 'feature') {
+    // Along the area's long side.
+    const alongX = p.area.w >= p.area.h;
+    return FEATURE[theme.feature].map(([name, off]) =>
+      ({ name, x: c.x + (alongX ? off : 0), y: c.y + (alongX ? 0 : off), yaw, tints, size: null }));
   }
-  return out;
+  const name = MODEL[p.kind] ?? (p.kind as InteriorName);
+  return [{ name, ...c, yaw, tints, size: null }];
 }
 
-/** The lift door's frame height (models.tsx LiftDoor). */
-export const LIFT_DOOR_H = 2.1;
-/** A wall piece over a tile from height `bottom` to `top`. */
-export interface Lintel { rect: TileRect; bottom: number; top: number }
-
-/** A wall tile of a floor: drawn WALL_LOW when near (on the camera's side), else WALL_HIGH. */
-export interface WallBlock { rect: TileRect; near: boolean }
-export interface FloorParts {
-  floors: Array<{ x: number; y: number; color: string }>;
-  walls: WallBlock[];
-  /** Only while the north wall is far. */
-  windows: Placed[];
-  /** Null while the north wall is near. */
-  lift: Placed | null;
-  /** The wall over the lift door, from the door's top to the wall's; null with the lift. */
-  liftLintel: Lintel | null;
-  desks: Array<Placed & { agentId: number }>;
-  screens: Array<Placed & { agentId: number }>;
-  keyboards: Placed[];
-  chairs: Array<Placed & { agentId: number }>;
-  plants: Placed[];
-  sofas: Placed[];
-  coffee: Placed; water: Placed;
-  hiringDesk: Placed | null; board: Placed | null;
-  /** Where the evening's warm light pools lie: each desk and the break corner, or the lobby's desk, board and sofas. */
-  pools: Placed[];
-  /** The floor's colour, for its edge glow. */
-  accent: string;
+/** Where a wall piece hangs: on the wall's inner face, facing into the room. */
+function wallPieceOf(w: WallPiece, floor: FloorMap, theme: FloorTheme): PlacedWall {
+  const mid = (w.from + w.to) / 2;
+  const at: Record<Side, [number, number, Facing]> = {
+    north: [mid, 1, 'down'], south: [mid, floor.height - 1, 'up'],
+    west: [1, mid, 'right'], east: [floor.width - 1, mid, 'left'],
+  };
+  const [x, y, facing] = at[w.side];
+  return { name: WALL_MODEL[w.kind], side: w.side, x, y, yaw: facingYaw(facing), along: w.to - w.from, bottom: w.bottom, tints: tintsFor(w.kind, theme) };
 }
 
-/** One floor of the building, seen at quarter turn `turn`: its two near walls low, the back-wall pieces only while it stands. */
-export function floorParts(floor: FloorMap, opts: { sitting: boolean; turn: number }): FloorParts {
+/** One floor of the building, seen at quarter turn `turn`: its two near walls low, wall pieces only on far walls. */
+export function floorParts(floor: FloorMap, opts: { turn: number; theme?: FloorTheme }): FloorParts {
+  const theme = opts.theme ?? themeFor(floor);
+  const plan = floor.plan;
   const near = nearSides(opts.turn);
   const northFar = !near.includes('north');
-  const tint = mix(FLOOR_COLOUR, normaliseColour(floor.color, FALLBACK_COLOUR), ROOM_TINT);
   const sidesOf = (x: number, y: number): Side[] => {
     const s: Side[] = [];
     if (y === 0) s.push('north');
@@ -88,44 +163,49 @@ export function floorParts(floor: FloorMap, opts: { sitting: boolean; turn: numb
     return s;
   };
 
-  const floors: FloorParts['floors'] = [];
+  const floors: FloorParts['floors'] = plan.zones.map((z) => ({ ...z.area, color: theme[z.role] }));
   const walls: WallBlock[] = [];
   for (let y = 0; y < floor.height; y++) {
     for (let x = 0; x < floor.width; x++) {
       const k = floor.tiles[y * floor.width + x];
-      if (FLOOR_LIKE.has(k)) {
-        floors.push({ x, y, color: floor.work && inRect(floor.work, x, y) ? tint : FLOOR_COLOUR });
-      } else if (k === 'wall') {
+      if (k === 'door') floors.push({ x, y, w: 1, h: 1, color: theme.floorWork });
+      else if (k === 'wall') {
         const sides = sidesOf(x, y);
         walls.push({ rect: { x, y, w: 1, h: 1 }, near: sides.length > 0 && sides.every((s) => near.includes(s)) });
       }
     }
   }
 
-  // The break corner's pieces face into the room.
-  const facingIn = (p: Pt): Placed => tileCentre(p, facingYaw(p.x < FLOOR_W / 2 ? 'right' : 'left'));
-  const hiringDesk = floor.hiringDesk ? centreOf(floor.hiringDesk) : null;
-  const board = floor.projectBoard ? centreOf(floor.projectBoard) : null;
-  const sofas = floor.sofas.map((s) => centreOf(s, facingYaw('up')));
-  const desk = deskParts(floor.desks, opts.sitting);
-  const pools: Placed[] = floor.hiringDesk || floor.projectBoard
-    ? [hiringDesk, board, ...sofas].filter((p): p is Placed => p !== null)
-    : [...desk.desks.map(({ x, y, yaw }) => ({ x, y, yaw })), ...(floor.breakCorner ? [centreOf(floor.breakCorner)] : [])];
+  const rugs: PlacedPiece[] = plan.rugs.map((r) => ({
+    name: r.shape === 'round' ? 'round-rug' : 'rug', ...centre(r.area), yaw: 0,
+    tints: tintsFor('rug', theme), size: { w: r.area.w, d: r.area.h },
+  }));
+  const pieces = [
+    ...plan.pieces.flatMap((p) => piecesOf(p, theme)),
+    ...floor.stations.flatMap((s) => stationPieces(s, theme)),
+  ];
+  const placed = (kind: PieceKind): Placed | null => {
+    const p = plan.pieces.find((x) => x.kind === kind);
+    return p ? { ...centre(p.area), yaw: facingYaw(p.facing) } : null;
+  };
+
   return {
     floors,
     walls,
-    // On the back wall's south face (y = 1).
-    windows: northFar ? floor.windows.map((w) => ({ x: w.x + 0.5, y: 1, yaw: 0 })) : [],
+    wallColour: theme.wall,
+    rugs,
+    pieces,
+    wallPieces: plan.wall.filter((w) => !near.includes(w.side)).map((w) => wallPieceOf(w, floor, theme)),
     lift: northFar ? { x: floor.lift.x + 0.5, y: 1, yaw: 0 } : null,
     liftLintel: northFar ? { rect: { x: floor.lift.x, y: floor.lift.y, w: 1, h: 1 }, bottom: LIFT_DOOR_H, top: WALL_HIGH } : null,
-    ...desk,
-    plants: floor.plants.map((p) => tileCentre(p)),
-    sofas,
-    coffee: facingIn(floor.coffee),
-    water: facingIn(floor.water),
-    hiringDesk,
-    board,
-    pools,
+    screens: floor.stations.filter((s) => s.agentId !== null).map(screenOf),
+    lights: plan.lights.map((l) => ({ ...l, colour: LIGHT_COLOUR })),
+    hiringDesk: placed('hiring-desk'),
+    board: placed('credenza'),
+    theme,
     accent: normaliseColour(floor.color, FALLBACK_COLOUR),
   };
 }
+
+/** The model drawn for each light. */
+export const lightModel = (l: Light): InteriorName => LIGHT_MODEL[l.kind];

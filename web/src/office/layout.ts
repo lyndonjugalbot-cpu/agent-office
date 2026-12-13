@@ -46,20 +46,12 @@ export interface FloorMap extends Grid {
   plan: FloorPlan;
   /** Department floors: all twelve desks, owned or not. The lobby: none. */
   stations: Station[];
-  work: TileRect | null;
-  breakCorner: TileRect | null;
   /** Occupied desks only; deskIndex is 0-11 on this floor. */
   desks: DeskMap[];
-  /** Wall tiles on the back wall. */
-  windows: Pt[];
-  plants: Pt[];
   /** A 'door' tile in the back wall. */
   lift: Pt;
   /** Lobby only: a 'door' tile in the front wall. */
   entrance: Pt | null;
-  coffee: Pt;
-  water: Pt;
-  sofas: TileRect[];
   hiringDesk: TileRect | null;
   projectBoard: TileRect | null;
   spots: Spot[];
@@ -70,7 +62,7 @@ export const DESKS_PER_FLOOR = 12;
 
 interface FloorBase { id: string; kind: FloorKind; division: string | null; number: number; label: string; color: string }
 
-/** The empty shell every floor shares: wall ring, floor inside, the lift door and the back-wall windows. */
+/** The empty shell every floor shares: wall ring, floor inside and the lift door. */
 function floorShell(base: FloorBase): FloorMap {
   const tiles: TileKind[] = new Array<TileKind>(FLOOR_W * FLOOR_D).fill('wall');
   for (let y = 1; y < FLOOR_D - 1; y++) for (let x = 1; x < FLOOR_W - 1; x++) tiles[y * FLOOR_W + x] = 'floor';
@@ -80,10 +72,7 @@ function floorShell(base: FloorBase): FloorMap {
     ...base, width: FLOOR_W, height: FLOOR_D, tiles,
     inner: { x: 1, y: 1, w: FLOOR_W - 2, h: FLOOR_D - 2 },
     plan: LOBBY_PLAN, stations: [],
-    work: null, breakCorner: null, desks: [],
-    windows: [],
-    plants: [], lift, entrance: null,
-    coffee: { x: 0, y: 0 }, water: { x: 0, y: 0 }, sofas: [],
+    desks: [], lift, entrance: null,
     hiringDesk: null, projectBoard: null, spots: [],
   };
 }
@@ -99,19 +88,6 @@ function placePlan(f: FloorMap, plan: FloorPlan): void {
   for (const p of plan.pieces) {
     if (p.blocks) coveredTiles(p.area).forEach((t) => setTile(f, t, p.blocks!));
   }
-  // Kept for the drawing code until it reads the plan directly (removed with it).
-  const firstTile = (kind: string): Pt => {
-    const p = plan.pieces.find((x) => x.kind === kind);
-    return p ? coveredTiles(p.area)[0] : { x: 0, y: 0 };
-  };
-  f.coffee = firstTile(plan === LOBBY_PLAN ? 'coffee-bar' : 'island');
-  f.water = firstTile('water-cooler');
-  f.sofas = plan.pieces.filter((p) => p.kind === 'sofa').map((p) => {
-    const t = coveredTiles(p.area);
-    const xs = t.map((q) => q.x), ys = t.map((q) => q.y);
-    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + 1, h: Math.max(...ys) - Math.min(...ys) + 1 };
-  });
-  f.plants = plan.pieces.filter((p) => p.kind === 'plant').map((p) => coveredTiles(p.area)[0]);
 }
 
 /** The covered tiles of a plan piece, as one rect. */
@@ -133,8 +109,6 @@ function lobbyFloor(): FloorMap {
 
 function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   const f = floorShell(base);
-  f.work = { x: 1, y: 1, w: 12, h: 13 };
-  f.breakCorner = { x: 15, y: 1, w: 6, h: 13 };
   placePlan(f, DEPARTMENT_PLAN);
   const division = base.division;
   f.stations = DEPARTMENT_PLAN.stations.map((s, i) => ({ ...s, agentId: agentIds[i] ?? null }));

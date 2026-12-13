@@ -11,7 +11,7 @@ import {
   type AnimationAction, type BufferGeometry, type Material, type Object3D,
 } from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { CHARACTERS, CLIPS, CLOTHES_MATERIAL, FURNITURE, SCREEN_FACE, type FurnitureName } from './art';
+import { CHARACTERS, CLIPS, CLOTHES_MATERIAL, FURNITURE, INTERIOR, INTERIOR_NAMES, SCREEN_FACE, type FurnitureName, type InteriorName } from './art';
 import { FIGURE_H } from './iso';
 import { LIFT_DOOR_H, type Placed } from './scene/parts';
 
@@ -46,6 +46,14 @@ export function useOfficeModels(): OfficeModels {
   }, [loaded]);
 }
 
+const INTERIOR_PATHS = INTERIOR_NAMES.map((n) => INTERIOR[n]);
+
+/** The interior kit's models by name; suspends while they load. Stable across renders, like useOfficeModels. */
+export function useInteriorModels(): Record<InteriorName, Model> {
+  const loaded: Model[] = useGLTF(INTERIOR_PATHS);
+  return useMemo(() => Object.fromEntries(INTERIOR_NAMES.map((n, i) => [n, loaded[i]])) as Record<InteriorName, Model>, [loaded]);
+}
+
 const boxes = new WeakMap<Object3D, Box3>();
 /** The model's own bounding box, unscaled; cached per loaded scene. */
 export function boxOf(model: Model): Box3 {
@@ -61,7 +69,13 @@ export function boxOf(model: Model): Box3 {
 /** A model's meshes with the placement baked into copies of their geometry: centred on x/z, standing on y = 0. */
 export interface Prepared { meshes: Mesh[]; size: Vector3 }
 
-export function prepareModel(model: Model, scale: number, spanX?: number): Prepared {
+/**
+ * `tints` recolours the model's materials by name (a copy of each, so the loaded model keeps its own): the theme's
+ * main / accent / accent2 / rug / rug_border.
+ */
+export function prepareModel(
+  model: Model, scale: number, spanX?: number, tints?: Readonly<Record<string, string>>,
+): Prepared {
   const box = boxOf(model);
   const raw = box.getSize(new Vector3());
   const sx = spanX !== undefined && raw.x > 0 ? spanX / raw.x : scale;
@@ -75,7 +89,7 @@ export function prepareModel(model: Model, scale: number, spanX?: number): Prepa
     if (!m.isMesh) return;
     const geometry = m.geometry.clone();
     geometry.applyMatrix4(place.clone().multiply(rootInverse).multiply(m.matrixWorld));
-    const copy = new Mesh(geometry, m.material);
+    const copy = new Mesh(geometry, tinted(m.material, tints));
     copy.castShadow = true;
     copy.receiveShadow = true;
     meshes.push(copy);
@@ -83,9 +97,35 @@ export function prepareModel(model: Model, scale: number, spanX?: number): Prepa
   return { meshes, size: new Vector3(raw.x * sx, raw.y * scale, raw.z * scale) };
 }
 
-/** prepareModel, memoised, with its geometry copies disposed when the model or the scale changes or on unmount. */
-export function usePrepared(model: Model, scale: number, spanX?: number): Prepared {
-  const prepared = useMemo(() => prepareModel(model, scale, spanX), [model, scale, spanX]);
+/** Tinted copies of the materials named in `tints`, cached per material and colour; the rest as they are. */
+const tintCache = new WeakMap<Material, Map<string, Material>>();
+function tintOne(mat: Material, tints: Readonly<Record<string, string>> | undefined): Material {
+  const colour = tints?.[mat.name];
+  if (!colour || !('color' in mat)) return mat;
+  let byColour = tintCache.get(mat);
+  if (!byColour) { byColour = new Map(); tintCache.set(mat, byColour); }
+  let copy = byColour.get(colour);
+  if (!copy) {
+    copy = mat.clone();
+    (copy as MeshStandardMaterial).color.set(colour);
+    byColour.set(colour, copy);
+  }
+  return copy;
+}
+function tinted(material: Material | Material[], tints: Readonly<Record<string, string>> | undefined): Material | Material[] {
+  return Array.isArray(material) ? material.map((m) => tintOne(m, tints)) : tintOne(material, tints);
+}
+
+/**
+ * prepareModel, memoised on the model, scale and tint colours, with its geometry copies disposed when those change or
+ * on unmount.
+ */
+export function usePrepared(model: Model, scale: number, spanX?: number, tints?: Readonly<Record<string, string>>): Prepared {
+  const tintKey = tints ? JSON.stringify(tints) : '';
+  const prepared = useMemo(
+    () => prepareModel(model, scale, spanX, tintKey ? (JSON.parse(tintKey) as Record<string, string>) : undefined),
+    [model, scale, spanX, tintKey],
+  );
   useEffect(() => () => prepared.meshes.forEach((m) => m.geometry.dispose()), [prepared]);
   return prepared;
 }
