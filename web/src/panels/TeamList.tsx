@@ -1,16 +1,27 @@
 import { useOffice } from '../state/store';
 import { agentStatus, currentAction, statusText } from './status';
+import { floorLabel, teamOnFloor } from './teamOnFloor';
 
-/** The hired team (fired agents are hidden); clicking a row takes you to the agent's floor. */
+/**
+ * The people on the floor you are looking at; clicking a row selects them. Hidden in the building view, in the lobby
+ * and on a floor with no one on it. When the office can't be drawn it lists everyone, since it is then the only way in.
+ */
 export function TeamList() {
   const snapshot = useOffice((s) => s.snapshot)!;
   const selectedAgentId = useOffice((s) => s.selectedAgentId);
   const showAgent = useOffice((s) => s.showAgent);
-  const team = snapshot.team.filter((a) => a.firedAt === null);
+  const place = useOffice((s) => s.place);
+  const everyone = useOffice((s) => s.officeUnavailable);
+  if (!everyone && place.kind !== 'floor') return null;
+  const team = everyone || place.kind !== 'floor'
+    ? snapshot.team.filter((a) => a.firedAt === null)
+    : teamOnFloor(place.floorId, snapshot.departments, snapshot.team);
+  if (team.length === 0 && !everyone) return null;
+  const label = everyone || place.kind !== 'floor' ? null : floorLabel(place.floorId, snapshot.departments, snapshot.team);
 
   return (
     <aside data-testid="team-list" className="w-56 shrink-0 space-y-2 overflow-y-auto p-2">
-      <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">Team</h2>
+      <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">{label ? `${label} team` : 'Team'}</h2>
       {team.length === 0 && <p className="px-1 text-sm text-muted">No one hired yet.</p>}
       {team.map((a) => {
         const status = agentStatus(a.id, snapshot.tasks);
