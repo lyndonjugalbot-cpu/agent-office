@@ -15,6 +15,7 @@ import { WALL_HIGH } from '../iso';
 import { boxOf, LiftDoor, usePrepared, useInteriorModels, type Model, type Prepared } from '../models';
 import { FLOOR_D, FLOOR_W } from '../tiles';
 import type { Staging } from '../transition';
+import { Kind } from './Kind';
 import { lightModel, type FloorParts, type Lintel as LintelPiece, type Placed, type PlacedPiece, type PlacedWall } from './parts';
 
 export const WALL_COLOUR = '#ece8e1';
@@ -262,6 +263,37 @@ function LightModels({ kit, lights }: { kit: Record<InteriorName, Model>; lights
   );
 }
 
+/** The kit pieces of a floor: rugs, furniture, wall pieces and lights. Suspends while the kit loads. */
+function Furniture({ parts }: { parts: FloorParts }): JSX.Element {
+  const kit = useInteriorModels();
+  const pieces = useMemo(() => groupBy(parts.pieces), [parts.pieces]);
+  const wallPieces = useMemo(() => groupBy(parts.wallPieces, (w) => String(w.along)), [parts.wallPieces]);
+  return (
+    <>
+      {wallPieces.map((g) => <WallGroup key={`${g[0].name}|${g[0].along}|${g[0].side}${g.length}`} model={kit[g[0].name]} at={g} />)}
+      {parts.rugs.map((r, i) => <Rug key={i} model={kit[r.name]} rug={r} />)}
+      {pieces.map((g) => <KitGroup key={`${g[0].name}|${JSON.stringify(g[0].tints)}`} model={kit[g[0].name]} at={g} tints={g[0].tints} />)}
+      <LightModels kit={kit} lights={parts.lights} />
+    </>
+  );
+}
+
+const PLAIN_DESK = '#b9a58c';
+/** While the kit loads, and for good if it fails: a plain box for each desk, so the office still reads. */
+function PlainDesks({ parts }: { parts: FloorParts }): JSX.Element {
+  const desks = parts.pieces.filter((p) => p.name === 'desk');
+  return (
+    <>
+      {desks.map((d, i) => (
+        <mesh key={i} position={[d.x, 0.375, d.y]} rotation={[0, d.yaw, 0]} castShadow receiveShadow>
+          <boxGeometry args={[1.9, 0.75, 0.9]} />
+          <meshStandardMaterial color={PLAIN_DESK} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
 export interface FloorProps {
   parts: FloorParts;
   stagingRef: { current: Staging };
@@ -270,7 +302,6 @@ export interface FloorProps {
 }
 
 export const Floor = memo(function Floor({ parts, stagingRef, children }: FloorProps): JSX.Element {
-  const kit = useInteriorModels();
   const geometry = useTileGeometries();
 
   const floors = useMemo(() => parts.floors.map((t): Box => ({ x: t.x + t.w / 2, z: t.y + t.h / 2, w: t.w, d: t.h, h: 1, color: t.color })), [parts.floors]);
@@ -280,8 +311,6 @@ export const Floor = memo(function Floor({ parts, stagingRef, children }: FloorP
     // Near walls are 1 high in a group scaled to the staged height each frame.
     return [parts.walls.filter((b) => !b.near).map((b) => box(b, WALL_HIGH)), parts.walls.filter((b) => b.near).map((b) => box(b, 1))];
   }, [parts.walls, parts.wallColour]);
-  const pieces = useMemo(() => groupBy(parts.pieces), [parts.pieces]);
-  const wallPieces = useMemo(() => groupBy(parts.wallPieces, (w) => String(w.along)), [parts.wallPieces]);
   const pools = useMemo(() => parts.lights.map((l): Placed => ({ x: l.x, y: l.y, yaw: 0 })), [parts.lights]);
 
   const root = useRef<Group>(null);
@@ -311,15 +340,14 @@ export const Floor = memo(function Floor({ parts, stagingRef, children }: FloorP
       <group ref={nearWalls}>
         <Tiles items={near} geometry={geometry.wall} />
       </group>
-      {wallPieces.map((g) => <WallGroup key={`${g[0].name}|${g[0].along}|${g[0].side}${g.length}`} model={kit[g[0].name]} at={g} />)}
       {parts.lift && <LiftDoor {...parts.lift} />}
       {parts.liftLintel && <Lintel {...parts.liftLintel} colour={parts.wallColour} />}
       <group ref={contents}>
         <EdgeGlow accent={parts.accent} />
         <LightPools at={pools} />
-        {parts.rugs.map((r, i) => <Rug key={i} model={kit[r.name]} rug={r} />)}
-        {pieces.map((g) => <KitGroup key={`${g[0].name}|${JSON.stringify(g[0].tints)}`} model={kit[g[0].name]} at={g} tints={g[0].tints} />)}
-        <LightModels kit={kit} lights={parts.lights} />
+        <Kind name="furniture" warning="The office furniture failed to load; plain desks stand in:" fallback={<PlainDesks parts={parts} />}>
+          <Furniture parts={parts} />
+        </Kind>
         {children}
       </group>
     </group>
