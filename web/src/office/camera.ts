@@ -5,7 +5,10 @@
 import { floorAt, outline, project, WALL_HIGH, type Bounds, type ScreenPt, type WorldPt } from './iso';
 import type { Pt, TileRect } from './tiles';
 
-export const ZOOMS = [16, 24, 36, 54, 80] as const;
+/** Wheel zoom levels. The two past FRAME_MAX are for looking closer by hand; framing never picks them. */
+export const ZOOMS = [16, 24, 36, 54, 80, 120, 180] as const;
+/** The closest zoom that overview and frameRect pick. */
+const FRAME_MAX = 80;
 export const GLIDE_MS = 600;
 /** A quarter turn. */
 export const TURN_MS = 400;
@@ -70,6 +73,7 @@ function clampToGround(cam: Cam, size: MapSize, tower: TileRect, covered: number
 
 const largestFit = (b: Bounds, view: View): number | null => {
   for (let i = ZOOMS.length - 1; i >= 0; i--) {
+    if (ZOOMS[i] > FRAME_MAX) continue;
     if ((b.maxX - b.minX) * ZOOMS[i] <= view.width && (b.maxY - b.minY) * ZOOMS[i] <= view.height) return ZOOMS[i];
   }
   return null;
