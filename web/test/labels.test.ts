@@ -37,7 +37,7 @@ describe('positionLabels', () => {
     const el = fakeEl();
     r.anchors.set('agent:1', { el, at: { x: 0, h: 0, y: 0 }, agentId: 1, px: NaN, py: NaN, shown: false });
     const cam = { cx: 2, cy: 3, zoom: 36, turn: 0 };
-    positionLabels(r, cam, view, [{ agentId: 1, x: 2, y: 3, facing: 'right', mode: 'seated', spotId: null }]);
+    positionLabels(r, cam, view, [{ agentId: 1, x: 2, y: 3, facing: 'right', mode: 'seated', spotId: null, sitting: false, drawX: 2.5, drawY: 3.5 }]);
     const s = toScreen(cam, view, { x: 2.5, h: FIGURE_H + 0.2, y: 3.5 });
     expect(el.style.visibility).toBe('visible');
     expect(el.style.transform).toBe(`translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`);

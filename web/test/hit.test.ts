@@ -7,7 +7,7 @@ import { storeyBase, STOREY_H, towerHeight } from '../src/office/tower';
 import type { Walker } from '../src/office/wander';
 
 const view = { width: 1100, height: 600 };
-const walker = (agentId: number, x: number, y: number): Walker => ({ agentId, x, y, facing: 'down', mode: 'walking', spotId: null });
+const walker = (agentId: number, x: number, y: number): Walker => ({ agentId, x, y, facing: 'down', mode: 'walking', spotId: null, sitting: false, drawX: x + 0.5, drawY: y + 0.5 });
 
 describe('hitStorey', () => {
   const tcam: Cam = { cx: 11, cy: 7.5, zoom: 24, turn: 0 };

@@ -23,7 +23,7 @@ interface Entry { rig: CharacterRig; look: string; colour: string; playing: Anim
 
 function clipFor(rig: CharacterRig, w: Walker): AnimationAction {
   if (w.mode === 'walking') return rig.actions.walk;
-  if (w.mode === 'staying') return rig.actions.idle;
+  if (w.mode === 'staying' && !w.sitting) return rig.actions.idle;
   return rig.actions.sit ?? rig.actions.idle;
 }
 
@@ -70,11 +70,11 @@ export function Agents({ walkersRef, looks, colours, visuals, reducedRef }: Agen
       }
       const { rig } = e;
       play(e, clipFor(rig, w), reduced);
-      const seated = w.mode === 'seated' && rig.actions.sit !== null;
+      const seated = (w.mode === 'seated' || w.sitting) && rig.actions.sit !== null;
       const bob = visuals.get(w.agentId)?.status === 'working' ? typingBob(now, reduced) : 0;
       const lift = (seated ? SEAT_HEIGHT : 0) + bob;
-      rig.root.position.set(w.x + 0.5, lift, w.y + 0.5);
-      rig.root.rotation.y = facingYaw(seated ? 'up' : w.facing);
+      rig.root.position.set(w.drawX, lift, w.drawY);
+      rig.root.rotation.y = facingYaw(w.facing);
       keepRingOnFloor(rig, lift);
       if (!reduced) rig.mixer.update(delta);
     }

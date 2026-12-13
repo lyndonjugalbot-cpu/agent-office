@@ -1,5 +1,5 @@
 import type { Facing } from './iso';
-import type { FloorMap } from './layout';
+import type { DeskMap, FloorMap } from './layout';
 import { findPath } from './path';
 import type { Pt } from './tiles';
 
@@ -11,6 +11,10 @@ export const FAST_TIMING: WanderTiming = { waitMinMs: 1000, waitMaxMs: 2000, sta
 export type WalkMode = 'seated' | 'walking' | 'staying';
 export interface Walker {
   agentId: number; x: number; y: number; facing: Facing; mode: WalkMode; spotId: string | null;
+  /** Sitting at a spot (sofa, window seat); desk sitting is mode 'seated'. */
+  sitting: boolean;
+  /** Where the figure is drawn, in floor units (a tile's centre is x + 0.5). */
+  drawX: number; drawY: number;
 }
 export interface WanderOptions { rng?: () => number; timing?: WanderTiming; reducedMotion?: boolean }
 
@@ -19,9 +23,13 @@ const MAX_DT = 100;
 
 type Phase = 'seated' | 'out' | 'stay' | 'back' | 'in' | 'leave';
 
+/** Where an agent sits at its desk. */
+type Seat = Pick<DeskMap, 'chair' | 'seat' | 'facing'>;
+
 interface Agent extends Walker {
   phase: Phase;
   chair: Pt;
+  desk: Seat;
   division: string | null;
   path: Pt[]; // remaining waypoints
   last: Pt; // last tile reached
@@ -45,7 +53,7 @@ export class Wander {
     this.rng = opts.rng ?? Math.random;
     this.timing = opts.timing ?? NORMAL_TIMING;
     this.reduced = opts.reducedMotion ?? false;
-    for (const [id, chair, division] of this.chairs(map)) this.agents.set(id, this.seatedAgent(id, chair, division));
+    for (const [id, desk, division] of this.chairs(map)) this.agents.set(id, this.seatedAgent(id, desk, division));
   }
 
   setMap(map: FloorMap): void {
@@ -54,16 +62,16 @@ export class Wander {
     this.map = map;
     const present = new Set<number>();
     const oldIds = new Set(old.desks.map((d) => d.agentId));
-    for (const [id, chair, division] of this.chairs(map)) {
+    for (const [id, desk, division] of this.chairs(map)) {
       present.add(id);
       const prev = this.agents.get(id);
       if (!prev || !oldIds.has(id)) {
-        const a = this.seatedAgent(id, chair, division);
+        const a = this.seatedAgent(id, desk, division);
         this.agents.set(id, a);
-        if (!this.reduced) this.startPath(a, 'in', map.lift, chair);
+        if (!this.reduced) this.startPath(a, 'in', map.lift, desk.chair);
       } else {
         this.release(id);
-        Object.assign(prev, this.seatedAgent(id, chair, division));
+        Object.assign(prev, this.seatedAgent(id, desk, division));
       }
     }
     for (const [id, a] of [...this.agents]) {
@@ -96,7 +104,7 @@ export class Wander {
     for (const [id, a] of [...this.agents]) {
       this.release(id);
       if (a.phase === 'leave') { if (on) this.agents.delete(id); continue; }
-      Object.assign(a, this.seatedAgent(id, a.chair, a.division));
+      Object.assign(a, this.seatedAgent(id, a.desk, a.division));
     }
   }
 
@@ -115,20 +123,34 @@ export class Wander {
 
   walkers(): readonly Walker[] {
     return [...this.agents.values()]
-      .map((a): Walker => ({ agentId: a.agentId, x: a.x, y: a.y, facing: a.facing, mode: a.mode, spotId: a.spotId }))
+      .map((a): Walker => ({
+        agentId: a.agentId, x: a.x, y: a.y, facing: a.facing, mode: a.mode, spotId: a.spotId,
+        sitting: a.sitting, ...this.drawPoint(a),
+      }))
       .sort((p, q) => p.y - q.y || p.agentId - q.agentId);
   }
 
-  private chairs(map: FloorMap): Array<[number, Pt, string | null]> {
-    return map.desks.map((d): [number, Pt, string | null] => [d.agentId, d.chair, map.division]);
+  private chairs(map: FloorMap): Array<[number, Seat, string | null]> {
+    return map.desks.map((d): [number, Seat, string | null] => [d.agentId, { chair: d.chair, seat: d.seat, facing: d.facing }, map.division]);
+  }
+
+  /** Seated: the desk seat. Staying: the spot's seat, else its tile centre. Walking: the tile position's centre. */
+  private drawPoint(a: Agent): { drawX: number; drawY: number } {
+    if (a.mode === 'seated') return { drawX: a.desk.seat.x, drawY: a.desk.seat.y };
+    if (a.mode === 'staying') {
+      const seat = this.map.spots.find((s) => s.id === a.spotId)?.seat;
+      if (seat) return { drawX: seat.x, drawY: seat.y };
+    }
+    return { drawX: a.x + 0.5, drawY: a.y + 0.5 };
   }
 
   private rand(min: number, max: number): number { return min + this.rng() * (max - min); }
 
-  private seatedAgent(agentId: number, chair: Pt, division: string | null): Agent {
+  private seatedAgent(agentId: number, desk: Seat, division: string | null): Agent {
+    const { chair } = desk;
     return {
-      agentId, x: chair.x, y: chair.y, facing: 'up', mode: 'seated', spotId: null,
-      phase: 'seated', chair, division, path: [], last: chair,
+      agentId, x: chair.x, y: chair.y, facing: desk.facing, mode: 'seated', spotId: null, sitting: false, drawX: 0, drawY: 0,
+      phase: 'seated', chair, desk, division, path: [], last: chair,
       timer: this.clock + this.rand(this.timing.waitMinMs, this.timing.waitMaxMs),
     };
   }
@@ -139,7 +161,7 @@ export class Wander {
 
   private sit(a: Agent): void {
     a.x = a.chair.x; a.y = a.chair.y; a.mode = 'seated'; a.phase = 'seated'; a.spotId = null; a.path = []; a.last = a.chair;
-    a.facing = 'up';
+    a.facing = a.desk.facing; a.sitting = false;
     a.timer = this.clock + this.rand(this.timing.waitMinMs, this.timing.waitMaxMs);
   }
 
@@ -148,7 +170,7 @@ export class Wander {
     const p = findPath(this.map, from, to);
     if (!p) return false;
     a.x = from.x; a.y = from.y; a.last = from;
-    a.path = p.slice(1); a.phase = phase; a.mode = 'walking';
+    a.path = p.slice(1); a.phase = phase; a.mode = 'walking'; a.sitting = false;
     return true;
   }
 
@@ -158,13 +180,13 @@ export class Wander {
     const p = findPath(this.map, from, this.map.lift);
     if (!p) return false;
     a.path = [{ x: a.x, y: a.y }, ...p.slice(1)];
-    a.phase = 'leave'; a.mode = 'walking'; a.spotId = null;
+    a.phase = 'leave'; a.mode = 'walking'; a.spotId = null; a.sitting = false;
     return true;
   }
 
   /** Walk back to the chair from the last tile reached (the agent first returns to that tile). */
   private returnToChair(a: Agent, via: Pt): void {
-    a.spotId = null;
+    a.spotId = null; a.sitting = false;
     const p = findPath(this.map, via, a.chair);
     if (!p) { this.sit(a); return; }
     a.path = p;
@@ -206,6 +228,8 @@ export class Wander {
     if (a.phase === 'leave') { this.agents.delete(a.agentId); return; }
     if (a.phase === 'out') {
       a.phase = 'stay'; a.mode = 'staying';
+      const spot = this.map.spots.find((s) => s.id === a.spotId);
+      if (spot) { a.facing = spot.facing; a.sitting = spot.sit; }
       a.timer = this.clock + this.rand(this.timing.stayMinMs, this.timing.stayMaxMs);
     } else this.sit(a);
   }

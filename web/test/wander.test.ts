@@ -1,7 +1,7 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { emptyFloor, layoutBuilding, type FloorMap } from '../src/office/layout';
-import { NORMAL_TIMING, Wander, type WanderOptions } from '../src/office/wander';
+import { FAST_TIMING, NORMAL_TIMING, Wander, type WanderOptions } from '../src/office/wander';
 
 const agent = (id: number): HiredAgent => ({
   id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', model: 'claude-haiku-5-5',
@@ -300,8 +300,67 @@ describe('Wander', () => {
     expect([...seen].sort()).toEqual(['down', 'left', 'right', 'up']);
   });
 
-  it('a seated walker faces up', () => {
+  it('a seated walker faces its desk', () => {
     const w = new Wander(m);
-    for (const a of w.walkers()) expect(a.facing).toBe('up');
+    expect(w.walkers().map((a) => a.facing)).toEqual(m.desks.map((d) => d.facing));
+  });
+
+  describe('sitting and facing', () => {
+    const draw = (w: Wander, id: number) => { const a = find(w, id); return [a.drawX, a.drawY]; };
+
+    it('seats an agent at its desk seat, facing the desk', () => {
+      const w = new Wander(m);
+      expect([find(w, 1).facing, find(w, 1).sitting, ...draw(w, 1)]).toEqual(['down', false, 3, 2.55]);
+      expect([find(w, 3).facing, ...draw(w, 3)]).toEqual(['up', 3, 5.45]);
+    });
+
+    // One agent: the candidates are the nine plan spots, and rng 0.25 picks the third, tv:0.
+    const solo = mapOf([1]);
+    const toTv = (): Wander => {
+      const w = new Wander(solo, { rng: () => 0.25, timing: FAST_TIMING });
+      for (let t = 0; t < 60_000 && find(w, 1).mode !== 'staying'; t += 50) w.step(50);
+      return w;
+    };
+
+    it('sits on the sofa at the tv spot, facing the screen', () => {
+      const w = toTv();
+      const a = find(w, 1);
+      expect([a.spotId, a.mode, a.sitting, a.facing, a.drawX, a.drawY]).toEqual(['tv:0', 'staying', true, 'up', 17.2, 12.4]);
+    });
+
+    it('stands up to walk back and is seated at its desk again', () => {
+      const w = toTv();
+      for (let t = 0; t < 60_000 && find(w, 1).mode !== 'seated'; t += 50) {
+        w.step(50);
+        const a = find(w, 1);
+        if (a.mode === 'walking') {
+          expect(a.sitting).toBe(false);
+          expect([a.drawX, a.drawY]).toEqual([a.x + 0.5, a.y + 0.5]);
+        }
+      }
+      expect([find(w, 1).mode, find(w, 1).facing, ...draw(w, 1)]).toEqual(['seated', 'down', 3, 2.55]);
+    });
+
+    it.each([
+      ['the floor goes', () => emptyFloor(solo)],
+      ['the agent is fired', () => mapOf([2])],
+    ])('leaves the sofa for the lift when %s', (_, next) => {
+      const w = toTv();
+      w.setMap(next());
+      let a = find(w, 1);
+      expect([a.mode, a.sitting]).toEqual(['walking', false]);
+      const one = () => w.walkers().find((x) => x.agentId === 1);
+      for (let t = 0; t < 60_000 && one(); t += 50) {
+        w.step(50);
+        a = one() ?? a;
+        expect(Number.isFinite(a.drawX) && Number.isFinite(a.drawY)).toBe(true);
+        expect(a.drawX).toBeGreaterThanOrEqual(0);
+        expect(a.drawY).toBeGreaterThanOrEqual(0);
+        expect(a.drawX).toBeLessThanOrEqual(solo.width);
+        expect(a.drawY).toBeLessThanOrEqual(solo.height);
+      }
+      expect(one()).toBeUndefined();
+    });
   });
 });
+
