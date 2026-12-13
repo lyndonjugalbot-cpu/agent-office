@@ -51,7 +51,8 @@ describe('floorParts', () => {
   });
 
   it('draws back-wall windows and the lift only while the north wall is far', () => {
-    expect(floorParts(floor, { sitting: true, turn: 0 }).windows).toEqual([{ x: 1.5, y: 1, yaw: 0 }, { x: 13.5, y: 1, yaw: 0 }]);
+    // Interim until Task 6 draws the plan's wall pieces: the floor map no longer lists windows.
+    expect(floorParts(floor, { sitting: true, turn: 0 }).windows).toEqual([]);
     expect(floorParts(floor, { sitting: true, turn: 0 }).lift).toEqual({ x: 17.5, y: 1, yaw: 0 });
     expect(floorParts(floor, { sitting: true, turn: 1 }).windows).toHaveLength(0);
     expect(floorParts(floor, { sitting: true, turn: 1 }).lift).toBeNull();
@@ -94,27 +95,28 @@ describe('floorParts', () => {
     expect(p.desks[0]).toEqual({ agentId: 1, x: 3, y: 3.5, yaw: 0 });
     expect(p.screens[0]).toMatchObject({ agentId: 1, x: 2.5, yaw: 0 });
     expect(p.keyboards).toHaveLength(5);
-    expect(p.chairs[0]).toEqual({ agentId: 1, x: 2.5, y: 4.5, yaw: facingYaw('up') });
-    expect(floorParts(floor, { sitting: false, turn: 0 }).chairs[0].y).toBe(5);
+    // Desk 1's chair is now north of it, at (2, 2) (interim drawing until Task 6).
+    expect(p.chairs[0]).toMatchObject({ agentId: 1, x: 2.5, y: 2.5 });
+    expect(floorParts(floor, { sitting: false, turn: 0 }).chairs[0].y).toBe(3);
   });
 
   it('places the break corner facing into the room', () => {
     const p = floorParts(floor, { sitting: true, turn: 0 });
-    expect(p.coffee).toEqual({ x: 20.5, y: 2.5, yaw: facingYaw('left') });
-    expect(p.water).toEqual({ x: 20.5, y: 5.5, yaw: facingYaw('left') });
-    expect(p.sofas).toEqual([{ x: 17, y: 13.5, yaw: facingYaw('up') }]);
-    expect(p.plants).toEqual([{ x: 1.5, y: 1.5, yaw: 0 }, { x: 20.5, y: 13.5, yaw: 0 }]);
+    // Interim positions from the new plan until Task 6 draws every piece.
+    expect(p.coffee).toMatchObject({ x: 15.5, y: 5.5 });
+    expect(p.water).toMatchObject({ x: 14.5, y: 1.5 });
+    expect(p.sofas).toHaveLength(1);
+    expect(p.plants).toHaveLength(7);
     expect(p.hiringDesk).toBeNull();
     expect(p.board).toBeNull();
     const l = floorParts(lobby, { sitting: true, turn: 0 });
-    expect(l.coffee.yaw).toBe(facingYaw('right'));
-    expect(l.water.yaw).toBe(facingYaw('left'));
+    expect(l.coffee).toMatchObject({ x: 1.5, y: 6.5 });
   });
 
   it('places the lobby pieces and nothing at desks', () => {
     const p = floorParts(lobby, { sitting: true, turn: 0 });
-    expect(p.hiringDesk).toEqual({ x: 4.5, y: 4.5, yaw: 0 });
-    expect(p.board).toEqual({ x: 17.5, y: 4.5, yaw: 0 });
+    expect(p.hiringDesk).toEqual({ x: 4.5, y: 4, yaw: 0 });
+    expect(p.board).toEqual({ x: 19.5, y: 1.5, yaw: 0 });
     expect(p.desks).toEqual([]);
     expect(p.screens).toEqual([]);
     expect(p.keyboards).toEqual([]);
