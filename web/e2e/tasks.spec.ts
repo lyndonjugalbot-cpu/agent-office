@@ -1,6 +1,6 @@
 import { rmSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { createProject, freshFolder, hire, setup, stopOwnTasks } from './helpers';
+import { createProject, enterFloorOf, freshFolder, hire, setup, stopOwnTasks } from './helpers';
 
 const SLUG = 'engineering-frontend-developer';
 
@@ -11,6 +11,7 @@ async function startTask(page: Page, instructions: string, budget?: string): Pro
   await setup(page);
   const agentId = await hire(page, SLUG);
   const projectId = await createProject(page, `Project ${Date.now()}`);
+  await enterFloorOf(page, agentId);
   await page.getByTestId(`team-row-${agentId}`).click();
   const panel = page.getByTestId('agent-panel');
   await panel.getByTestId('task-project').selectOption(String(projectId));
@@ -115,6 +116,7 @@ test('an old task outside the snapshot shows its live status after a reply ends 
   await expect.poll(async () => (await taskView(filled.at(-1)!)).status, { timeout: 60_000 }).toBe('done');
   await expect.poll(inSnapshot, { timeout: 30_000 }).toBe(false);
 
+  await enterFloorOf(page, agentId);
   await page.getByTestId(`team-row-${agentId}`).click();
   const panel = page.getByTestId('agent-panel');
   await panel.getByTestId('tab-history').click();

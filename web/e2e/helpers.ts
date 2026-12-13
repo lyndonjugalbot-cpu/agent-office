@@ -83,6 +83,13 @@ export async function enterFloor(page: Page, floorId: string): Promise<void> {
   await waitUntilStill(page);
 }
 
+/** Escape back to the building view from a floor, and wait until nothing is moving. */
+export async function leaveToBuilding(page: Page): Promise<void> {
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+  await waitUntilStill(page);
+}
+
 /** Clicks the agent's floor sign and waits until data-place is that floor and nothing is moving. */
 export async function enterFloorOf(page: Page, agentId: number): Promise<string> {
   const floor = await floorOf(page, agentId);

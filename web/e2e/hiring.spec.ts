@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { setup } from './helpers';
+import { enterFloorOf, leaveToBuilding, setup } from './helpers';
 
 test('hire three agents from two divisions', async ({ page }) => {
   await setup(page);
@@ -15,8 +15,12 @@ test('hire three agents from two divisions', async ({ page }) => {
     ids.push((await res.json()).id as number);
   }
   expect(new Set(ids).size).toBe(3);
-  // The server is shared by all tests, so assert only on the rows this test created.
-  for (const id of ids) await expect(page.getByTestId(`team-row-${id}`)).toHaveAttribute('data-status', 'idle');
+  // The server is shared by all tests, so assert only on the rows this test created. The Team list shows one floor.
+  for (const id of ids) {
+    await enterFloorOf(page, id);
+    await expect(page.getByTestId(`team-row-${id}`)).toHaveAttribute('data-status', 'idle');
+    await leaveToBuilding(page);
+  }
 });
 
 test('search filters roster cards', async ({ page }) => {
