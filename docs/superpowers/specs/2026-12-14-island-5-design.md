@@ -87,12 +87,12 @@ The board can't separate an islet's height from its distance. The positions belo
 
 | Islet (as seen at turn 0) | Centre (x, y) | Top height | Radius | On it |
 |---|---|---|---|---|
-| Upper left | −24, 21 | +4 | 5 | one round tree and one pine |
-| Lower left | −4, 36 | −14 | 7.5 | four pines and one round tree |
-| Front | 32, 30 | −22 | 4.5 | one round tree |
-| Right | 40, 7 | −12 | 6.5 | the lighthouse and one round tree |
+| Upper left | −24, 21 | +4 | 5 | one oak and one pine |
+| Lower left | −4, 36 | −14 | 7.5 | four pines and one oak |
+| Front | 32, 30 | −22 | 4.5 | one oak |
+| Right | 40, 7 | −12 | 6.5 | the lighthouse and one oak |
 
-**Trees:** they reuse today's street tree models (`round` and `pine` species).
+**Trees:** they reuse today's street tree models (`oak` for the round-crowned trees, `pine`).
 
 **Lighthouse:** about 4 tiles tall.
 - **Tower:** a white tower with two red bands and a dark railed gallery.
