@@ -70,12 +70,13 @@ def recess():
     return material("recess", "#1a1830", roughness=0.9)
 
 
+# The board draws its greens flat; at dusk they would read almost black, so they glow faintly in their own colour.
 def plants():
-    return material("plants", "#437545", roughness=0.9)
+    return material("plants", "#437545", emission="#437545", strength=0.6, roughness=0.9)
 
 
 def plants_dark():
-    return material("plants_dark", "#2b4832", roughness=0.9)
+    return material("plants_dark", "#2b4832", emission="#365c3e", strength=0.5, roughness=0.9)
 
 
 def pillar():
@@ -175,41 +176,42 @@ def _add(bm, make, at, scale=(1, 1, 1), tilt=(0.0, 0.0)):
     make(bm, m)
 
 
-def _cone(r1, r2, depth, segments=4):
-    # Open-ended: the top is buried in the trough and the tip is too thin to see.
-    return lambda bm, m: bmesh.ops.create_cone(bm, cap_ends=False, segments=segments, radius1=r1, radius2=r2,
-                                               depth=depth, matrix=m)
-
-
 def _blob(radius):
     return lambda bm, m: bmesh.ops.create_icosphere(bm, subdivisions=1, radius=radius, matrix=m)
 
 
 def hanging_plants(seed):
     """
-    Trailing plants in clumps along the slab's top edge, spaced irregularly but fixed by `seed`: a tuft in the trough
-    and two or three strands hanging down the slab's edge, 0.4 to 1.2 long (shorter over the east name panel, so they
-    never reach the name). Merged into two meshes, light and dark green.
+    Trailing plants in clumps along the slab's top edge, spaced irregularly but fixed by `seed`: a leafy tuft in the
+    trough and two to four drapes hanging over the slab's edge, 0.4 to 1.2 long (shorter over the east name panel, so
+    they never reach the name). Each drape is a long leaf mass with a smaller one at its tip. They stay inside the
+    outline (at most 0.05 past it). Merged into two meshes, light and dark green.
     """
     rnd = random.Random(seed)
     light, dark = bmesh.new(), bmesh.new()
-    lip = H - 0.06
+    top = H - 0.04
     for face in ("south", "east", "north", "west"):
-        u = 0.3 + rnd.uniform(0, 0.4)
-        while u < LENGTH[face] - 0.3:
-            over_panel = face == "east" and u > PANEL["from"] - 0.3
-            x, y = on_face(face, u, -0.12)
-            _add(light, _blob(0.16), (x, y, lip), scale=(1.15, 1.15, 0.7))
-            for k in range(rnd.choice((2, 3))):
-                du = rnd.uniform(-0.22, 0.22)
-                length = rnd.uniform(0.25, 0.45) if over_panel else rnd.uniform(0.4, 1.2)
-                sx, sy = on_face(face, u + du, 0.0)
-                centre = (sx, sy, lip - length / 2)
+        along = (1, 0, 0) if face in ("south", "north") else (0, 1, 0)
+        u = 0.25 + rnd.uniform(0, 0.3)
+        while u < LENGTH[face] - 0.25:
+            over_panel = face == "east" and u > PANEL["from"] - 0.4
+            x, y = on_face(face, u, -0.15)
+            w = rnd.uniform(0.22, 0.34)
+            # The tuft sits down in the trough, its crown level with the storey's top.
+            _add(light, _blob(1.0), (x, y, H - 0.11), scale=(w if along[0] else 0.16, w if along[1] else 0.16, 0.1))
+            for k in range(rnd.choice((2, 3, 3))):
+                length = rnd.uniform(0.3, 0.5) if over_panel else rnd.uniform(0.4, 1.2)
+                half_w = rnd.uniform(0.08, 0.13)
+                # Kept on the face: never past either end.
+                du = min(max(u + rnd.uniform(-0.25, 0.25), half_w + 0.05), LENGTH[face] - half_w - 0.05) - u
+                dx, dy = on_face(face, u + du, -0.06)
                 bm = dark if k % 2 == 0 else light
-                _add(bm, _cone(0.045, 0.02, length), centre)
-                lx, ly = on_face(face, u + du + rnd.uniform(-0.04, 0.04), 0.0)
-                _add(bm, _blob(0.055), (lx, ly, lip - length * rnd.uniform(0.5, 0.8)))
-            u += rnd.uniform(0.6, 1.3)
+                scale = (half_w if along[0] else 0.1, half_w if along[1] else 0.1, length * 0.42)
+                _add(bm, _blob(1.0), (dx, dy, top - length * 0.42), scale=scale)
+                tx, ty = on_face(face, u + du, -0.06)
+                tip = (half_w * 0.7 if along[0] else 0.08, half_w * 0.7 if along[1] else 0.08, 0.12)
+                _add(bm, _blob(1.0), (tx, ty, top - length + 0.1), scale=tip)
+            u += rnd.uniform(0.45, 0.9)
     # Smooth everywhere: shared vertices keep the file small, and leaves have no hard edges.
     for bm in (light, dark):
         for f in bm.faces:
