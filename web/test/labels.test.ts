@@ -123,11 +123,20 @@ describe('floorSigns (the building-mode labels)', () => {
     const floors = layoutBuilding([eng], [agent(1), agent(2)]);
     const signs = floorSigns(floors, ['working', 'waiting']);
     expect(signs).toEqual([
-      { id: 'lobby', label: 'Lobby', color: LOBBY_COLOUR, windows: 'working', at: signAnchor(0) },
-      { id: 'engineering', label: 'Engineering', color: '#123456', windows: 'waiting', at: signAnchor(1) },
+      { id: 'lobby', label: 'Lobby', color: LOBBY_COLOUR, windows: 'working', at: signAnchor(0), marker: LOBBY_COLOUR },
+      { id: 'engineering', label: 'Engineering', color: '#123456', windows: 'waiting', at: signAnchor(1), marker: '#f59e0b' },
     ]);
     // Only signs: no agent tags in the building view.
     expect(signs.map((s) => s.id)).not.toContain('agent:1');
+  });
+
+  it("a sign's marker is the department colour, amber while waiting and red on an alert", () => {
+    const floors = layoutBuilding([eng], [agent(1)]);
+    const marker = (w: 'idle' | 'working' | 'waiting' | 'alert') => floorSigns(floors, ['idle', w])[1].marker;
+    expect(marker('idle')).toBe('#123456');
+    expect(marker('working')).toBe('#123456');
+    expect(marker('waiting')).toBe('#f59e0b');
+    expect(marker('alert')).toBe('#ef4444');
   });
 
   it('an overflow floor gets its numbered label', () => {
