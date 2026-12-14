@@ -2,7 +2,7 @@ import type { HiredAgent } from '@agent-office/shared';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { AgentStatus } from '../panels/status';
 import { useOffice } from '../state/store';
-import { toScreen, type Cam, type View } from './camera';
+import { FRAME_MIN, toScreen, type Cam, type View } from './camera';
 import { depth, FIGURE_H, type WorldPt } from './iso';
 import type { FloorMap } from './layout';
 import { gridCanvas, ICONS, type IconName } from './icons';
@@ -24,6 +24,12 @@ interface Anchor {
   px: number;
   py: number;
   shown: boolean;
+  /**
+   * Set for the floor signs: past the furthest framing zoom they shrink with the building, so zooming out never leaves
+   * the names bigger than the storeys they label. `ps` is the last applied scale.
+   */
+  scales?: boolean;
+  ps?: number;
 }
 
 /** The labels layer: `data-compact` says whether name tags show names, `data-mode` which labels it holds. */
@@ -52,18 +58,18 @@ const MARGIN = 160;
  */
 export const DEPTH_OFFSET = 100;
 
-function LabelAnchor({ registry, id, at, agentId = null, align = 'bottom', children }: {
-  registry: LabelRegistry; id: string; at: WorldPt; agentId?: number | null; align?: 'bottom' | 'center'; children: ReactNode;
+function LabelAnchor({ registry, id, at, agentId = null, align = 'bottom', scales = false, children }: {
+  registry: LabelRegistry; id: string; at: WorldPt; agentId?: number | null; align?: 'bottom' | 'center'; scales?: boolean; children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const { x, h, y } = at;
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const anchor: Anchor = { el, at: { x, h, y }, agentId, px: NaN, py: NaN, shown: el.style.visibility === 'visible' };
+    const anchor: Anchor = { el, at: { x, h, y }, agentId, px: NaN, py: NaN, shown: el.style.visibility === 'visible', scales };
     registry.anchors.set(id, anchor);
     return () => { if (registry.anchors.get(id) === anchor) registry.anchors.delete(id); };
-  }, [registry, id, x, h, y, agentId]);
+  }, [registry, id, x, h, y, agentId, scales]);
   return (
     // Hidden until the loop has placed it.
     <div ref={ref} className="pointer-events-none invisible absolute left-0 top-0 w-max will-change-transform">
@@ -75,6 +81,7 @@ function LabelAnchor({ registry, id, at, agentId = null, align = 'bottom', child
 /** Called by the office loop after the camera and walkers have moved for this frame. */
 export function positionLabels(registry: LabelRegistry, cam: Cam, view: View, walkers: readonly Walker[]): void {
   const byId = new Map(walkers.map((w) => [w.agentId, w]));
+  const signScale = Math.min(1, cam.zoom / FRAME_MIN);
   for (const a of registry.anchors.values()) {
     const w = a.agentId === null ? undefined : byId.get(a.agentId);
     const p = w ? headOf(w.drawX, w.drawY) : a.at;
@@ -83,9 +90,12 @@ export function positionLabels(registry: LabelRegistry, cam: Cam, view: View, wa
     if (visible !== a.shown) { a.el.style.visibility = visible ? 'visible' : 'hidden'; a.shown = visible; }
     if (!visible) continue;
     const px = Math.round(s.x), py = Math.round(s.y);
-    if (px === a.px && py === a.py) continue;
-    a.px = px; a.py = py;
-    a.el.style.transform = `translate(${px}px, ${py}px)`;
+    const scale = a.scales ? signScale : 1;
+    if (px === a.px && py === a.py && scale === (a.ps ?? 1)) continue;
+    a.px = px; a.py = py; a.ps = scale;
+    // Scaled about the anchor point itself, which the sign is centred on.
+    a.el.style.transform = scale === 1 ? `translate(${px}px, ${py}px)` : `translate(${px}px, ${py}px) scale(${scale})`;
+    if (a.scales) a.el.style.transformOrigin = '0 0';
     // Anchors nearer the camera (larger depth) draw over those further back.
     a.el.style.zIndex = String(Math.round((depth(p.x, p.y, cam.turn) + DEPTH_OFFSET) * 100));
   }
@@ -170,7 +180,7 @@ const SignLabel = memo(function SignLabel({ sign, index, hovered, registry, onFl
   sign: FloorSign; index: number; hovered: boolean; registry: LabelRegistry; onFloor: (i: number) => void;
 }) {
   return (
-    <LabelAnchor registry={registry} id={`floor:${sign.id}`} at={sign.at} align="center">
+    <LabelAnchor registry={registry} id={`floor:${sign.id}`} at={sign.at} align="center" scales>
       <button data-testid={`floor-sign-${sign.id}`} data-windows={sign.windows} data-hover={hovered ? 'true' : undefined}
         onClick={() => onFloor(index)}
         className="group/sign pointer-events-auto whitespace-nowrap bg-transparent px-1 text-[13px] font-bold text-[#eadfc8] [text-shadow:0_1px_2px_rgb(0_0_0/0.8)] hover:text-white data-[hover=true]:text-white">
