@@ -1,6 +1,6 @@
 import type { Task } from '@agent-office/shared';
 import type { SeenAlerts } from '../state/seen';
-import type { WorldPt } from './iso';
+import { project, type WorldPt } from './iso';
 import { FLOOR_D, FLOOR_W, type TileRect } from './tiles';
 import { agentVisual } from './visual';
 
@@ -14,9 +14,30 @@ export const ROOF_MODULE_H = 1.5;
 /** The top of the building: the storeys and the roof module (the framing and the top storey's hit box use it). */
 export const towerHeight = (count: number): number => count * STOREY_H + ROOF_MODULE_H;
 
-/** Where a storey's sign hangs: the middle of its front (south) face, 2.4 up. */
+/** Garden stack (spec 2026-12-14): walls stand this far in from the storey's outline, under a slab at the outline. */
+export const WALL_INSET = 0.6, SLAB_H = 0.35;
+/** The plain stretch of each east wall, in tiles from the north end, where the floor's name is set. */
+export const NAME_PANEL = { from: 9, to: 15 } as const;
+/** The most any storey is moved sideways by the stagger. */
+export const STAGGER_SPAN = { x: 0.6, y: 0.65 } as const;
+
+/** How far a storey stands from the tower's line: odd storeys east and north, even ones west and south; the lobby not at all. */
+export function storeyOffset(i: number): { x: number; y: number } {
+  if (i === 0) return { x: 0, y: 0 };
+  const s = i % 2 === 1 ? 1 : -1;
+  return { x: s * STAGGER_SPAN.x, y: -s * STAGGER_SPAN.y };
+}
+
+/** Where a storey's name is set: its east wall's name panel, 1.5 up, moved with the storey. */
 export function signAnchor(i: number): WorldPt {
-  return { x: FLOOR_W / 2, h: storeyBase(i) + 2.4, y: FLOOR_D };
+  const o = storeyOffset(i);
+  return { x: FLOOR_W - WALL_INSET + o.x, h: storeyBase(i) + 1.5, y: 11.5 + o.y };
+}
+
+/** The screen angle (radians) a name is skewed by so it runs along the east face: the direction of world -y at turn 0. */
+export function signSkew(): number {
+  const a = project({ x: 0, h: 0, y: 0 }), b = project({ x: 0, h: 0, y: 1 });
+  return Math.atan2(a.y - b.y, a.x - b.x);
 }
 
 export type WindowFace = 'south' | 'east';
@@ -25,12 +46,12 @@ export interface TowerWindow { storey: number; face: WindowFace; along: number }
 
 const SEGMENT = 3;
 
-/** One window per 3-tile segment of the south face (7) and east face (5), centred in each segment, per storey. */
+/** One window per 3-tile segment of the south face (7) and of the east face up to its name panel (2), per storey. */
 export function towerWindows(count: number): TowerWindow[] {
   const out: TowerWindow[] = [];
   for (let storey = 0; storey < count; storey++) {
     for (let s = 0; s < Math.floor(FLOOR_W / SEGMENT); s++) out.push({ storey, face: 'south', along: s * SEGMENT + SEGMENT / 2 });
-    for (let s = 0; s < Math.floor(FLOOR_D / SEGMENT); s++) out.push({ storey, face: 'east', along: s * SEGMENT + SEGMENT / 2 });
+    for (let s = 0; (s + 1) * SEGMENT <= NAME_PANEL.from - 1; s++) out.push({ storey, face: 'east', along: s * SEGMENT + SEGMENT / 2 });
   }
   return out;
 }
@@ -65,10 +86,11 @@ export interface Bay { face: BayFace; index: number; along: number }
 
 const BAY_LAYOUT: Record<BayFace, { count: number; pitch: number; first: number }> = {
   south: { count: 7, pitch: 2.9, first: 2.3 }, north: { count: 7, pitch: 2.9, first: 2.3 },
-  east: { count: 5, pitch: 2.7, first: 2.1 }, west: { count: 5, pitch: 2.7, first: 2.1 },
+  // The east face's south end is the name panel.
+  east: { count: 3, pitch: 2.7, first: 2.1 }, west: { count: 5, pitch: 2.7, first: 2.1 },
 };
 
-/** One storey's 24 bays, spread evenly across each face (7 + 5 + 7 + 5). */
+/** One storey's 22 bays, spread evenly across each face (7 + 3 + 7 + 5); the east face's south end is the name panel. */
 export function towerBays(): Bay[] {
   const out: Bay[] = [];
   for (const face of ['south', 'east', 'north', 'west'] as const) {
