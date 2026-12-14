@@ -85,6 +85,11 @@ export const INTERIOR_NAMES = [
   'stanchion', 'rope', 'armchair', 'big-tv',
   'low-shelf', 'round-rug', 'island', 'tv-unit', 'arcade-cabinet', 'pinball-table', 'planter-box', 'credenza',
   'standing-table', 'side-cabinet', 'team-table', 'window-wide', 'feature-wall', 'project-board',
+  // Floors redesign 2: the shared kit, then Academic, Design and Engineering.
+  'glass-wall', 'beanbag', 'wall-screen',
+  'reading-desk', 'banker-lamp', 'lectern', 'lecture-bench', 'globe', 'library-ladder', 'wall-blackboard',
+  'plotter', 'paper-roll-rack', 'cutting-table', 'desk-divider', 'wall-swatch-wall', 'wall-pin-board',
+  'bench-desk', 'server-rack', 'ping-pong-table', 'maker-bench', 'drinks-cooler', 'wall-build-wall', 'wall-sprint-board',
 ] as const;
 export type InteriorName = (typeof INTERIOR_NAMES)[number];
 export const INTERIOR = Object.fromEntries(

@@ -267,30 +267,6 @@ def build_server():
     torus("cable", 0.1, 0.55, 0.035, 0.2, 0.032, dark())
     torus("cable2", -0.25, 0.62, 0.03, 0.14, 0.028, accent())
 
-def build_whiteboard():
-    soft_box("board", -0.95, -0.05, 0.55, 0.95, 0.02, 1.85, white(), 0.02)
-    box("frame_top", -0.98, -0.06, 1.85, 0.98, 0.03, 1.92, metal())
-    box("tray", -0.9, 0.02, 0.5, 0.9, 0.12, 0.55, metal())
-    # diagram: boxes and connecting lines, like the render's flow chart
-    rng = random.Random(11)
-    pts = []
-    for i in range(7):
-        x = -0.78 + (i % 3) * 0.55 + rng.random() * 0.12
-        h = 0.85 + (i // 3) * 0.45 + rng.random() * 0.1
-        pts.append((x, h))
-        box("diagram_box", x - 0.14, 0.025, h - 0.1, x + 0.14, 0.04, h + 0.1, paper())
-        box("diagram_edge", x - 0.15, 0.02, h - 0.11, x + 0.15, 0.026, h + 0.11, dark())
-    for a, b in ((0, 1), (1, 2), (1, 4), (3, 4), (4, 5), (4, 6)):
-        beam("diagram_line", (pts[a][0], 0.045, pts[a][1]), (pts[b][0], 0.045, pts[b][1]), 0.018, dark())
-    stickies = [(-0.82, 1.62), (0.72, 1.58), (0.8, 0.72), (-0.6, 1.7), (-0.82, 1.42), (0.55, 1.72), (0.82, 1.38),
-                (0.6, 0.66), (-0.8, 0.7), (0.05, 1.72), (-0.15, 0.66)]
-    for i, (x, h) in enumerate(stickies):
-        quad("sticky", [(x - 0.09, 0.045, h - 0.09), (x + 0.09, 0.045, h - 0.09), (x + 0.09, 0.045, h + 0.09),
-                        (x - 0.09, 0.045, h + 0.09)], (0, 1, 0), book(i + 1))
-    for sx in (-0.85, 0.85):
-        beam("leg", (sx, 0, 0.55), (sx, 0.22, 0), 0.05, metal())
-        beam("leg_b", (sx, 0, 0.55), (sx, -0.22, 0), 0.05, metal())
-
 def build_chart_board():
     soft_box("board", -0.95, -0.05, 0.55, 0.95, 0.02, 1.85, material("cork", "#c9a06c", roughness=0.9), 0.02)
     box("frame", -0.98, -0.06, 1.85, 0.98, 0.03, 1.92, wood_dark())
@@ -418,7 +394,6 @@ PROPS = {
     "chair": build_chair,
     "easel": build_easel,
     "server": build_server,
-    "whiteboard": build_whiteboard,
     "chart-board": build_chart_board,
     "bookshelf": build_bookshelf,
     "stool": build_stool,
@@ -804,6 +779,271 @@ PROPS.update({
     "window-wide": build_window_wide,
     "feature-wall": build_feature_wall,
     "project-board": build_project_board,
+})
+
+
+# --- floors redesign 2, PR A: the shared kit and the Academic, Design and Engineering pieces ---
+
+def walnut(): return material("walnut", "#5a3a24", roughness=0.6)
+def honey(): return material("honey", "#c08a4e", roughness=0.6)
+def green_glass(): return material("green_glass", "#2f7a4a", emission="#7fdc9a", strength=0.35, roughness=0.25)
+def chalkboard(): return material("chalkboard", "#2c4a3a", roughness=0.9)
+def chalk(): return material("chalk", "#ece8dc", roughness=0.9)
+def globe_blue(): return material("globe_blue", "#3d6fa8", roughness=0.5)
+def table_green(): return material("table_green", "#2f7d57", roughness=0.7)
+def mat_green(): return material("mat_green", "#3f7d4a", roughness=0.8)
+def glass(): return material("glass", "#a9c4d6", alpha=0.35, roughness=0.1)
+def toolbox_red(): return material("toolbox_red", "#c0392b", roughness=0.5)
+def glow_cyan(): return material("glow_cyan", "#0e2a33", emission="#22d3ee", strength=1.0, roughness=0.3)
+def glow_purple(): return material("glow_purple", "#1d1530", emission="#a855f7", strength=1.0, roughness=0.3)
+def glow_green(): return material("glow_green", "#0f2a17", emission="#4ade80", strength=1.0, roughness=0.3)
+def glow_amber(): return material("glow_amber", "#2e2108", emission="#f59e0b", strength=1.0, roughness=0.3)
+def glow_red(): return material("glow_red", "#2e0e0e", emission="#ef4444", strength=1.0, roughness=0.3)
+def cork(): return material("cork", "#c9a06c", roughness=0.9)
+
+def desk_monitor(x):
+    """A dark monitor whose face sits where the app lights an owned desk's screen (KIT_SCREEN, moved by x)."""
+    soft_box("monitor", x - 0.32, -0.38, 0.86, x + 0.32, -0.31, 1.32, dark(), 0.03)
+    quad("screen_face", [(x - 0.27, -0.305, 0.91), (x + 0.27, -0.305, 0.91), (x + 0.27, -0.305, 1.27), (x - 0.27, -0.305, 1.27)],
+         (0, 1, 0), screen_off())
+    cylinder("stand", x, -0.34, 0.76, 0.88, 0.035, dark(), segments=10)
+
+def keyboard(x, y, h):
+    soft_box("keyboard", x - 0.26, y - 0.1, h, x + 0.26, y + 0.1, h + 0.035, white(), 0.015)
+
+def banker_lamp_at(x, y, h):
+    box("lamp_foot", x - 0.1, y - 0.07, h, x + 0.1, y + 0.07, h + 0.03, brass())
+    beam("lamp_stem", (x, y, h + 0.03), (x, y, h + 0.3), 0.025, brass())
+    rounded_box("lamp_shade", x - 0.14, y - 0.07, h + 0.28, x + 0.14, y + 0.07, h + 0.38, 0.04, green_glass())
+    sphere("lamp_bulb", x, y, h + 0.27, 0.035, glow_warm())
+
+def build_reading_desk():
+    """One 1.92 x 0.92 reading-table segment, chair side +y, modesty panel along the back."""
+    soft_box("top", -0.96, -0.46, 0.7, 0.96, 0.46, 0.78, walnut(), 0.025)
+    box("modesty", -0.9, -0.46, 0.18, 0.9, -0.42, 0.7, walnut())
+    for sx in (-0.86, 0.86):
+        for sy in (-0.36, 0.36):
+            cone("leg", sx, sy, 0, 0.7, 0.03, 0.05, wood_dark(), segments=10)
+    desk_monitor(-0.3)
+    keyboard(-0.3, 0.12, 0.78)
+    banker_lamp_at(0.62, -0.22, 0.78)
+    papers(0.2, 0.16, 0.78, 1, seed=3)
+
+def build_banker_lamp():
+    banker_lamp_at(0, 0, 0)
+
+def build_lectern():
+    box("foot", -0.36, -0.22, 0, 0.36, 0.22, 0.06, wood_dark())
+    box("post", -0.12, -0.1, 0.06, 0.12, 0.1, 0.92, wood())
+    top = box("top", -0.4, -0.25, 0.92, 0.4, 0.25, 0.98, wood())
+    top.rotation_euler = (math.radians(-14), 0, 0)
+    box("lip", -0.38, 0.2, 0.98, 0.38, 0.25, 1.08, wood_dark())
+
+def build_lecture_bench():
+    """3.7 x 0.45 backless bench in the theme's accent2 (Academic: maroon)."""
+    soft_box("seat", -1.85, -0.225, 0.4, 1.85, 0.225, 0.5, accent2(), 0.03)
+    for sx in (-1.6, 0, 1.6):
+        box("leg", sx - 0.05, -0.18, 0, sx + 0.05, 0.18, 0.4, wood_dark())
+
+def build_globe():
+    for i in range(3):
+        a = i * 2 * math.pi / 3
+        beam("foot", (0, 0, 0.45), (0.28 * math.cos(a), 0.28 * math.sin(a), 0), 0.04, brass())
+    cylinder("stem", 0, 0, 0.45, 0.75, 0.03, brass(), segments=10)
+    sphere("globe", 0, 0, 1.0, 0.25, globe_blue())
+    torus("meridian", 0, 0, 1.0, 0.29, 0.018, brass())
+
+def build_library_ladder():
+    """A ladder leaning back (-y) onto a shelf: 0.4 wide, 2.0 tall."""
+    for sx in (-0.17, 0.17):
+        beam("rail", (sx, 0.22, 0), (sx, -0.22, 2.0), 0.04, wood())
+    for i in range(7):
+        t = (i + 1) / 8
+        beam("rung", (-0.17, 0.22 - 0.44 * t, 2.0 * t), (0.17, 0.22 - 0.44 * t, 2.0 * t), 0.03, wood_dark())
+
+def build_wall_blackboard():
+    """Green chalkboard 4.3 x 1.1 in a wood frame, facing +y, bottom at h 0."""
+    box("frame", -2.15, -0.04, 0, 2.15, 0.02, 1.1, wood_dark())
+    box("board", -2.07, 0.02, 0.07, 2.07, 0.04, 1.03, chalkboard())
+    for i in range(6):
+        x0 = -1.8 + i * 0.3
+        beam("wave", (x0, 0.045, 0.7 + 0.1 * (i % 2)), (x0 + 0.3, 0.045, 0.7 + 0.1 * ((i + 1) % 2)), 0.015, chalk())
+    for a, b in (((0.4, 0.3), (1.2, 0.3)), ((1.2, 0.3), (0.8, 0.85)), ((0.8, 0.85), (0.4, 0.3))):
+        beam("tri", (a[0], 0.045, a[1]), (b[0], 0.045, b[1]), 0.015, chalk())
+    box("ledge", -2.1, 0.02, 0.0, 2.1, 0.1, 0.05, wood())
+
+def build_plotter():
+    soft_box("body", -0.85, -0.25, 0.62, 0.85, 0.25, 0.95, white(), 0.05)
+    box("top_slot", -0.75, 0.1, 0.95, 0.75, 0.2, 1.0, steel())
+    quad("print", [(-0.6, 0.26, 0.3), (0.6, 0.26, 0.3), (0.6, 0.26, 0.62), (-0.6, 0.26, 0.62)], (0, 1, 0), accent())
+    quad("print_back", [(0.6, 0.255, 0.3), (-0.6, 0.255, 0.3), (-0.6, 0.255, 0.62), (0.6, 0.255, 0.62)], (0, -1, 0), paper())
+    box("panel", 0.55, 0.25, 0.8, 0.75, 0.27, 0.9, screen())
+    for sx in (-0.78, 0.78):
+        box("leg", sx - 0.04, -0.2, 0, sx + 0.04, 0.2, 0.62, steel())
+    beam("bar", (-0.78, 0, 0.15), (0.78, 0, 0.15), 0.04, steel())
+
+def build_paper_roll_rack():
+    box("bin", -0.35, -0.3, 0, 0.35, 0.3, 0.45, wood_dark())
+    rng = random.Random(4)
+    for i in range(7):
+        x, y = -0.24 + (i % 4) * 0.16, -0.15 + (i // 4) * 0.28
+        cylinder("roll", x, y, 0.05, 0.75 + rng.random() * 0.15, 0.06, accent2() if i % 2 else paper(), segments=10)
+
+def build_cutting_table():
+    soft_box("top", -1.3, -0.6, 0.76, 1.3, 0.6, 0.85, wood(), 0.03)
+    box("mat", -1.1, -0.45, 0.85, 1.1, 0.45, 0.86, accent2())
+    box("ruler", -0.9, 0.3, 0.86, 0.6, 0.36, 0.875, steel())
+    papers(0.6, -0.1, 0.86, 2, seed=8)
+    for sx in (-1.18, 1.18):
+        for sy in (-0.5, 0.5):
+            box("leg", sx - 0.04, sy - 0.04, 0, sx + 0.04, sy + 0.04, 0.76, wood_dark())
+
+def build_desk_divider():
+    """Low dark panel 1.92 x 0.08 that rests on a table seam (bottom at the desk top, h 0.78)."""
+    soft_box("panel", -0.96, -0.04, 0.78, 0.96, 0.04, 1.23, wood_dark(), 0.015)
+
+def build_wall_swatch_wall():
+    box("frame", -1.2, -0.04, 0, 1.2, 0.02, 1.2, white())
+    for r in range(4):
+        for c in range(8):
+            x0, h0 = -1.1 + c * 0.275, 0.1 + r * 0.26
+            box("swatch", x0, 0.02, h0, x0 + 0.22, 0.035, h0 + 0.2, book(r * 8 + c))
+
+def build_wall_pin_board():
+    box("frame", -1.75, -0.04, 0, 1.75, 0.0, 1.1, wood_dark())
+    box("cork", -1.69, 0.0, 0.06, 1.69, 0.02, 1.04, cork())
+    rng = random.Random(9)
+    for i in range(16):
+        x, h = -1.5 + (i % 8) * 0.42 + rng.random() * 0.08, 0.25 + (i // 8) * 0.45 + rng.random() * 0.1
+        box("note", x - 0.11, 0.02, h - 0.11, x + 0.11, 0.03, h + 0.11, book(i))
+
+def build_bench_desk():
+    """One 1.92 x 0.92 bench seat, chair side +y: honey top, steel side panel, two monitors on arms."""
+    soft_box("top", -0.96, -0.46, 0.72, 0.96, 0.46, 0.78, honey(), 0.02)
+    box("side_l", -0.96, -0.42, 0, -0.9, 0.42, 0.72, accent2())
+    box("side_r", 0.9, -0.42, 0, 0.96, 0.42, 0.72, steel())
+    box("divider", -0.96, -0.46, 0.78, 0.96, -0.42, 1.2, dark())
+    for x in (-0.7, 0.1):
+        desk_monitor(x)
+    keyboard(-0.3, 0.12, 0.78)
+    mug(0.55, 0.15, 0.78, accent())
+
+def build_server_rack():
+    soft_box("cabinet", -0.4, -0.385, 0, 0.4, 0.385, 1.9, dark(), 0.03)
+    for i in range(8):
+        h = 0.15 + i * 0.21
+        box("unit", -0.34, 0.385, h, 0.34, 0.4, h + 0.17, metal())
+        for j in range(5):
+            box("led", -0.28 + j * 0.06, 0.4, h + 0.07, -0.25 + j * 0.06, 0.41, h + 0.1, accent() if (i + j) % 2 else accent2())
+
+def build_ping_pong_table():
+    box("top", -1.37, -0.82, 0.72, 1.37, 0.82, 0.78, table_green())
+    box("line_mid", -1.37, -0.01, 0.78, 1.37, 0.01, 0.785, white())
+    for sy in (-0.8, 0.8):
+        box("edge", -1.37, sy - 0.02, 0.78, 1.37, sy + 0.02, 0.785, white())
+    box("net", -0.015, -0.9, 0.78, 0.015, 0.9, 0.93, white())
+    for sx in (-1.1, 1.1):
+        for sy in (-0.6, 0.6):
+            box("leg", sx - 0.03, sy - 0.03, 0, sx + 0.03, sy + 0.03, 0.72, steel())
+
+def build_whiteboard_wheeled():
+    """Wheeled steel-frame whiteboard 3.2 wide with sticky notes, facing +y."""
+    soft_box("board", -1.55, -0.03, 0.45, 1.55, 0.02, 1.55, white(), 0.015)
+    box("frame_top", -1.6, -0.04, 1.55, 1.6, 0.03, 1.6, steel())
+    box("tray", -1.5, 0.02, 0.42, 1.5, 0.09, 0.46, steel())
+    rng = random.Random(11)
+    for i in range(14):
+        x, h = -1.35 + (i % 7) * 0.45 + rng.random() * 0.08, 0.7 + (i // 7) * 0.45 + rng.random() * 0.1
+        box("sticky", x - 0.09, 0.02, h - 0.09, x + 0.09, 0.03, h + 0.09, book(i + 1))
+    for sx in (-1.5, 1.5):
+        box("post", sx - 0.025, -0.025, 0.08, sx + 0.025, 0.025, 1.55, steel())
+        box("foot", sx - 0.04, -0.09, 0.05, sx + 0.04, 0.09, 0.09, steel())
+        for sy in (-0.07, 0.07):
+            sphere("wheel", sx, sy, 0.04, 0.04, dark())
+
+def build_maker_bench():
+    soft_box("top", -2.0, -0.425, 0.86, 2.0, 0.425, 0.95, wood(), 0.03)
+    for sx in (-1.9, 0, 1.9):
+        box("leg", sx - 0.04, -0.35, 0, sx + 0.04, 0.35, 0.86, steel())
+    box("mat", -1.6, -0.3, 0.95, -0.4, 0.3, 0.96, mat_green())
+    # 3D printer: dark body in an accent frame
+    box("printer_base", 0.2, -0.3, 0.95, 0.8, 0.3, 1.05, dark())
+    for x in (0.22, 0.78):
+        box("printer_post", x - 0.02, -0.02, 1.05, x + 0.02, 0.02, 1.5, accent())
+    box("printer_beam", 0.2, -0.03, 1.5, 0.8, 0.03, 1.54, accent())
+    box("print", 0.42, -0.1, 1.05, 0.58, 0.1, 1.15, paper())
+    soft_box("toolbox", 1.2, -0.2, 0.95, 1.75, 0.2, 1.2, toolbox_red(), 0.02)
+
+def build_beanbag():
+    ellipsoid("bag", 0, 0, 0.3, 0.42, 0.42, 0.3, accent2())
+    ellipsoid("dent", 0, -0.05, 0.42, 0.28, 0.24, 0.14, accent2())
+
+def build_drinks_cooler():
+    soft_box("body", -0.42, -0.385, 0, 0.42, 0.385, 1.8, dark(), 0.03)
+    box("door", -0.36, 0.385, 0.12, 0.36, 0.4, 1.68, glow_cyan())
+    for r in range(4):
+        h = 0.3 + r * 0.35
+        for c in range(5):
+            cylinder("bottle", -0.28 + c * 0.14, 0.33, h, h + 0.22, 0.04, book(r * 5 + c), segments=8)
+    box("handle", 0.3, 0.4, 0.6, 0.33, 0.44, 1.2, steel())
+
+def build_wall_build_wall():
+    box("screen", -1.6, -0.04, 0, 1.6, 0.02, 1.1, dark())
+    for i, g in enumerate((glow_green, glow_amber, glow_red)):
+        x0 = -1.45 + i * 1.0
+        box("card", x0, 0.02, 0.55, x0 + 0.85, 0.03, 0.95, g())
+        for j in range(3):
+            box("bar", x0, 0.02, 0.12 + j * 0.13, x0 + 0.3 + 0.18 * ((i + j) % 3), 0.03, 0.2 + j * 0.13, g())
+
+def build_wall_sprint_board():
+    box("board", -1.15, -0.04, 0, 1.15, 0.02, 1.05, material("pale", "#eef0ea", roughness=0.8))
+    for col in range(4):
+        x = -0.85 + col * 0.57
+        box("lane", x - 0.25, 0.02, 0.9, x + 0.25, 0.03, 0.96, dark())
+        for row in range(3 - col % 2):
+            h = 0.7 - row * 0.24
+            box("note", x - 0.18, 0.02, h - 0.09, x + 0.18, 0.03, h + 0.09, book(col * 3 + row))
+
+def build_wall_screen():
+    """A dark wall display with two line charts, 2.8 x 1.0, facing +y."""
+    box("display", -1.4, -0.04, 0, 1.4, 0.02, 1.0, dark())
+    box("bezel_glow", -1.32, 0.02, 0.08, 1.32, 0.025, 0.92, material("display_face", "#0b1220", roughness=0.3))
+    for k, (g, base) in enumerate(((glow_cyan, 0.25), (glow_purple, 0.55))):
+        pts = [(-1.2 + i * 0.3, base + 0.15 * math.sin(i * 0.9 + k)) for i in range(9)]
+        for a, b in zip(pts, pts[1:]):
+            beam("chart", (a[0], 0.03, a[1]), (b[0], 0.03, b[1]), 0.02, g())
+
+def build_glass_wall():
+    """One tile of glass partition (1.0 along x, 0.14 deep, 2.2 high); the app stretches it along its run."""
+    box("pane", -0.5, -0.02, 0.05, 0.5, 0.02, 2.15, glass())
+    box("rail_bottom", -0.5, -0.07, 0, 0.5, 0.07, 0.05, steel())
+    box("rail_top", -0.5, -0.07, 2.15, 0.5, 0.07, 2.2, steel())
+
+PROPS.update({
+    "whiteboard": build_whiteboard_wheeled,
+    "reading-desk": build_reading_desk,
+    "banker-lamp": build_banker_lamp,
+    "lectern": build_lectern,
+    "lecture-bench": build_lecture_bench,
+    "globe": build_globe,
+    "library-ladder": build_library_ladder,
+    "wall-blackboard": build_wall_blackboard,
+    "plotter": build_plotter,
+    "paper-roll-rack": build_paper_roll_rack,
+    "cutting-table": build_cutting_table,
+    "desk-divider": build_desk_divider,
+    "wall-swatch-wall": build_wall_swatch_wall,
+    "wall-pin-board": build_wall_pin_board,
+    "bench-desk": build_bench_desk,
+    "server-rack": build_server_rack,
+    "ping-pong-table": build_ping_pong_table,
+    "maker-bench": build_maker_bench,
+    "beanbag": build_beanbag,
+    "drinks-cooler": build_drinks_cooler,
+    "wall-build-wall": build_wall_build_wall,
+    "wall-sprint-board": build_wall_sprint_board,
+    "wall-screen": build_wall_screen,
+    "glass-wall": build_glass_wall,
 })
 
 def main_build():
