@@ -5,7 +5,7 @@
  */
 import { KIT_SCREEN, type InteriorName } from '../art';
 import { FALLBACK_COLOUR, normaliseColour } from '../colour';
-import type { Light, Piece, PieceKind, WallKind, WallPiece } from '../floorPlan';
+import type { DeskModel, Light, Piece, PieceKind, WallKind, WallPiece } from '../floorPlan';
 import { facingYaw, nearSides, WALL_HIGH, type Facing, type Side } from '../iso';
 import type { FloorMap, Station } from '../layout';
 import { themeFor, type FeatureProp, type FloorTheme } from '../theme';
@@ -46,7 +46,7 @@ export interface FloorParts {
   /** The wall over the lift door, from the door's top to the wall's; null with the lift. */
   liftLintel: Lintel | null;
   /** The lit monitor panels of owned desks: centre on the floor plan, facing yaw (height KIT_SCREEN.y). */
-  screens: Array<Placed & { agentId: number }>;
+  screens: Array<Placed & { agentId: number; key: string }>;
   /** Each pendant, lamp and chandelier: drawn as a model and a warm pool under it. */
   lights: Array<Light & { colour: string }>;
   hiringDesk: Placed | null; board: Placed | null;
@@ -96,30 +96,49 @@ export function tintsFor(kind: PieceKind | 'rug' | WallKind, theme: FloorTheme):
   return t;
 }
 
-const opposite = (f: 'up' | 'down'): Facing => (f === 'down' ? 'up' : 'down');
+const OPPOSITE: Record<Facing, Facing> = { up: 'down', down: 'up', left: 'right', right: 'left' };
+/** One tile step the way a facing looks. */
+const STEP: Record<Facing, { x: number; y: number }> = { up: { x: 0, y: -1 }, down: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } };
+/**
+ * The model each desk kind draws. Kinds whose models come in a later floors PR draw today's desk until then.
+ */
+const DESK_MODEL: Record<DeskModel, InteriorName> = {
+  desk: 'desk', 'reading-desk': 'desk', 'bench-desk': 'desk', 'trading-desk': 'desk', 'battle-desk': 'desk',
+  'clinic-desk': 'desk', 'lab-bench': 'desk', 'console-desk': 'desk',
+};
+/** How far apart a two-screen desk's screens stand, along the desk's long side. */
+const SCREEN_GAP = 0.8;
 const centre = (a: { x: number; y: number; w: number; h: number }): { x: number; y: number } => ({ x: a.x + a.w / 2, y: a.y + a.h / 2 });
 
 /** A desk and a chair at a station; the chair at its seat when owned, tucked toward the desk when not. */
 function stationPieces(s: Station, theme: FloorTheme): PlacedPiece[] {
-  const yaw = facingYaw(opposite(s.facing));
-  const tuck = s.agentId === null ? (s.facing === 'down' ? TUCK : -TUCK) : 0;
+  const yaw = facingYaw(OPPOSITE[s.facing]);
+  const tuck = s.agentId === null ? TUCK : 0;
+  const step = STEP[s.facing];
   return [
-    { name: 'desk', ...centre(s.desk), yaw, tints: tintsFor('desk', theme), size: null },
-    { name: 'chair', x: s.seat.x, y: s.seat.y + tuck, yaw, tints: tintsFor('chair', theme), size: null },
+    { name: DESK_MODEL[s.model], ...centre(s.deskArea), yaw, tints: tintsFor('desk', theme), size: null },
+    { name: 'chair', x: s.seat.x + step.x * tuck, y: s.seat.y + step.y * tuck, yaw, tints: tintsFor('chair', theme), size: null },
   ];
 }
 
-/** The monitor panel of an owned desk, from KIT_SCREEN turned by the desk's yaw. */
-function screenOf(s: Station): Placed & { agentId: number } {
-  const yaw = facingYaw(opposite(s.facing));
-  const c = centre(s.desk);
+/**
+ * The monitor panels of an owned desk, from KIT_SCREEN turned by the desk's yaw; a two-screen desk's sit
+ * SCREEN_GAP apart along its long side (across the facing). Keyed `${agentId}:${k}`.
+ */
+function screensOf(s: Station): Array<Placed & { agentId: number; key: string }> {
+  const yaw = facingYaw(OPPOSITE[s.facing]);
+  const c = centre(s.deskArea);
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
-  return {
+  const step = STEP[s.facing];
+  const offsets = s.screens === 2 ? [-SCREEN_GAP / 2, SCREEN_GAP / 2] : [0];
+  return offsets.map((o, k) => ({
     agentId: s.agentId!,
-    x: c.x + KIT_SCREEN.x * cos + KIT_SCREEN.z * sin,
-    y: c.y - KIT_SCREEN.x * sin + KIT_SCREEN.z * cos,
+    key: `${s.agentId}:${k}`,
+    // Across the facing: x for up and down desks, y for sideways ones.
+    x: c.x + KIT_SCREEN.x * cos + KIT_SCREEN.z * sin + (step.x === 0 ? o : 0),
+    y: c.y - KIT_SCREEN.x * sin + KIT_SCREEN.z * cos + (step.y === 0 ? o : 0),
     yaw,
-  };
+  }));
 }
 
 /** A plan piece's models: the feature may be several. */
@@ -199,7 +218,7 @@ export function floorParts(floor: FloorMap, opts: { turn: number; theme?: FloorT
     wallPieces: plan.wall.filter((w) => !near.includes(w.side)).map((w) => wallPieceOf(w, floor, theme)),
     lift: northFar ? { x: floor.lift.x + 0.5, y: 1, yaw: 0 } : null,
     liftLintel: northFar ? { rect: { x: floor.lift.x, y: floor.lift.y, w: 1, h: 1 }, bottom: LIFT_DOOR_H, top: WALL_HIGH } : null,
-    screens: floor.stations.filter((s) => s.agentId !== null).map(screenOf),
+    screens: floor.stations.filter((s) => s.agentId !== null).flatMap(screensOf),
     lights: plan.lights.map((l) => ({ ...l, colour: LIGHT_COLOUR })),
     hiringDesk: placed('hiring-desk'),
     board: placed('credenza'),

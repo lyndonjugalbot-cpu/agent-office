@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { FALLBACK_COLOUR } from '../src/office/colour';
 import { facingYaw, nearSides, WALL_HIGH, type Side } from '../src/office/iso';
 import { layoutBuilding, type FloorMap } from '../src/office/layout';
-import { DEPARTMENT_PLAN } from '../src/office/floorPlan';
-import { floorParts, tintsFor, type FloorParts, type PlacedPiece } from '../src/office/scene/parts';
+import { DEPARTMENT_PLAN, station } from '../src/office/floorPlan';
+import { floorParts, tintsFor, TUCK, type FloorParts, type PlacedPiece } from '../src/office/scene/parts';
 import { themeFor, type FeatureProp } from '../src/office/theme';
 
 const agent = (id: number): HiredAgent => ({
@@ -189,5 +189,37 @@ describe('floorParts', () => {
   it('takes the accent from the floor colour', () => {
     expect(floorParts(floor, { turn: 0 }).accent).toBe('#123456');
     expect(floorParts({ ...floor, color: 'not a colour' }, { turn: 0 }).accent).toBe(FALLBACK_COLOUR);
+  });
+});
+
+describe('four-way stations', () => {
+  const withStations = (stations: FloorMap['stations']): FloorMap => ({ ...design, stations });
+  const sideways = (facing: 'left' | 'right', agentId: number | null, screens: 1 | 2 = 1) => ({
+    ...station(1, { x: 4, y: 4, w: 1, h: 2 }, facing, { x: facing === 'right' ? 3 : 5, y: 4 },
+      { x: facing === 'right' ? 3.55 : 5.45, y: 5 }, 'desk', screens),
+    agentId,
+  });
+
+  it('a right-facing station draws its desk model at the desk area centre, turned to face the chair', () => {
+    const p = floorParts(withStations([sideways('right', 7)]), { turn: 0 });
+    const desk = named(p, 'desk')[0];
+    expect([desk.x, desk.y]).toEqual([4.5, 5]);
+    expect(desk.yaw).toBeCloseTo(facingYaw('left'));
+    const chair = named(p, 'chair')[0];
+    expect([chair.x, chair.y]).toEqual([3.55, 5]);
+  });
+  it("an unowned left-facing station's chair is tucked toward its desk", () => {
+    const p = floorParts(withStations([sideways('left', null)]), { turn: 0 });
+    expect(named(p, 'chair')[0].x).toBeCloseTo(5.45 - TUCK);
+  });
+  it('a two-screen desk lights two screens 0.8 apart along its long side; an unowned one none', () => {
+    const p = floorParts(withStations([sideways('right', 7, 2)]), { turn: 0 });
+    expect(p.screens.map((s) => s.key)).toEqual(['7:0', '7:1']);
+    expect(p.screens[0].x).toBeCloseTo(p.screens[1].x);
+    expect(Math.abs(p.screens[0].y - p.screens[1].y)).toBeCloseTo(0.8);
+    expect(floorParts(withStations([sideways('right', null, 2)]), { turn: 0 }).screens).toEqual([]);
+  });
+  it('the shared plan keeps one screen per owned desk, keyed by owner', () => {
+    expect(floorParts(design, { turn: 0 }).screens.map((s) => s.key)).toEqual(['1:0', '2:0', '3:0']);
   });
 });

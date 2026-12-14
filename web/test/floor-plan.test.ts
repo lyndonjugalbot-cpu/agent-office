@@ -26,10 +26,10 @@ describe('DEPARTMENT_PLAN', () => {
 
   it('has twelve stations in pod order, numbered by fill order', () => {
     expect(p.stations.map((s) => s.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-    expect(p.stations[0]).toEqual({ number: 1, desk: { x: 2, y: 3, w: 2, h: 1 }, chair: { x: 2, y: 2 }, seat: { x: 3, y: 2.55 }, facing: 'down' });
+    expect(p.stations[0]).toMatchObject({ number: 1, desk: { x: 2, y: 3, w: 2, h: 1 }, chair: { x: 2, y: 2 }, seat: { x: 3, y: 2.55 }, facing: 'down' });
     expect(p.stations[1]).toMatchObject({ desk: { x: 4, y: 3 }, chair: { x: 4, y: 2 }, seat: { x: 5, y: 2.55 }, facing: 'down' });
     expect(p.stations[2]).toMatchObject({ desk: { x: 2, y: 4 }, chair: { x: 2, y: 5 }, seat: { x: 3, y: 5.45 }, facing: 'up' });
-    expect(p.stations[3]).toEqual({ number: 4, desk: { x: 4, y: 4, w: 2, h: 1 }, chair: { x: 4, y: 5 }, seat: { x: 5, y: 5.45 }, facing: 'up' });
+    expect(p.stations[3]).toMatchObject({ number: 4, desk: { x: 4, y: 4, w: 2, h: 1 }, chair: { x: 4, y: 5 }, seat: { x: 5, y: 5.45 }, facing: 'up' });
     expect(p.stations[4].desk).toMatchObject({ x: 8, y: 3 });
     expect(p.stations[8].desk).toMatchObject({ x: 2, y: 9 });
     expect(p.stations[11]).toMatchObject({ desk: { x: 4, y: 10 }, chair: { x: 4, y: 11 }, seat: { x: 5, y: 11.45 } });

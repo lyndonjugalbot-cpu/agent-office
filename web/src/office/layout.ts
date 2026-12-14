@@ -5,7 +5,7 @@ import { FLOOR_D, FLOOR_W, type Pt, type TileKind, type TileRect } from './tiles
 
 export type { SpotKind } from './floorPlan';
 /** An occupied desk: where its agent walks to (chair), sits (seat) and faces. */
-export interface DeskMap { agentId: number; deskIndex: number; desk: TileRect; chair: Pt; seat: { x: number; y: number }; facing: 'up' | 'down' }
+export interface DeskMap { agentId: number; deskIndex: number; desk: TileRect; chair: Pt; seat: { x: number; y: number }; facing: Facing }
 /** One of a department floor's twelve desks, owned or not. */
 export interface Station extends StationPlan { agentId: number | null }
 /** Anything with a tile grid (a `FloorMap`). */
@@ -119,12 +119,31 @@ function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   f.desks = f.stations.flatMap((s, deskIndex): DeskMap[] => s.agentId === null ? [] : [{
     agentId: s.agentId, deskIndex, desk: s.desk, chair: s.chair, seat: s.seat, facing: s.facing,
   }]);
-  f.desks.forEach((d) => f.spots.push({
-    id: `beside:${d.agentId}`, kind: 'beside', at: { x: d.chair.x + 1, y: d.chair.y }, division,
-    // Drawn near the far edge of its tile, clear of the agent seated at the desk's middle.
-    besideAgentId: d.agentId, facing: 'left', sit: false, seat: { x: d.seat.x + 0.9, y: d.chair.y + 0.5 },
-  }));
+  f.desks.forEach((d) => {
+    const at = besideTile(f, d);
+    if (!at) return;
+    // Facing the chair; drawn near the far edge of its tile, clear of the agent seated at the desk.
+    const dx = at.x - d.chair.x, dy = at.y - d.chair.y;
+    const facing: Facing = dx > 0 ? 'left' : dx < 0 ? 'right' : dy > 0 ? 'up' : 'down';
+    const seat = dx !== 0
+      ? { x: at.x + (dx > 0 ? 0.9 : 0.1), y: d.chair.y + 0.5 }
+      : { x: d.chair.x + 0.5, y: at.y + (dy > 0 ? 0.9 : 0.1) };
+    f.spots.push({ id: `beside:${d.agentId}`, kind: 'beside', at, division, besideAgentId: d.agentId, facing, sit: false, seat });
+  });
   return f;
+}
+
+/**
+ * Where a colleague stands to visit a desk: the first free floor tile of the chair's two neighbours across its facing
+ * (up and down desks: east, then west; sideways desks: south, then north), or null if neither is.
+ */
+export function besideTile(f: Grid, s: { chair: Pt; facing: Facing }): Pt | null {
+  const across = s.facing === 'up' || s.facing === 'down' ? [{ x: 1, y: 0 }, { x: -1, y: 0 }] : [{ x: 0, y: 1 }, { x: 0, y: -1 }];
+  for (const d of across) {
+    const p = { x: s.chair.x + d.x, y: s.chair.y + d.y };
+    if (tileAt(f, p) === 'floor') return p;
+  }
+  return null;
 }
 
 /**

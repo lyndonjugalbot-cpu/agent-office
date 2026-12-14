@@ -34,8 +34,28 @@ export interface Zone { role: 'floorWork' | 'corridor' | 'floorBreak'; area: Are
 export interface Rug { shape: 'rect' | 'round'; area: Area }
 export interface Light { kind: 'pendant' | 'floor-lamp' | 'chandelier'; x: number; y: number }
 
-/** One of the twelve desks: the chair tile the agent walks to, and the point it sits at. */
-export interface StationPlan { number: number; desk: TileRect; chair: Pt; seat: { x: number; y: number }; facing: 'up' | 'down' }
+export type DeskModel = 'desk' | 'reading-desk' | 'bench-desk' | 'trading-desk' | 'battle-desk' | 'clinic-desk' | 'lab-bench' | 'console-desk';
+
+/**
+ * One of the twelve desks: where its model stands (`deskArea`, maybe fractional) and the whole tiles it blocks
+ * (`desk`), the chair tile the agent walks to, the point it sits at, the way it faces when seated, its model and its
+ * number of screens.
+ */
+export interface StationPlan {
+  number: number; deskArea: Area; desk: TileRect; chair: Pt; seat: { x: number; y: number }; facing: Facing;
+  model: DeskModel; screens: 1 | 2;
+}
+
+/** A station; `desk` is the bounding rect of the tiles `deskArea` covers. */
+export function station(number: number, deskArea: Area, facing: Facing, chair: Pt, seat: { x: number; y: number },
+  model: DeskModel = 'desk', screens: 1 | 2 = 1): StationPlan {
+  const tiles = coveredTiles(deskArea);
+  const xs = tiles.map((t) => t.x), ys = tiles.map((t) => t.y);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return {
+    number, deskArea, desk: { x, y, w: Math.max(...xs) - x + 1, h: Math.max(...ys) - y + 1 }, chair, seat, facing, model, screens,
+  };
+}
 
 export type SpotKind = 'coffee' | 'water' | 'window' | 'beside' | 'tv' | 'arcade' | 'pinball' | 'lounge';
 export interface SpotPlan { id: string; kind: SpotKind; at: Pt; facing: Facing; sit: boolean; seat: { x: number; y: number } | null }
@@ -75,11 +95,11 @@ const wall = (kind: WallKind, side: Side, from: number, to: number, bottom: numb
 // Spec "Pods and desks": pod origins A (2, 3), B (8, 3), C (2, 9); desks two by two, back to back.
 const POD_ORIGINS: Pt[] = [{ x: 2, y: 3 }, { x: 8, y: 3 }, { x: 2, y: 9 }];
 const STATIONS: StationPlan[] = POD_ORIGINS.flatMap(({ x: px, y: py }, pod) => [
-  { desk: { x: px, y: py, w: 2, h: 1 }, chair: { x: px, y: py - 1 }, seat: { x: px + 1, y: py - 0.45 }, facing: 'down' as const },
-  { desk: { x: px + 2, y: py, w: 2, h: 1 }, chair: { x: px + 2, y: py - 1 }, seat: { x: px + 3, y: py - 0.45 }, facing: 'down' as const },
-  { desk: { x: px, y: py + 1, w: 2, h: 1 }, chair: { x: px, y: py + 2 }, seat: { x: px + 1, y: py + 2.45 }, facing: 'up' as const },
-  { desk: { x: px + 2, y: py + 1, w: 2, h: 1 }, chair: { x: px + 2, y: py + 2 }, seat: { x: px + 3, y: py + 2.45 }, facing: 'up' as const },
-].map((s, i) => ({ number: pod * 4 + i + 1, ...s })));
+  station(pod * 4 + 1, area(px, py, 2, 1), 'down', { x: px, y: py - 1 }, { x: px + 1, y: py - 0.45 }),
+  station(pod * 4 + 2, area(px + 2, py, 2, 1), 'down', { x: px + 2, y: py - 1 }, { x: px + 3, y: py - 0.45 }),
+  station(pod * 4 + 3, area(px, py + 1, 2, 1), 'up', { x: px, y: py + 2 }, { x: px + 1, y: py + 2.45 }),
+  station(pod * 4 + 4, area(px + 2, py + 1, 2, 1), 'up', { x: px + 2, y: py + 2 }, { x: px + 3, y: py + 2.45 }),
+]);
 
 const spot = (id: string, kind: SpotKind, x: number, y: number, facing: Facing, seat: { x: number; y: number } | null = null): SpotPlan =>
   ({ id, kind, at: { x, y }, facing, sit: seat !== null, seat });
