@@ -80,3 +80,31 @@ describe('the Academic floor (floors/academic.md)', () => {
   });
   it('is the plan the academic floor takes', () => expect(planFor('academic')).toBe(plan));
 });
+
+describe('the Design floor (floors/design.md)', () => {
+  const plan = PLANS.design;
+  it('seats twelve in three pods of four, as section 1', () => {
+    expect(stationRows(plan)).toEqual([
+      [2.04, 3.04, 1.92, 0.92, 'down', 3, 2, 3, 2.78, 'desk', 1],
+      [4.04, 3.04, 1.92, 0.92, 'down', 5, 2, 5, 2.78, 'desk', 1],
+      [2.04, 4.04, 1.92, 0.92, 'up', 3, 5, 3, 5.22, 'desk', 1],
+      [4.04, 4.04, 1.92, 0.92, 'up', 5, 5, 5, 5.22, 'desk', 1],
+      [8.04, 3.04, 1.92, 0.92, 'down', 9, 2, 9, 2.78, 'desk', 1],
+      [10.04, 3.04, 1.92, 0.92, 'down', 11, 2, 11, 2.78, 'desk', 1],
+      [8.04, 4.04, 1.92, 0.92, 'up', 9, 5, 9, 5.22, 'desk', 1],
+      [10.04, 4.04, 1.92, 0.92, 'up', 11, 5, 11, 5.22, 'desk', 1],
+      [2.04, 9.04, 1.92, 0.92, 'down', 3, 8, 3, 8.78, 'desk', 1],
+      [4.04, 9.04, 1.92, 0.92, 'down', 5, 8, 5, 8.78, 'desk', 1],
+      [2.04, 10.04, 1.92, 0.92, 'up', 3, 11, 3, 11.22, 'desk', 1],
+      [4.04, 10.04, 1.92, 0.92, 'up', 5, 11, 5, 11.22, 'desk', 1],
+    ]);
+  });
+  it('has the wander spots of section 6 and the four lights of section 4', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual(['coffee', 'water', 'print-bay', 'crit-corner', 'pin-up', 'window-seat', 'lounge']);
+    expect(plan.lights).toHaveLength(4);
+  });
+  it('puts a divider on the seam of each of the six tables', () => {
+    expect(plan.pieces.filter((p) => p.kind === 'desk-divider')).toHaveLength(6);
+  });
+  it('is the plan the design floor takes', () => expect(planFor('design')).toBe(plan));
+});

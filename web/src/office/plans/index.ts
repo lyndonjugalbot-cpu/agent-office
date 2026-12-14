@@ -5,9 +5,11 @@
 import { coveredTiles, DEPARTMENT_PLAN, type FloorPlan } from '../floorPlan';
 import { FLOOR_D, FLOOR_W, type Pt } from '../tiles';
 import { ACADEMIC_PLAN } from './academic';
+import { DESIGN_PLAN } from './design';
 
 export const PLANS: Readonly<Record<string, FloorPlan>> = {
   academic: ACADEMIC_PLAN,
+  design: DESIGN_PLAN,
 };
 
 /** The plan a department floor of `division` uses. */
