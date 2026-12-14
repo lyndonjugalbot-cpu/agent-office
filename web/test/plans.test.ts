@@ -108,3 +108,35 @@ describe('the Design floor (floors/design.md)', () => {
   });
   it('is the plan the design floor takes', () => expect(planFor('design')).toBe(plan));
 });
+
+describe('the Engineering floor (floors/engineering.md)', () => {
+  const plan = PLANS.engineering;
+  const bd = 'bench-desk';
+  it('seats twelve at two long benches, two screens a seat, as section 1', () => {
+    expect(stationRows(plan)).toEqual([
+      [3.04, 2.44, 0.92, 1.92, 'right', 2, 3, 2.78, 3.4, bd, 2],
+      [3.04, 4.44, 0.92, 1.92, 'right', 2, 5, 2.78, 5.4, bd, 2],
+      [3.04, 6.44, 0.92, 1.92, 'right', 2, 7, 2.78, 7.4, bd, 2],
+      [4.04, 2.44, 0.92, 1.92, 'left', 5, 3, 5.22, 3.4, bd, 2],
+      [4.04, 4.44, 0.92, 1.92, 'left', 5, 5, 5.22, 5.4, bd, 2],
+      [4.04, 6.44, 0.92, 1.92, 'left', 5, 7, 5.22, 7.4, bd, 2],
+      [8.04, 2.44, 0.92, 1.92, 'right', 7, 3, 7.78, 3.4, bd, 2],
+      [8.04, 4.44, 0.92, 1.92, 'right', 7, 5, 7.78, 5.4, bd, 2],
+      [8.04, 6.44, 0.92, 1.92, 'right', 7, 7, 7.78, 7.4, bd, 2],
+      [9.04, 2.44, 0.92, 1.92, 'left', 10, 3, 10.22, 3.4, bd, 2],
+      [9.04, 4.44, 0.92, 1.92, 'left', 10, 5, 10.22, 5.4, bd, 2],
+      [9.04, 6.44, 0.92, 1.92, 'left', 10, 7, 10.22, 7.4, bd, 2],
+    ]);
+  });
+  it('has the wander spots of section 6 and the six lights of section 4', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual([
+      'coffee', 'water', 'arcade', 'table-tennis', 'server-room', 'stand-up', 'maker-bench', 'lounge-sofa', 'lounge-beanbag',
+    ]);
+    expect(plan.lights).toHaveLength(6);
+  });
+  it('closes the server room with glass on its east side, leaving the door walkable', () => {
+    const glass = plan.pieces.filter((p) => p.kind === 'glass-wall');
+    expect(glass.map((g) => g.blocks)).toEqual(['furniture', null, 'furniture']);
+  });
+  it('is the plan the engineering floor takes', () => expect(planFor('engineering')).toBe(plan));
+});
