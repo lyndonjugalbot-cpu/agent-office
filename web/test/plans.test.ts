@@ -140,3 +140,19 @@ describe('the Engineering floor (floors/engineering.md)', () => {
   });
   it('is the plan the engineering floor takes', () => expect(planFor('engineering')).toBe(plan));
 });
+
+describe('visitors beside a desk', () => {
+  const ids = Array.from({ length: 12 }, (_, i) => i + 1);
+  it.each([...Object.keys(PLANS), 'ops'])('on %s, a visitor stands at least 0.8 from every other seated agent', (division) => {
+    const floor = layoutBuilding([dept(division, ids)], ids.map(agent))[1];
+    const beside = floor.spots.filter((s) => s.kind === 'beside');
+    expect(beside.length).toBeGreaterThan(0);
+    for (const b of beside) {
+      for (const d of floor.desks) {
+        if (d.agentId === b.besideAgentId) continue;
+        const gap = Math.hypot(b.seat!.x - d.seat.x, b.seat!.y - d.seat.y);
+        expect(gap, `${b.id} to desk of ${d.agentId}`).toBeGreaterThanOrEqual(0.8);
+      }
+    }
+  });
+});

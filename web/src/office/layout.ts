@@ -124,12 +124,14 @@ function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   f.desks.forEach((d) => {
     const at = besideTile(f, d);
     if (!at) return;
-    // Facing the chair; drawn near the far edge of its tile, clear of the agent seated at the desk.
+    // Facing the chair; drawn a tile's width from the owner's seat (clamped inside its own tile), so it stays clear
+    // of the owner and of the next seat along the desk row.
     const dx = at.x - d.chair.x, dy = at.y - d.chair.y;
     const facing: Facing = dx > 0 ? 'left' : dx < 0 ? 'right' : dy > 0 ? 'up' : 'down';
+    const within = (v: number, tile: number): number => Math.min(tile + 0.9, Math.max(tile + 0.1, v));
     const seat = dx !== 0
-      ? { x: at.x + (dx > 0 ? 0.9 : 0.1), y: d.chair.y + 0.5 }
-      : { x: d.chair.x + 0.5, y: at.y + (dy > 0 ? 0.9 : 0.1) };
+      ? { x: within(d.seat.x + Math.sign(dx), at.x), y: d.chair.y + 0.5 }
+      : { x: d.chair.x + 0.5, y: within(d.seat.y + Math.sign(dy), at.y) };
     f.spots.push({ id: `beside:${d.agentId}`, kind: 'beside', at, division, besideAgentId: d.agentId, facing, sit: false, seat });
   });
   return f;

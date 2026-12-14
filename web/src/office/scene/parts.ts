@@ -107,7 +107,7 @@ const STEP: Record<Facing, { x: number; y: number }> = { up: { x: 0, y: -1 }, do
  * The model each desk kind draws. Kinds whose models come in a later floors PR draw today's desk until then.
  */
 const DESK_MODEL: Record<DeskModel, InteriorName> = {
-  desk: 'desk', 'reading-desk': 'desk', 'bench-desk': 'desk', 'trading-desk': 'desk', 'battle-desk': 'desk',
+  desk: 'desk', 'reading-desk': 'reading-desk', 'bench-desk': 'bench-desk', 'trading-desk': 'desk', 'battle-desk': 'desk',
   'clinic-desk': 'desk', 'lab-bench': 'desk', 'console-desk': 'desk',
 };
 const DESK_NAMES: ReadonlySet<InteriorName> = new Set(Object.values(DESK_MODEL));

@@ -219,6 +219,11 @@ describe('four-way stations', () => {
     expect(Math.abs(p.screens[0].y - p.screens[1].y)).toBeCloseTo(0.8);
     expect(floorParts(withStations([sideways('right', null, 2)]), { turn: 0 }).screens).toEqual([]);
   });
+  it.each(['reading-desk', 'bench-desk'] as const)('a %s station draws its own model', (model) => {
+    const p = floorParts(withStations([{ ...sideways('right', 7), model }]), { turn: 0 });
+    expect(named(p, model)).toHaveLength(1);
+    expect(named(p, 'desk')).toHaveLength(0);
+  });
   it('the shared plan keeps one screen per owned desk, keyed by owner', () => {
     expect(floorParts(design, { turn: 0 }).screens.map((s) => s.key)).toEqual(['1:0', '2:0', '3:0']);
   });
