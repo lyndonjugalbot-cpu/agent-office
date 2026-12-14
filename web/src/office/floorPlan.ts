@@ -87,17 +87,18 @@ export function coveredTiles(a: Area): Pt[] {
   return xs.flatMap((x) => ys.map((y) => ({ x, y })));
 }
 
-const area = (x: number, y: number, w: number, h: number): Area => ({ x, y, w, h });
+/** Helpers the plan files share. */
+export const area = (x: number, y: number, w: number, h: number): Area => ({ x, y, w, h });
 /** In the theme's `accent2` where the board draws it so, not its kind's usual colour. */
-const inAccent2 = (p: Piece): Piece => ({ ...p, tint: 'accent2' });
-const piece = (kind: PieceKind, a: Area, facing: Facing = 'down', blocks: Piece['blocks'] = 'furniture'): Piece =>
+export const inAccent2 = (p: Piece): Piece => ({ ...p, tint: 'accent2' });
+export const piece = (kind: PieceKind, a: Area, facing: Facing = 'down', blocks: Piece['blocks'] = 'furniture'): Piece =>
   ({ kind, area: a, facing, blocks });
 /** A small piece centred on a point. */
 const at = (kind: PieceKind, x: number, y: number, size: number, facing: Facing = 'down', blocks: Piece['blocks'] = 'furniture'): Piece =>
   piece(kind, area(x - size / 2, y - size / 2, size, size), facing, blocks);
 const plant = (x: number, y: number): Piece => at('plant', x, y, 0.6);
 const stool = (x: number, y: number, facing: Facing): Piece => at('stool', x, y, 0.34, facing, null);
-const wall = (kind: WallKind, side: Side, from: number, to: number, bottom: number, top: number): WallPiece =>
+export const wall = (kind: WallKind, side: Side, from: number, to: number, bottom: number, top: number): WallPiece =>
   ({ kind, side, from, to, bottom, top });
 
 // Spec "Pods and desks": pod origins A (2, 3), B (8, 3), C (2, 9); desks two by two, back to back.
@@ -109,7 +110,7 @@ const STATIONS: StationPlan[] = POD_ORIGINS.flatMap(({ x: px, y: py }, pod) => [
   station(pod * 4 + 4, area(px + 2, py + 1, 2, 1), 'up', { x: px + 2, y: py + 2 }, { x: px + 3, y: py + 2.45 }),
 ]);
 
-const spot = (id: string, kind: SpotKind, x: number, y: number, facing: Facing, seat: { x: number; y: number } | null = null): SpotPlan =>
+export const spot = (id: string, kind: SpotKind, x: number, y: number, facing: Facing, seat: { x: number; y: number } | null = null): SpotPlan =>
   ({ id, kind, at: { x, y }, facing, sit: seat !== null, seat });
 
 export const DEPARTMENT_PLAN: FloorPlan = {

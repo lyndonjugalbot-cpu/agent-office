@@ -4,8 +4,11 @@
  */
 import { coveredTiles, DEPARTMENT_PLAN, type FloorPlan } from '../floorPlan';
 import { FLOOR_D, FLOOR_W, type Pt } from '../tiles';
+import { ACADEMIC_PLAN } from './academic';
 
-export const PLANS: Readonly<Record<string, FloorPlan>> = {};
+export const PLANS: Readonly<Record<string, FloorPlan>> = {
+  academic: ACADEMIC_PLAN,
+};
 
 /** The plan a department floor of `division` uses. */
 export function planFor(division: string | null): FloorPlan {

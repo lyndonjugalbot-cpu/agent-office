@@ -44,3 +44,39 @@ describe('checkPlan', () => {
   });
   it.each(Object.entries(PLANS))('the %s plan is sound', (_, plan) => expect(checkPlan(plan)).toEqual([]));
 });
+
+/** A floor file's section 1 row: desk area, facing, chair tile, seat, model, screens. */
+type Row = [number, number, number, number, string, number, number, number, number, string, number];
+const stationRows = (plan: FloorPlan): Row[] => plan.stations.map((s) => [
+  s.deskArea.x, s.deskArea.y, s.deskArea.w, s.deskArea.h, s.facing, s.chair.x, s.chair.y, s.seat.x, s.seat.y, s.model, s.screens,
+]);
+
+describe('the Academic floor (floors/academic.md)', () => {
+  const plan = PLANS.academic;
+  const rd = 'reading-desk';
+  it('seats twelve at two reading tables of six, as section 1', () => {
+    expect(plan.stations.map((s) => s.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(stationRows(plan)).toEqual([
+      [2.64, 3.44, 1.92, 0.92, 'down', 3, 2, 3.6, 3.18, rd, 1],
+      [4.64, 3.44, 1.92, 0.92, 'down', 5, 2, 5.6, 3.18, rd, 1],
+      [6.64, 3.44, 1.92, 0.92, 'down', 7, 2, 7.6, 3.18, rd, 1],
+      [2.64, 4.44, 1.92, 0.92, 'up', 3, 6, 3.6, 5.62, rd, 1],
+      [4.64, 4.44, 1.92, 0.92, 'up', 5, 6, 5.6, 5.62, rd, 1],
+      [6.64, 4.44, 1.92, 0.92, 'up', 7, 6, 7.6, 5.62, rd, 1],
+      [2.64, 8.44, 1.92, 0.92, 'down', 3, 7, 3.6, 8.18, rd, 1],
+      [4.64, 8.44, 1.92, 0.92, 'down', 5, 7, 5.6, 8.18, rd, 1],
+      [6.64, 8.44, 1.92, 0.92, 'down', 7, 7, 7.6, 8.18, rd, 1],
+      [2.64, 9.44, 1.92, 0.92, 'up', 3, 11, 3.6, 10.62, rd, 1],
+      [4.64, 9.44, 1.92, 0.92, 'up', 5, 11, 5.6, 10.62, rd, 1],
+      [6.64, 9.44, 1.92, 0.92, 'up', 7, 11, 7.6, 10.62, rd, 1],
+    ]);
+  });
+  it('has the wander spots of section 6 and the six lights of section 4', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual(['coffee', 'water', 'stacks', 'lecture-nook', 'tutorial-table', 'chess']);
+    expect(plan.lights).toHaveLength(6);
+  });
+  it('hangs the blackboard over the lecture nook', () => {
+    expect(plan.wall.find((w) => w.kind === 'blackboard')).toMatchObject({ side: 'north', from: 10.3, to: 14.6 });
+  });
+  it('is the plan the academic floor takes', () => expect(planFor('academic')).toBe(plan));
+});
