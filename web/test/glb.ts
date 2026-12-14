@@ -11,7 +11,8 @@ export interface GltfJson {
       extensions?: { KHR_draco_mesh_compression?: { attributes: Record<string, number> } };
     }[];
   }[];
-  materials?: { name?: string; alphaMode?: 'OPAQUE' | 'MASK' | 'BLEND'; alphaCutoff?: number; doubleSided?: boolean }[];
+  materials?: { name?: string; alphaMode?: 'OPAQUE' | 'MASK' | 'BLEND'; alphaCutoff?: number; doubleSided?: boolean;
+    pbrMetallicRoughness?: { baseColorFactor?: number[] } }[];
   nodes?: { name?: string; mesh?: number; translation?: number[]; rotation?: number[]; scale?: number[]; matrix?: number[] }[];
   images?: { mimeType?: string }[];
 }

@@ -149,7 +149,10 @@ describe('the interior prop kit', () => {
   /** Pieces that hang on a wall or from the ceiling, or rest on another piece. */
   const HUNG: InteriorName[] = ['pendant', 'chandelier', 'clock', 'neon-sign', 'art-frame', 'key-board', 'big-tv',
     'window-wide', 'feature-wall', 'project-board', 'fruit-bowl', 'rope', 'desk-divider', 'wall-blackboard', 'wall-swatch-wall',
-    'wall-pin-board', 'wall-build-wall', 'wall-sprint-board', 'wall-screen'];
+    'wall-pin-board', 'wall-build-wall', 'wall-sprint-board', 'wall-screen',
+    // PR B: wall pieces, a ceiling-rail curtain, and a lamp that rests on a desk top.
+    'wall-ticker-tape', 'wall-vault-door', 'wall-first-aid-sign', 'wall-cabinet',
+    'neon-gamepad', 'neon-star', 'neon-heart', 'neon-play', 'neon-bolt', 'curtain', 'desk-lamp'];
 
   it('lists the kit the redesigned floors use', () => {
     expect(NAMES).toEqual(expect.arrayContaining(['low-shelf', 'round-rug', 'island', 'tv-unit', 'arcade-cabinet', 'pinball-table',
@@ -193,6 +196,58 @@ describe('the interior prop kit', () => {
       expect(Math.abs(b.max[0] - b.min[0] - w)).toBeLessThan(0.08);
       expect(Math.abs(b.max[2] - b.min[2] - d)).toBeLessThan(0.08);
     });
+
+  // Floors redesign 2, PR B.
+  const PR_B: InteriorName[] = ['trading-desk', 'battle-desk', 'clinic-desk', 'lab-bench', 'gaming-chair', 'desk-corner',
+    'brass-bull', 'wall-ticker-tape', 'wall-vault-door', 'foosball-table', 'vr-pad', 'neon-gamepad', 'neon-star', 'neon-heart',
+    'neon-play', 'neon-bolt', 'partition-panel', 'exam-bed', 'curtain', 'iv-stand', 'sink-counter', 'pharmacy-shelf',
+    'filing-cabinet', 'nurses-counter', 'counter-ledge', 'waiting-bench', 'desk-lamp', 'wall-first-aid-sign', 'wall-cabinet'];
+
+  it('lists the PR B models', () => expect(NAMES).toEqual(expect.arrayContaining(PR_B)));
+
+  it.each([['trading-desk', 1.92, 0.92], ['battle-desk', 1.92, 0.92], ['clinic-desk', 1.92, 0.92], ['lab-bench', 1.92, 0.92],
+    ['desk-corner', 1.0, 1.0], ['nurses-counter', 8.8, 0.54]] as Array<[InteriorName, number, number]>)(
+    'interior-%s.glb fills its %s x %s area', (n, w, d) => {
+      const b = boundsOf(readGlb(file(n)));
+      expect(Math.abs(b.max[0] - b.min[0] - w)).toBeLessThan(0.08);
+      // The battle desk's glow disc lies on the floor under the chair (+y), past the desk's front edge: check its back edge.
+      if (n === 'battle-desk') expect(b.min[2]).toBeCloseTo(-d / 2, 1);
+      else expect(Math.abs(b.max[2] - b.min[2] - d)).toBeLessThan(0.08);
+    });
+
+  it('the VR pad is 2.2 across and flat', () => {
+    const b = boundsOf(readGlb(file('vr-pad')));
+    expect(Math.abs(b.max[0] - b.min[0] - 2.2)).toBeLessThan(0.1);
+    expect(b.max[1]).toBeLessThan(0.08);
+  });
+
+  it.each(['trading-desk', 'battle-desk', 'clinic-desk', 'lab-bench'] as InteriorName[])(
+    'draws the %s monitors dark and has no main material', (n) => {
+      const names = materialNames(readGlb(file(n)));
+      expect(names).toContain('screen_off');
+      expect(names).not.toContain('main');
+    });
+
+  it.each([
+    ['beanbag', ['main']], ['vr-pad', ['main']], ['waiting-bench', ['main']], ['gaming-chair', ['accent', 'accent2']],
+    ['battle-desk', ['accent']], ['clinic-desk', ['accent']], ['lab-bench', ['accent']], ['foosball-table', ['accent', 'accent2']],
+    ['brass-bull', ['accent']], ['wall-vault-door', ['accent']], ['partition-panel', ['accent']], ['curtain', ['accent']],
+    ['nurses-counter', ['accent']], ['counter-ledge', ['accent']], ['desk-lamp', ['accent']], ['exam-bed', ['accent']],
+    ['wall-first-aid-sign', ['accent2']],
+  ] as Array<[InteriorName, string[]]>)('interior-%s.glb carries its PR B tint slots', (n, mats) => {
+    expect(materialNames(readGlb(file(n)))).toEqual(expect.arrayContaining(mats));
+  });
+
+  // Every PR B model with a `main` slot is tinted by its kind; the rest are built in fixed materials.
+  it.each(PR_B.filter((n) => !['vr-pad', 'waiting-bench'].includes(n)))('interior-%s.glb has no untinted main', (n) => {
+    expect(materialNames(readGlb(file(n)))).not.toContain('main');
+  });
+
+  it('the curtain stays see-through', () => {
+    const m = readGlb(file('curtain')).materials?.find((x) => x.name === 'accent');
+    expect(m?.alphaMode).toBe('BLEND');
+    expect(m?.pbrMetallicRoughness?.baseColorFactor?.[3] ?? 1).toBeLessThan(1);
+  });
 
   it('the glass wall is one tile long, for the app to stretch along its run', () => {
     const b = boundsOf(readGlb(file('glass-wall')));
