@@ -14,7 +14,7 @@ const dept = (division: string, order: number, ids: number[]): Department => ({
 });
 
 // The engineering floor with one owner: pod A's four desks fill (2, 3)-(5, 4), desk 1's chair at (2, 2); the lift door at (17, 0).
-const m: FloorMap = layoutBuilding([dept('engineering', 0, [1])], [agent(1)])[1];
+const m: FloorMap = layoutBuilding([dept('ops', 0, [1])], [agent(1)])[1];
 const lift = m.lift;
 const chair = m.desks[0].chair;
 const leftOfDesk: Pt = { x: 1, y: 3 };

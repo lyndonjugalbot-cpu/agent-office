@@ -177,7 +177,7 @@ describe('layoutBuilding', () => {
 });
 
 describe('besideTile', () => {
-  const floor = layoutBuilding([dept('engineering', 0, [1])], [agent(1)])[1];
+  const floor = layoutBuilding([dept('ops', 0, [1])], [agent(1)])[1];
   it('beside an up or down desk: east of the chair, else west', () => {
     expect(besideTile(floor, { chair: { x: 2, y: 2 }, facing: 'down' })).toEqual({ x: 3, y: 2 });
   });

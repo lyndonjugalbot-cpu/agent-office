@@ -14,12 +14,12 @@ const agent = (id: number): HiredAgent => ({
 });
 const ids = [1, 2, 3, 4, 5];
 const [lobby, floor] = layoutBuilding(
-  [{ division: 'engineering', label: 'Engineering', color: '#123456', order: 0, agentIds: ids }],
+  [{ division: 'platform', label: 'Engineering', color: '#123456', order: 0, agentIds: ids }],
   ids.map(agent),
 ) as [FloorMap, FloorMap];
 /** A Design floor with three owners. */
 const design = layoutBuilding(
-  [{ division: 'design', label: 'Design', color: '#123456', order: 0, agentIds: [1, 2, 3] }], [1, 2, 3].map(agent),
+  [{ division: 'creative', label: 'Design', color: '#123456', order: 0, agentIds: [1, 2, 3] }], [1, 2, 3].map(agent),
 )[1];
 const named = (p: FloorParts, name: string): PlacedPiece[] => p.pieces.filter((x) => x.name === name);
 
