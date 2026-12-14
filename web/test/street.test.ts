@@ -144,7 +144,11 @@ describe('cars', () => {
         const lane = LANES[Math.floor(i / 3)];
         const s = mod(laneS(c, lane), LANE_LOOP);
         const loop = s >= 70 ? 0 : Math.min(1, Math.min(s, 70 - s) / 2);
-        const span = lane.axis === 'x' ? roadSpan('x', c.y) : roadSpan('y', c.x);
+        // The car's own span: the road's span along both lane edges, less half the car at each end.
+        const { l, w } = CAR_SIZES[carKindOf(c.slot)];
+        const fixed = lane.fixed, ax = lane.axis as 'x' | 'y';
+        const e1 = roadSpan(ax, fixed - w / 2), e2 = roadSpan(ax, fixed + w / 2);
+        const span: [number, number] = [Math.max(e1[0], e2[0]) + l / 2, Math.min(e1[1], e2[1]) - l / 2];
         const a = lane.axis === 'x' ? c.x : c.y;
         expect(c.opacity).toBeCloseTo(loop * spanFade(a, span), 9);
         if (a <= span[0] || a >= span[1]) expect(c.opacity).toBe(0);
@@ -159,6 +163,20 @@ describe('cars', () => {
         const span = horizontal ? roadSpan('x', p.y) : roadSpan('y', p.x);
         if (a <= span[0] || a >= span[1]) expect(p.opacity).toBe(0);
       });
+    });
+  });
+
+  test('a shown car is wholly on the island: all four corners of its footprint', () => {
+    samples((t) => {
+      for (const c of carsAt(t)) {
+        if (c.opacity <= 0) continue;
+        const { l, w } = CAR_SIZES[carKindOf(c.slot)];
+        const fx = Math.sin(c.heading), fy = Math.cos(c.heading); // forward, in tiles
+        for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const x = c.x + fx * a * l / 2 - fy * b * w / 2, y = c.y + fy * a * l / 2 + fx * b * w / 2;
+          expect(onIsland(x, y), `slot ${c.slot} t ${t.toFixed(2)} corner (${x.toFixed(2)}, ${y.toFixed(2)}) at ${c.opacity}`).toBe(true);
+        }
+      }
     });
   });
 

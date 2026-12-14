@@ -273,6 +273,17 @@ const LANES = [
 /** 1 well inside [lo, hi], fading to 0 over FADE_TILES at each end, and 0 past them. */
 export const spanFade = (a: number, [lo, hi]: [number, number]): number => clamp01(Math.min(a - lo, hi - a) / FADE_TILES);
 
+/**
+ * Where a car's centre may be on its lane with all of it on the island: the narrower of the road spans along the
+ * lane's two edges (the rim runs at a slant), pulled in by half the car's length at each end.
+ */
+function carSpan(lane: typeof LANES[number], slot: number): [number, number] {
+  const { l, w } = CAR_SIZES[carKindOf(slot)];
+  const horizontal = lane.dy === 0, fixed = horizontal ? lane.y0 : lane.x0;
+  const a = roadSpan(horizontal ? 'x' : 'y', fixed - w / 2), b = roadSpan(horizontal ? 'x' : 'y', fixed + w / 2);
+  return [Math.max(a[0], b[0]) + l / 2, Math.min(a[1], b[1]) - l / 2];
+}
+
 export function carsAt(t: number): Mover[] {
   const out: Mover[] = [];
   LANES.forEach((lane, li) => {
@@ -281,7 +292,7 @@ export function carsAt(t: number): Mover[] {
       const s = mod(CAR_SPEED * t + lane.offset + CAR_GAP * k, LANE_LOOP);
       const x = lane.x0 + lane.dx * s, y = lane.y0 + lane.dy * s;
       const horizontal = lane.dy === 0;
-      const onRoad = spanFade(horizontal ? x : y, horizontal ? roadSpan('x', y) : roadSpan('y', x));
+      const onRoad = spanFade(horizontal ? x : y, carSpan(lane, slot));
       const opacity = s >= GROUND_LEN ? 0 : clamp01(Math.min(s, GROUND_LEN - s) / FADE_TILES) * onRoad;
       out.push({
         slot, model: slot % CAR_KINDS.length, travelled: s,
