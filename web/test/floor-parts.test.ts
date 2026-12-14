@@ -279,6 +279,11 @@ describe('PR B: desks, chairs, tints and neon', () => {
     expect(at(3).tints.accent).toBe(theme.accent);
     expect(at(4).tints.accent).toBe(theme.accent2);
   });
+  it('a battle station chair, with its glow disc, takes the desk alternating accent', () => {
+    const at = (n: number) => named(floorParts(withStations([deskOf('battle-desk', n, 7)]), { turn: 0 }), 'gaming-chair')[0];
+    expect(at(3).tints.accent).toBe(theme.accent);
+    expect(at(4).tints.accent).toBe(theme.accent2);
+  });
   it('a hex tint draws in that colour on any theme, and an accent tint in the theme accent', () => {
     const bag = inColour(piece('beanbag', area(10, 8, 0.84, 0.84), 'right', 'chair'), '#f2c230');
     for (const t of [theme, themeFor({ ...design, label: 'Finance', division: 'finance' })]) {

@@ -1140,7 +1140,8 @@ def build_wall_vault_door():
 
 def build_battle_desk():
     """One 1.92 x 0.92 battle station, chair side +y: matte black top with a glowing front edge (accent; the app
-    swaps it for every other station), one lit-able monitor, a PC tower, and a glow disc under the chair."""
+    swaps it for every other station), one lit-able monitor, and a PC tower.
+    The glow disc is the gaming chair's, so the desk stays centred on its footprint."""
     box("top", -0.96, -0.46, 0.7, 0.96, 0.46, 0.76, black_matte())
     box("edge_glow", -0.96, 0.46, 0.7, 0.96, 0.48, 0.74, accent())
     for sx in (-0.9, 0.9):
@@ -1150,11 +1151,12 @@ def build_battle_desk():
     desk_monitor(-0.3)
     keyboard(-0.3, 0.14, 0.76)
     mug(0.35, 0.15, 0.76, white())
-    cylinder("glow_disc", 0, 0.95, 0, 0.01, 0.8, accent(), segments=32)
 
 def build_gaming_chair():
-    """Racing bucket seat on a round base, facing +y; black with accent and accent2 stripes up the back."""
-    cylinder("base", 0, 0, 0, 0.05, 0.28, black_matte(), segments=16)
+    """Racing bucket seat on a round base, facing +y; black with accent and accent2 stripes up the back, on a glowing
+    accent floor disc (radius 0.8) that the app swaps to accent2 with its desk."""
+    cylinder("glow_disc", 0, 0, 0, 0.01, 0.8, accent(), segments=32)
+    cylinder("base", 0, 0, 0.01, 0.06, 0.28, black_matte(), segments=16)
     beam("post", (0, 0, 0.05), (0, 0, 0.42), 0.05, steel())
     soft_box("seat", -0.25, -0.22, 0.42, 0.25, 0.24, 0.55, black_matte(), 0.05)
     soft_box("back", -0.24, -0.28, 0.55, 0.24, -0.16, 1.1, black_matte(), 0.05)

@@ -12,7 +12,7 @@ import {
 } from 'three';
 import type { InteriorName } from '../art';
 import { WALL_HIGH } from '../iso';
-import { boxOf, LiftDoor, usePrepared, useInteriorModels, type Model, type Prepared } from '../models';
+import { kitLift, LiftDoor, usePrepared, useInteriorModels, type Model, type Prepared } from '../models';
 import { FLOOR_D, FLOOR_W } from '../tiles';
 import type { Staging } from '../transition';
 import { Kind } from './Kind';
@@ -216,12 +216,12 @@ function KitGroup({ model, at, tints, lift = 0 }: {
   return <Repeated model={prepared} at={at} lift={lift} />;
 }
 
-/** A rug, or a stretched piece (a glass wall), stretched to its footprint. */
+/** A rug, or a stretched piece (a glass wall), stretched to its footprint at the height it was built at. */
 function Stretched({ model, rug }: { model: Model; rug: PlacedPiece }): JSX.Element {
   const prepared = usePrepared(model, 1, undefined, rug.tints);
   const sx = rug.size ? rug.size.w / prepared.size.x : 1, sz = rug.size ? rug.size.d / prepared.size.z : 1;
   return (
-    <group position={[rug.x, 0, rug.y]} rotation={[0, rug.yaw, 0]} scale={[sx, 1, sz]}>
+    <group position={[rug.x, kitLift(model), rug.y]} rotation={[0, rug.yaw, 0]} scale={[sx, 1, sz]}>
       {prepared.meshes.map((m) => <primitive key={m.uuid} object={m} />)}
     </group>
   );
@@ -257,7 +257,7 @@ function LightModels({ kit, lights }: { kit: Record<InteriorName, Model>; lights
   return (
     <>
       {[...byName].map(([n, at]) => (
-        <KitGroup key={n} model={kit[n]} at={at} tints={{}} lift={Math.max(0, boxOf(kit[n]).min.y)} />
+        <KitGroup key={n} model={kit[n]} at={at} tints={{}} lift={kitLift(kit[n])} />
       ))}
     </>
   );
@@ -274,7 +274,9 @@ function Furniture({ parts }: { parts: FloorParts }): JSX.Element {
       {wallPieces.map((g) => <WallGroup key={`${g[0].name}|${g[0].along}|${g[0].side}${g.length}`} model={kit[g[0].name]} at={g} />)}
       {parts.rugs.map((r, i) => <Stretched key={i} model={kit[r.name]} rug={r} />)}
       {stretched.map((p, i) => <Stretched key={`s${i}`} model={kit[p.name]} rug={p} />)}
-      {pieces.map((g) => <KitGroup key={`${g[0].name}|${JSON.stringify(g[0].tints)}`} model={kit[g[0].name]} at={g} tints={g[0].tints} />)}
+      {pieces.map((g) => (
+        <KitGroup key={`${g[0].name}|${JSON.stringify(g[0].tints)}`} model={kit[g[0].name]} at={g} tints={g[0].tints} lift={kitLift(kit[g[0].name])} />
+      ))}
       <LightModels kit={kit} lights={parts.lights} />
     </>
   );

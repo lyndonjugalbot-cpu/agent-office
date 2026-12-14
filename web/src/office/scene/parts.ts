@@ -142,6 +142,8 @@ function stationPieces(s: Station, theme: FloorTheme): PlacedPiece[] {
   const chair = DESK_CHAIR[s.model];
   const chairTints = tintsFor('chair', theme);
   if (chair.main) chairTints.main = tintColour(chair.main, theme);
+  // The gaming chair carries the station's glow disc, so it alternates with its desk.
+  if (s.model === 'battle-desk') chairTints.accent = deskTints.accent;
   return [
     { name: DESK_MODEL[s.model], ...centre(s.deskArea), yaw, tints: deskTints, size: null },
     { name: chair.name, x: s.seat.x + step.x * tuck, y: s.seat.y + step.y * tuck, yaw, tints: chairTints, size: null },
