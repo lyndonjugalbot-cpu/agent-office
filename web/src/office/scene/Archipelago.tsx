@@ -8,13 +8,13 @@ import { useGLTF } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, type JSX } from 'react';
 import {
-  AdditiveBlending, CanvasTexture, CircleGeometry, ConeGeometry, DoubleSide, Group, MeshBasicMaterial, PlaneGeometry,
-  RepeatWrapping, SRGBColorSpace, type Mesh,
+  AdditiveBlending, BufferGeometry, CanvasTexture, CircleGeometry, ConeGeometry, DoubleSide, Group, MeshBasicMaterial, PlaneGeometry,
+  Float32BufferAttribute, RepeatWrapping, SRGBColorSpace, type Mesh,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LOOK, lookTree } from '../art';
 import {
-  BEAM_PERIOD, BOATS, CLOUD_COLOUR, CLOUD_DRIFT, CLOUD_SPAN, cloudFade, CLOUDS, ISLET_BOB, ISLETS, WATERFALL, WATERFALLS, type Islet,
+  BEAM_PERIOD, BOATS, CLOUD_COLOUR, CLOUD_DRIFT, CLOUD_SPAN, cloudFade, CLOUDS, ISLET_BOB, ISLETS, fallPath, WATERFALL, WATERFALLS, type Islet,
 } from '../island';
 import type { Model, Prepared } from '../models';
 import { bakeLook, freeBaked, GRASS_Y, useBakedLook, type FrameRef } from './streetModels';
@@ -114,17 +114,26 @@ export function Archipelago({ frame }: { frame: FrameRef }): JSX.Element {
 
 /** A fall's streaks: soft vertical bands of the fall's colour, dashed along their length so their scroll shows. */
 function paintStreaks(): HTMLCanvasElement {
+  // Soft running water: a pale blue sheet with uneven white threads of different lengths, widths and strengths, so it
+  // reads as water rather than a regular pattern. Seeded, so it paints the same every time.
   const c = document.createElement('canvas');
-  c.width = 64; c.height = 128;
+  c.width = 128; c.height = 256;
   const ctx = c.getContext('2d');
   if (!ctx) return c;
-  ctx.fillStyle = 'rgba(217,246,251,0.55)';
+  ctx.fillStyle = 'rgba(150,205,232,0.6)';
   ctx.fillRect(0, 0, c.width, c.height);
-  for (let x = 0; x < c.width; x += 4) {
-    for (let y = (x * 37) % 40; y < c.height; y += 40) {
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      ctx.fillRect(x, y, 2, 22);
-    }
+  let seed = 7;
+  const rnd = (): number => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < 260; i++) {
+    const x = rnd() * c.width, y = rnd() * c.height, len = 18 + rnd() * 70, w = 0.8 + rnd() * 2.6, a = 0.2 + rnd() * 0.65;
+    const g = ctx.createLinearGradient(0, y, 0, y + len);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.3, `rgba(245,252,255,${a.toFixed(2)})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    // Drawn twice, wrapped, so the texture tiles top to bottom without a seam.
+    ctx.fillRect(x, y, w, len);
+    ctx.fillRect(x, y - c.height, w, len);
   }
   return c;
 }
@@ -147,12 +156,51 @@ function paintFade(): HTMLCanvasElement {
  * The two waterfalls: unlit planes hung from the rim, their streaks scrolling slowly down. Each turns about its upright
  * to face the camera, as the board draws them face-on: a plane facing straight out would show edge-on at some turns.
  */
-/** How far out from the lip a fall hangs: half its width clear, so turning to face the camera never sinks it in the rock. */
-const FALL_OUT = WATERFALL.width / 2 + 0.08;
+/**
+ * The fall's profile, top to bottom: (depth below the grass, distance out from the rim, how far it has turned from
+ * following the rim to a flat sheet facing the camera). The water leaves the sea along the lip itself, curves out over
+ * the edge, and as it drops becomes the flat sheet the board draws, facing the view, clear of the rock below.
+ */
+const FALL_PROFILE: readonly (readonly [number, number, number])[] = [
+  [-0.03, 0.0, 0], [0.35, 0.3, 0.25], [1.2, 0.7, 0.7], [3, 1.0, 1], [WATERFALL.drop, 1.3, 1],
+];
+/** Across the view at turn 0, the building view's own turn: the flat part of each fall lies along this. */
+const SCREEN_ACROSS = { x: -Math.SQRT1_2, y: Math.SQRT1_2 };
+
+/**
+ * One fall as a ribbon: across, the rim's own shape over WATERFALL.width (fallPath) turning into a straight sheet
+ * across the view; down, FALL_PROFILE pushed out along the fall's outward direction. In world space, so it is drawn
+ * where it stands; u runs across, v from 1 at the lip to 0 at the bottom, as the streaks and the fade expect.
+ */
+function fallGeometry(w: (typeof WATERFALLS)[number]): BufferGeometry {
+  const lip = fallPath(w);
+  const across: number[] = [0];
+  for (let i = 1; i < lip.length; i++) across.push(across[i - 1] + Math.hypot(lip[i].x - lip[i - 1].x, lip[i].y - lip[i - 1].y));
+  // The sheet runs the same way along the view as the lip does, so the ribbon doesn't twist.
+  const lipRun = (lip[lip.length - 1].x - lip[0].x) * SCREEN_ACROSS.x + (lip[lip.length - 1].y - lip[0].y) * SCREEN_ACROSS.y;
+  const sx = lipRun < 0 ? -SCREEN_ACROSS.x : SCREEN_ACROSS.x, sy = lipRun < 0 ? -SCREEN_ACROSS.y : SCREEN_ACROSS.y;
+  const pos: number[] = [], uv: number[] = [], index: number[] = [];
+  for (const [d, out, flat] of FALL_PROFILE) {
+    lip.forEach((p, i) => {
+      const off = across[i] - WATERFALL.width / 2;
+      const x = p.x + (w.x + sx * off - p.x) * flat + w.nx * out, y = p.y + (w.y + sy * off - p.y) * flat + w.ny * out;
+      pos.push(x, GRASS_Y - d, y);
+      uv.push(across[i] / WATERFALL.width, 1 - Math.max(0, d) / WATERFALL.drop);
+    });
+  }
+  const cols = lip.length;
+  for (let r = 0; r < FALL_PROFILE.length - 1; r++) for (let i = 0; i < cols - 1; i++) {
+    const a = r * cols + i, b = a + 1, c = a + cols, e = c + 1;
+    index.push(a, c, b, b, c, e);
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  return g;
+}
 
 export function Waterfalls({ frame }: { frame: FrameRef }): JSX.Element {
-  const camera = useThree((st) => st.camera);
-  const falls = useRef<(Mesh | null)[]>([]);
   const parts = useMemo(() => {
     const streaks = new CanvasTexture(paintStreaks());
     streaks.colorSpace = SRGBColorSpace;
@@ -160,27 +208,15 @@ export function Waterfalls({ frame }: { frame: FrameRef }): JSX.Element {
     streaks.wrapT = RepeatWrapping;
     streaks.repeat.set(1, 5);
     const fade = new CanvasTexture(paintFade());
-    const geo = new PlaneGeometry(WATERFALL.width, WATERFALL.drop).translate(0, -WATERFALL.drop / 2, 0);
+    const geos = WATERFALLS.map((w) => fallGeometry(w));
     const mat = new MeshBasicMaterial({
       map: streaks, alphaMap: fade, transparent: true, depthWrite: false, side: DoubleSide, toneMapped: false,
     });
-    return { streaks, fade, geo, mat };
+    return { streaks, fade, geos, mat };
   }, []);
-  useEffect(() => () => { parts.streaks.dispose(); parts.fade.dispose(); parts.geo.dispose(); parts.mat.dispose(); }, [parts]);
-  useFrame(() => {
-    parts.streaks.offset.y = (frame.current.t * 0.35) % 1;
-    // The camera looks along its -z: the fall faces back along that, flattened to the ground.
-    const e = camera.matrixWorld.elements, yaw = Math.atan2(e[8], e[10]);
-    falls.current.forEach((m) => { if (m) m.rotation.y = yaw; });
-  });
-  return (
-    <>
-      {WATERFALLS.map((w, k) => (
-        <mesh key={k} ref={(m) => { falls.current[k] = m; }} geometry={parts.geo} material={parts.mat} renderOrder={2}
-          position={[w.x + w.nx * FALL_OUT, GRASS_Y, w.y + w.ny * FALL_OUT]} />
-      ))}
-    </>
-  );
+  useEffect(() => () => { parts.streaks.dispose(); parts.fade.dispose(); parts.geos.forEach((g) => g.dispose()); parts.mat.dispose(); }, [parts]);
+  useFrame(() => { parts.streaks.offset.y = (frame.current.t * 0.35) % 1; });
+  return <>{parts.geos.map((g, k) => <mesh key={k} geometry={g} material={parts.mat} renderOrder={2} />)}</>;
 }
 
 /** Pale flat clouds, each a cluster of overlapping ellipses, drifting slowly sideways and wrapping round. */
