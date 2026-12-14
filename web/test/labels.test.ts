@@ -1,6 +1,6 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { toScreen } from '../src/office/camera';
+import { FRAME_MIN, toScreen } from '../src/office/camera';
 import { depth, FIGURE_H } from '../src/office/iso';
 import {
   COMPACT_BELOW, createLabelRegistry, DEPTH_OFFSET, floorSigns, positionLabels, stageLabels, type LabelLayer,
@@ -54,6 +54,48 @@ describe('positionLabels', () => {
     const s = toScreen(cam, view, at);
     expect(el.style.transform).toBe(`translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`);
     expect(el.style.zIndex).toBe(String((9 + DEPTH_OFFSET) * 100));
+  });
+});
+
+describe('positionLabels: floor signs keep their size against the building', () => {
+  const sign = () => ({ el: fakeEl(), at: { x: 5, h: 3, y: 4 }, agentId: null, px: NaN, py: NaN, shown: false, scales: true });
+
+  it('shrinks a sign with the building past the furthest framing zoom, from the same anchor point', () => {
+    const r = createLabelRegistry();
+    const a = sign();
+    r.anchors.set('floor:1', a);
+    for (const [zoom, scale] of [[11, 11 / FRAME_MIN], [7, 7 / FRAME_MIN], [5, 5 / FRAME_MIN]] as const) {
+      // The camera centres on the anchor, so only the zoom changes between frames: the scale must still be written.
+      const cam = { cx: 5, cy: 4, zoom, turn: 0 };
+      positionLabels(r, cam, view, []);
+      const s = toScreen(cam, view, a.at);
+      expect(a.el.style.transform).toBe(`translate(${Math.round(s.x)}px, ${Math.round(s.y)}px) scale(${scale})`);
+      expect(a.el.style.transformOrigin).toBe('0 0');
+    }
+  });
+
+  it('keeps a sign its normal size at the framing zooms and closer', () => {
+    const r = createLabelRegistry();
+    const a = sign();
+    r.anchors.set('floor:1', a);
+    for (const zoom of [5, FRAME_MIN, 24, 80, 180]) {
+      const cam = { cx: 5, cy: 4, zoom, turn: 0 };
+      positionLabels(r, cam, view, []);
+      if (zoom < FRAME_MIN) continue;
+      const s = toScreen(cam, view, a.at);
+      expect(a.el.style.transform).toBe(`translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`);
+    }
+  });
+
+  it('leaves agent tags and lobby buttons unscaled when zoomed far out', () => {
+    const r = createLabelRegistry();
+    const el = fakeEl();
+    const at = { x: 5, h: 1.2, y: 4 };
+    r.anchors.set('lobby:hiring', { el, at, agentId: null, px: NaN, py: NaN, shown: false });
+    const cam = { cx: 5, cy: 4, zoom: 5, turn: 0 };
+    positionLabels(r, cam, view, []);
+    const s = toScreen(cam, view, at);
+    expect(el.style.transform).toBe(`translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`);
   });
 });
 
