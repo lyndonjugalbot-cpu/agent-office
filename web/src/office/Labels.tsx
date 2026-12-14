@@ -1,12 +1,12 @@
 import type { HiredAgent } from '@agent-office/shared';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { AgentStatus } from '../panels/status';
 import { useOffice } from '../state/store';
 import { toScreen, type Cam, type View } from './camera';
 import { depth, FIGURE_H, type WorldPt } from './iso';
 import type { FloorMap } from './layout';
 import { gridCanvas, ICONS, type IconName } from './icons';
-import { signAnchor, type WindowState } from './tower';
+import { bandColour, signAnchor, signSkew, type WindowState } from './tower';
 import type { AgentVisual } from './visual';
 import type { Walker } from './wander';
 
@@ -152,12 +152,19 @@ const AgentLabel = memo(function AgentLabel({ agent, x, y, status, action, alert
   );
 });
 
-export interface FloorSign { id: string; label: string; color: string; windows: WindowState; at: WorldPt }
+/** `marker`: the state marker's colour: the department's, amber while the floor waits for you, red on an alert. */
+export interface FloorSign { id: string; label: string; color: string; windows: WindowState; at: WorldPt; marker: string }
 
-/** The building view's labels: one sign per storey, on the middle of its front face. */
+/** The building view's labels: one name per storey, set into its east wall's name panel. */
 export function floorSigns(floors: readonly FloorMap[], windows: readonly WindowState[]): FloorSign[] {
-  return floors.map((f, i) => ({ id: f.id, label: f.label, color: f.color, windows: windows[i] ?? 'idle', at: signAnchor(i) }));
+  return floors.map((f, i) => {
+    const w = windows[i] ?? 'idle';
+    return { id: f.id, label: f.label, color: f.color, windows: w, at: signAnchor(i), marker: bandColour(w, f.color) };
+  });
 }
+
+/** The skew that lays a name along the east face (the same for every storey). */
+const SIGN_SKEW = `skewY(${signSkew()}rad)`;
 
 const SignLabel = memo(function SignLabel({ sign, index, hovered, registry, onFloor }: {
   sign: FloorSign; index: number; hovered: boolean; registry: LabelRegistry; onFloor: (i: number) => void;
@@ -166,9 +173,12 @@ const SignLabel = memo(function SignLabel({ sign, index, hovered, registry, onFl
     <LabelAnchor registry={registry} id={`floor:${sign.id}`} at={sign.at} align="center">
       <button data-testid={`floor-sign-${sign.id}`} data-windows={sign.windows} data-hover={hovered ? 'true' : undefined}
         onClick={() => onFloor(index)}
-        style={{ borderColor: sign.color, '--glow': sign.color } as CSSProperties}
-        className="pointer-events-auto whitespace-nowrap rounded-full border-2 bg-sign px-3 py-0.5 text-[11px] font-semibold text-white shadow-[0_0_12px_var(--glow)] hover:shadow-[0_0_20px_var(--glow)] data-[hover=true]:shadow-[0_0_20px_var(--glow)]">
-        {sign.label}
+        className="group/sign pointer-events-auto whitespace-nowrap bg-transparent px-1 text-[13px] font-bold text-[#eadfc8] [text-shadow:0_1px_2px_rgb(0_0_0/0.8)] hover:text-white data-[hover=true]:text-white">
+        <span className="flex items-center gap-1.5" style={{ transform: SIGN_SKEW }}>
+          <span data-marker="" aria-hidden className={`h-4 w-1.5 rounded-sm${sign.windows === 'waiting' || sign.windows === 'alert' ? ' sign-pulse' : ''}`}
+            style={{ backgroundColor: sign.marker }} />
+          {sign.label}
+        </span>
       </button>
     </LabelAnchor>
   );

@@ -3,9 +3,10 @@ import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LOOK } from '../src/office/art';
 import {
-  bandColour, bandGlow, bayPicture, floorWindows, signAnchor, STOREY_H, storeyBase, towerHeight, towerWindows, windowLook,
-  ROOF_MODULE_H,
+  bandColour, bandGlow, bayPicture, floorWindows, NAME_PANEL, signAnchor, signSkew, STAGGER_SPAN, STOREY_H, storeyBase,
+  storeyOffset, towerBays, towerHeight, towerWindows, WALL_INSET, windowLook, ROOF_MODULE_H,
 } from '../src/office/tower';
+import { project } from '../src/office/iso';
 
 const T0 = Date.parse('2026-01-01T00:00:00Z');
 const iso = (ms: number): string => new Date(T0 + ms).toISOString();
@@ -20,14 +21,37 @@ describe('tower geometry', () => {
     expect(towerHeight(1)).toBeCloseTo(STOREY_H + ROOF_MODULE_H);
   });
   it('towerHeight includes the roof module', () => expect(towerHeight(6)).toBeCloseTo(19.5));
-  it('hangs the sign on the front face', () => {
-    expect(signAnchor(1)).toEqual({ x: 11, h: 5.4, y: 15 });
+  it('staggers the department storeys, not the lobby', () => {
+    expect(storeyOffset(0)).toEqual({ x: 0, y: 0 });
+    expect(storeyOffset(1)).toEqual({ x: 0.6, y: -0.65 });
+    expect(storeyOffset(2)).toEqual({ x: -0.6, y: 0.65 });
+    expect(storeyOffset(11)).toEqual(storeyOffset(1));
+    expect(STAGGER_SPAN).toEqual({ x: 0.6, y: 0.65 });
   });
-  it('puts 12 windows on each storey', () => {
+  it('sets the sign into the east name panel, moved with its storey', () => {
+    expect(WALL_INSET).toBe(0.6);
+    const a = signAnchor(1);
+    expect(a.x).toBeCloseTo(22 - 0.6 + 0.6);
+    expect(a.h).toBeCloseTo(3 + 1.5);
+    expect(a.y).toBeCloseTo(11.5 - 0.65);
+    expect(signAnchor(0)).toEqual({ x: 21.4, h: 1.5, y: 11.5 });
+  });
+  it('keeps the east bays clear of the name panel', () => {
+    const east = towerBays().filter((b) => b.face === 'east');
+    expect(east.map((b) => b.along)).toEqual([2.1, 4.8, 7.5].map((n) => expect.closeTo(n)));
+    for (const b of east) expect(b.along + 1.3).toBeLessThanOrEqual(NAME_PANEL.from);
+  });
+  it('skews a sign along the east face', () => {
+    const a = project({ x: 0, h: 0, y: 0 }), b = project({ x: 0, h: 0, y: 1 });
+    expect(signSkew()).toBeLessThan(0);
+    expect(signSkew()).toBeCloseTo(Math.atan2(a.y - b.y, a.x - b.x));
+  });
+  it('puts 9 windows on each storey', () => {
     const w = towerWindows(2);
-    expect(w).toHaveLength(24);
+    expect(w).toHaveLength(18);
     expect(w.filter((x) => x.storey === 1 && x.face === 'south').map((x) => x.along)).toEqual([1.5, 4.5, 7.5, 10.5, 13.5, 16.5, 19.5]);
-    expect(w.filter((x) => x.storey === 1 && x.face === 'east').map((x) => x.along)).toEqual([1.5, 4.5, 7.5, 10.5, 13.5]);
+    // East windows stop at the name panel.
+    expect(w.filter((x) => x.storey === 1 && x.face === 'east').map((x) => x.along)).toEqual([1.5, 4.5]);
   });
 });
 

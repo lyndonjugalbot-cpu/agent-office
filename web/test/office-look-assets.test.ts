@@ -34,27 +34,39 @@ function carBounds(json: GltfJson): { min: number[]; max: number[] } {
   return { min, max };
 }
 
-describe('the tower modules', () => {
-  it('storey.glb fills the storey box', () => {
+describe('the tower modules (Garden stack)', () => {
+  it('storey.glb fills the storey box: walls, slab and hanging plants', () => {
     const b = boundsOf(readGlb(LOOK('storey.glb')));
     expect(near(b.min, [0, 0, 0])).toBe(true);
     expect(near(b.max, [22, 3, 15])).toBe(true);
   });
-  it('lobby.glb adds the canopy over the pavement', () => {
+  it('lobby.glb keeps inside the storey box', () => {
     const b = boundsOf(readGlb(LOOK('lobby.glb')));
     expect(near(b.min, [0, 0, 0])).toBe(true);
-    expect(near(b.max, [22, 3, 16.2])).toBe(true);
+    expect(near(b.max, [22, 3, 15])).toBe(true);
   });
-  it('roof.glb is roofModuleH tall', () => {
+  it('roof.glb stands on the slab, inside the outline, its sign posts at most 3 up', () => {
     const b = boundsOf(readGlb(LOOK('roof.glb')));
-    expect(near(b.min, [0, 0, 0])).toBe(true);
-    expect(near(b.max, [22, dims.roofModuleH, 15], 0.02)).toBe(true);
+    expect(b.min[1]).toBeCloseTo(0, 2);
+    expect(b.max[1]).toBeLessThanOrEqual(dims.roofModuleH + 1.5 + 0.01);
+    expect(b.min[0]).toBeGreaterThanOrEqual(0);
+    expect(b.min[2]).toBeGreaterThanOrEqual(0);
+    expect(b.max[0]).toBeLessThanOrEqual(22);
+    expect(b.max[2]).toBeLessThanOrEqual(15);
   });
   it.each([
-    ['storey.glb', ['wall', 'band', 'glass', 'frame', 'recess']],
-    ['lobby.glb', ['wall', 'band', 'glass', 'frame', 'recess', 'glow_warm']],
-    ['roof.glb', ['rooftop', 'glow_warm', 'skylight_glass']],
-  ])('%s names its parts', (f, names) => expect(materialNames(readGlb(LOOK(f)))).toEqual(expect.arrayContaining(names)));
+    ['storey.glb', ['wall', 'trim', 'slab_top', 'glass', 'frame', 'recess', 'plants']],
+    ['lobby.glb', ['wall', 'trim', 'slab_top', 'glass', 'frame', 'recess', 'plants', 'pillar', 'glow_warm']],
+    ['roof.glb', ['glow_warm', 'helipad', 'lawn']],
+  ])('%s names its parts, with no band', (f, names) => {
+    const m = materialNames(readGlb(LOOK(f)));
+    expect(m).toEqual(expect.arrayContaining(names));
+    expect(m).not.toContain('band');
+  });
+  it.each(['storey.glb', 'lobby.glb', 'roof.glb'])('%s is at most 400 KB and 20,000 triangles', (f) => {
+    expect(statSync(LOOK(f)).size).toBeLessThanOrEqual(400 * 1024);
+    expect(triangles(readGlb(LOOK(f)))).toBeLessThanOrEqual(20_000);
+  });
 });
 
 describe('the base, street props and window pictures', () => {

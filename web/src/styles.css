@@ -28,3 +28,12 @@ body {
   color: var(--color-ink);
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
+
+/* A floor sign's marker pulses while the floor waits for you or has an alert (Garden stack, spec 2026-12-14). */
+@keyframes sign-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sign-pulse { animation: sign-pulse 2s ease-in-out infinite; }
+}

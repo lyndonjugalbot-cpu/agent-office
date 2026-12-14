@@ -27,7 +27,7 @@ executable. It stops with an error if Blender is missing or a script fails. Comm
 |---|---|
 | `dimensions.json` | The sizes the models share with the app: the storey, band, corner radius, bays, lobby front, roof module height, street base, each tree species' height, crown width and crown base, and the cars' sizes. Keep them in step with the app's numbers in `web/src/office/`. |
 | `common.py` | Shared helpers: scene reset, named materials, boxes with rounded vertical edges, and the glTF export (optionally keeping named objects as separate nodes, optionally Draco-compressed at level 6, and optionally with WebP textures, lossy or lossless). |
-| `tower.py` | `storey.glb`, `lobby.glb` and `roof.glb`: the modules the tower is built from. |
+| `tower.py` | `storey.glb`, `lobby.glb` and `roof.glb`: the Garden stack modules the tower is built from (graphite storeys under cream-edged slabs with hanging plants, the glass lobby on pillars, and the roof's helipad, bolt sign and garden). |
 | `base.py` | `base.glb`: the street's ground as the top of a rounded slab, with a glowing violet strip round its edge. |
 | `props.py` | The street props: `bench.glb`, `bollard.glb`, `lamp.glb`, `flower-bed-round.glb`, `flower-bed-long.glb`, `hedge.glb`, `rock-a.glb`, `rock-b.glb` and `crossing.glb`. |
 | `windows.py` | The window pictures, rendered with EEVEE: `office-a.png` to `office-d.png`, `reception-a.png` and `reception-b.png`. |

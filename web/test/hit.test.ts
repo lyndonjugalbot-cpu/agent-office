@@ -24,6 +24,14 @@ describe('hitStorey', () => {
     expect(hitStorey(4, tcam, view, tat(11, -3, 15))).toBeNull();
     expect(hitStorey(4, tcam, view, { x: 2, y: 2 })).toBeNull();
   });
+  it('follows each storey sideways by its stagger', () => {
+    // Just past the unmoved outline's screen-right corner (22, 0): only storey 1's box, moved east and north, covers it.
+    expect(hitStorey(2, tcam, view, tat(22.4, storeyBase(1) + 1.5, -0.2))).toBe(1);
+    // Just past the screen-left corner (0, 15): only storey 2's box, moved west and south, covers it.
+    expect(hitStorey(3, tcam, view, tat(-0.4, storeyBase(2) + 1.5, 15.5))).toBe(2);
+    // Twelve storeys still alternate: storey 11 is odd.
+    expect(hitStorey(12, tcam, view, tat(22.4, storeyBase(11) + 1.5, -0.2))).toBe(11);
+  });
 });
 
 describe.each([0, 1, 2, 3])('hitFloor at turn %s', (t) => {
