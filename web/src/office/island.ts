@@ -137,3 +137,75 @@ export function clipToRect(poly: readonly Pt[], r: TileRect): Pt[] {
   return out.length >= 3 ? out : [];
 }
 const lerpAt = (a: Pt, b: Pt, t: number): Pt => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Around the island (spec sections 3 to 5). Positions are read off the board and approximate; the screenshot check
+// settles them.
+
+/** An islet's model file stem (island.py), centre, grass-top height and radius, its slow bob, and what stands on it. */
+export interface Islet {
+  file: 'islet-1' | 'islet-2' | 'islet-3' | 'islet-4';
+  x: number; y: number; h: number; r: number;
+  /** Seconds for one bob of 0.3 tiles up and down, and where in it the islet starts. */
+  period: number; phase: number;
+  /** Trees, relative to the islet's centre. */
+  trees: readonly { species: 'oak' | 'pine'; x: number; y: number }[];
+  lighthouse?: Pt;
+}
+export const ISLET_BOB = 0.3;
+export const ISLETS: readonly Islet[] = [
+  { file: 'islet-1', x: -24, y: 21, h: 4, r: 5, period: 9, phase: 0,
+    trees: [{ species: 'oak', x: -0.6, y: 0.4 }, { species: 'pine', x: 1.2, y: -0.8 }] },
+  { file: 'islet-2', x: -4, y: 36, h: -14, r: 7.5, period: 11, phase: 1.7,
+    trees: [
+      { species: 'pine', x: -2.4, y: -1 }, { species: 'pine', x: -1, y: -2.6 }, { species: 'pine', x: 1.6, y: -1.8 },
+      { species: 'pine', x: -2, y: 1.6 }, { species: 'oak', x: 1, y: 1.2 },
+    ] },
+  { file: 'islet-3', x: 32, y: 30, h: -22, r: 4.5, period: 8, phase: 3.4, trees: [{ species: 'oak', x: 0, y: 0 }] },
+  { file: 'islet-4', x: 41.5, y: 7, h: -12, r: 6.5, period: 10, phase: 5.1,
+    trees: [{ species: 'oak', x: 1.4, y: 1.6 }], lighthouse: { x: -0.8, y: -0.6 } },
+];
+
+/** The lighthouse's beam turns once in this many seconds. */
+export const BEAM_PERIOD = 12;
+
+/** A waterfall's size, in tiles. */
+export const WATERFALL = { width: 1.5, drop: 22 } as const;
+/**
+ * Where each fall pours over the rim (on the outline) and the way it faces (outward, unit): the island's left and right
+ * corners at turn 0, where the sea meets the front, as the board draws them.
+ */
+export const WATERFALLS: readonly { x: number; y: number; nx: number; ny: number }[] = [[-10.2, 25.9], [32.1, -8.9]].map(([x, y]) => {
+  const p = nearestOnPolygon(ISLAND, x, y);
+  // Outward is away from the island: from a point just inside toward the lip.
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < ISLAND.length; i++) {
+    const a = ISLAND[i], b = ISLAND[(i + 1) % ISLAND.length];
+    const q = nearestOnPolygon([a, b], p.x, p.y);
+    const d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d < bd) { bd = d; best = i; }
+  }
+  const a = ISLAND[best], b = ISLAND[(best + 1) % ISLAND.length];
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  let nx = (b.y - a.y) / len, ny = -(b.x - a.x) / len;
+  if (inPolygon(ISLAND, p.x + nx * 0.1, p.y + ny * 0.1)) { nx = -nx; ny = -ny; }
+  return { x: p.x, y: p.y, nx, ny };
+});
+
+/** The two sailboats, rocking in place on the sea, bow along `yaw` (radians, 0 = +x). */
+export const BOATS: readonly { x: number; y: number; yaw: number }[] = [
+  { x: -10, y: 2, yaw: 0.5 },
+  { x: 29, y: -9, yaw: -0.4 },
+];
+
+/** Cloud clusters: overlapping flat ellipses, pale and see-through, drifting slowly sideways. */
+export interface Cloud { x: number; y: number; h: number; alpha: number; puffs: readonly { dx: number; dy: number; rx: number; ry: number }[] }
+export const CLOUD_COLOUR = '#fff6ee';
+export const CLOUDS: readonly Cloud[] = [
+  { x: -8, y: -22, h: 18, alpha: 0.38, puffs: [{ dx: 0, dy: 0, rx: 5, ry: 2.6 }, { dx: 3.5, dy: 0.6, rx: 3.6, ry: 2 }, { dx: -3.4, dy: 0.4, rx: 3, ry: 1.7 }] },
+  { x: -18, y: 40, h: -30, alpha: 0.36, puffs: [{ dx: 0, dy: 0, rx: 4.4, ry: 2.2 }, { dx: 3, dy: 0.5, rx: 3, ry: 1.6 }, { dx: -2.8, dy: 0.3, rx: 2.6, ry: 1.4 }] },
+  { x: 14, y: 44, h: -34, alpha: 0.38, puffs: [{ dx: 0, dy: 0, rx: 5.2, ry: 2.4 }, { dx: 3.8, dy: 0.4, rx: 3.4, ry: 1.8 }, { dx: -3.6, dy: 0.6, rx: 3.2, ry: 1.6 }, { dx: 1, dy: -1, rx: 2.4, ry: 1.3 }] },
+  { x: 44, y: 22, h: -28, alpha: 0.35, puffs: [{ dx: 0, dy: 0, rx: 3.8, ry: 2 }, { dx: 2.8, dy: 0.4, rx: 2.8, ry: 1.5 }, { dx: -2.6, dy: 0.3, rx: 2.4, ry: 1.3 }] },
+];
+/** Clouds drift this many tiles a second along +x and wrap round within this span. */
+export const CLOUD_DRIFT = 0.15, CLOUD_SPAN = 120;

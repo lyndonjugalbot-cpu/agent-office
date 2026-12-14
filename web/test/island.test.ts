@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  clipToRect, edgeDistance, inPolygon, ISLAND, ISLAND_BOUNDS, LAND, nearestOnPolygon, onIsland, onLand, ROAD_BACK, roadSpan, type Pt,
+  BOATS, clipToRect, CLOUDS, edgeDistance, inPolygon, ISLAND, ISLAND_BOUNDS, ISLETS, LAND, nearestOnPolygon, onIsland, onLand, ROAD_BACK,
+  roadSpan, WATERFALL, WATERFALLS, type Pt,
 } from '../src/office/island';
 
 const area = (p: readonly Pt[]): number => {
@@ -110,5 +111,53 @@ describe('geometry helpers', () => {
       expect(p.x).toBeLessThanOrEqual(50 + 1e-9);
       expect(onIsland(p.x, p.y) || edgeDistance(ISLAND, p.x, p.y) < 1e-6).toBe(true);
     }
+  });
+});
+
+describe('around the island (spec sections 3 to 5)', () => {
+  it('four islets, each clear of the main island\'s outline, at the spec\'s heights', () => {
+    expect(ISLETS.map((i) => [i.x, i.y, i.h, i.r])).toEqual([[-24, 21, 4, 5], [-4, 36, -14, 7.5], [32, 30, -22, 4.5], [41.5, 7, -12, 6.5]]);
+    for (const i of ISLETS) {
+      expect(inPolygon(ISLAND, i.x, i.y)).toBe(false);
+      // An islet well below the island (10 or more down) may tuck closer in plan: the rock tapers away above it.
+      expect(edgeDistance(ISLAND, i.x, i.y)).toBeGreaterThan(i.h <= -10 ? i.r * 0.6 : i.r);
+      expect(i.period).toBeGreaterThanOrEqual(8); expect(i.period).toBeLessThanOrEqual(11);
+    }
+    expect(new Set(ISLETS.map((i) => i.phase)).size).toBe(4); // each out of step
+  });
+
+  it('the islets carry the spec\'s trees, and the right one the lighthouse, all well inside their tops', () => {
+    const kinds = ISLETS.map((i) => i.trees.map((t) => t.species).sort().join(','));
+    expect(kinds).toEqual(['oak,pine', 'oak,pine,pine,pine,pine', 'oak', 'oak']);
+    expect(ISLETS.map((i) => !!i.lighthouse)).toEqual([false, false, false, true]);
+    for (const i of ISLETS) for (const p of [...i.trees, ...(i.lighthouse ? [i.lighthouse] : [])])
+      expect(Math.hypot(p.x, p.y)).toBeLessThanOrEqual(i.r * 0.6);
+  });
+
+  it('a waterfall pours from each sea corner, at the rim, facing out', () => {
+    expect(WATERFALLS).toHaveLength(2);
+    for (const w of WATERFALLS) {
+      expect(edgeDistance(ISLAND, w.x, w.y)).toBeLessThan(1e-6);
+      expect(inPolygon(ISLAND, w.x - w.nx * 0.5, w.y - w.ny * 0.5)).toBe(true); // in from the lip is the island…
+      expect(inPolygon(LAND, w.x - w.nx * 0.5, w.y - w.ny * 0.5)).toBe(false); // …and its sea
+      expect(Math.hypot(w.nx, w.ny)).toBeCloseTo(1, 9);
+    }
+    expect(WATERFALL).toEqual({ width: 1.5, drop: 22 });
+  });
+
+  it('the two sailboats float on the sea, a tile clear of the beach and the rim', () => {
+    expect(BOATS).toHaveLength(2);
+    for (const b of BOATS) {
+      expect(onIsland(b.x, b.y, 1), JSON.stringify(b)).toBe(true);
+      expect(inPolygon(LAND, b.x, b.y)).toBe(false);
+      expect(edgeDistance(LAND, b.x, b.y)).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('one cloud cluster high behind the tower and three below the islands', () => {
+    expect(CLOUDS).toHaveLength(4);
+    expect(CLOUDS.filter((c) => c.h > 10)).toHaveLength(1);
+    expect(CLOUDS.filter((c) => c.h < -20)).toHaveLength(3);
+    for (const c of CLOUDS) { expect(c.puffs.length).toBeGreaterThanOrEqual(3); expect(c.alpha).toBeGreaterThanOrEqual(0.35); expect(c.alpha).toBeLessThanOrEqual(0.4); }
   });
 });
