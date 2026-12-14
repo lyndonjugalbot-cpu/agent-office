@@ -612,9 +612,16 @@ PROPS.update({"big-tv": build_big_tv})
 # --- redesigned floors (docs/superpowers/specs/2026-12-13-floors-redesign-design.md) ---
 # Sizes are in tiles; each origin is the centre of the footprint on the ground, front +y.
 
+def quarter_turn():
+    """Turns everything built so far a quarter turn about the origin, so a model laid out along y runs along x."""
+    turn = Matrix.Rotation(math.pi / 2, 4, "Z")
+    for o in bpy.context.scene.objects:
+        o.matrix_world = turn @ o.matrix_world
+
 def build_low_shelf():
-    """Waist-high spine shelf, 0.45 deep, 3.6 long (runs along app y), open on both sides: a wood frame,
-    a thin centre back, books in every cubby on both faces, plants and mugs on top."""
+    """Waist-high spine shelf, 0.45 deep, 3.6 long, open on both sides: a wood frame, a thin centre back,
+    books in every cubby on both faces, plants and mugs on top. Laid out along y, then turned to run along x:
+    the app stretches it along its area's long side."""
     box("plinth", -0.225, -1.8, 0, 0.225, 1.8, 0.1, wood_dark())
     soft_box("top", -0.25, -1.82, 0.9, 0.25, 1.82, 0.95, wood(), 0.02)
     box("back", -0.015, -1.8, 0.1, 0.015, 1.8, 0.9, wood_dark())
@@ -629,6 +636,7 @@ def build_low_shelf():
             small_plant(0.0, yc, 0.95, 0.9)
         else:
             mug(0.0, yc, 0.95, accent())
+    quarter_turn()
 
 def build_round_rug():
     """Round rug, radius 2.35, with a border ring and an inner ring."""
@@ -1247,9 +1255,10 @@ def build_lab_bench():
         cylinder("tube", 0.44 + k * 0.07, -0.175, 0.88, 1.02, 0.018, (glow_cyan, glow_amber, glow_red)[k % 3](), segments=8)
 
 def build_partition_panel():
-    """A grey bay partition 0.10 thick, 3.8 long along y, 1.7 high, with an accent (teal) cap rail."""
-    box("panel", -0.05, -1.9, 0, 0.05, 1.9, 1.62, panel_grey())
-    box("cap", -0.06, -1.9, 1.62, 0.06, 1.9, 1.7, accent())
+    """A grey bay partition 0.10 thick, 3.8 long along x, 1.7 high, with an accent (teal) cap rail; the app
+    stretches it along its area's long side."""
+    box("panel", -1.9, -0.05, 0, 1.9, 0.05, 1.62, panel_grey())
+    box("cap", -1.9, -0.06, 1.62, 1.9, 0.06, 1.7, accent())
 
 def build_exam_bed():
     """Exam bed 2.0 x 0.74 x 0.55: grey base, white mattress, pillow, accent (teal) blanket stripe."""

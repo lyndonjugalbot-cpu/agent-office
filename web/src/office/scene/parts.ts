@@ -80,7 +80,8 @@ const WALL_MODEL: Record<WallKind, InteriorName> = {
   'wall-cabinet': 'wall-cabinet',
 };
 /** Pieces whose model is one unit long and is stretched along the piece's run (its area's long side). */
-const STRETCHED: ReadonlySet<PieceKind> = new Set(['glass-wall', 'desk-corner', 'curtain']);
+/** Pieces whose model is stretched along their area's long side instead of turned by their facing. */
+export const STRETCHED: ReadonlySet<PieceKind> = new Set(['glass-wall', 'desk-corner', 'curtain', 'low-shelf', 'partition-panel']);
 const LIGHT_MODEL: Record<Light['kind'], InteriorName> = { pendant: 'pendant', 'floor-lamp': 'floor-lamp', chandelier: 'chandelier' };
 /** The theme feature's models and their offsets along the feature's length. */
 const FEATURE: Record<FeatureProp, Array<[InteriorName, number]>> = {
@@ -168,6 +169,9 @@ function screensOf(s: Station): Array<Placed & { agentId: number; key: string }>
 }
 
 /** A plan piece's models: the feature may be several. */
+/** The interior model a piece kind is drawn with. */
+export const pieceModel = (kind: PieceKind): InteriorName => MODEL[kind] ?? (kind as InteriorName);
+
 function piecesOf(p: Piece, theme: FloorTheme): PlacedPiece[] {
   const c = centre(p.area);
   const yaw = facingYaw(p.facing);
@@ -179,7 +183,7 @@ function piecesOf(p: Piece, theme: FloorTheme): PlacedPiece[] {
     return FEATURE[theme.feature].map(([name, off]) =>
       ({ name, x: c.x + (alongX ? off : 0), y: c.y + (alongX ? 0 : off), yaw, tints, size: null }));
   }
-  const name = MODEL[p.kind] ?? (p.kind as InteriorName);
+  const name = pieceModel(p.kind);
   const size = STRETCHED.has(p.kind)
     ? { w: Math.max(p.area.w, p.area.h), d: Math.min(p.area.w, p.area.h) }
     : null;
