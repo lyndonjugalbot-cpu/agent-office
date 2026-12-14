@@ -1,9 +1,9 @@
 // The main island of Island 5 · Archipelago (spec 2026-12-14): its outline and its shoreline, in tiles, copied
 // verbatim from docs/superpowers/specs/2026-12-14-island-5/island-5-outline.json, and the geometry the street and the
 // drawing need. Pure: no three.js imports. Tile x is world x, tile y is world z.
-import type { TileRect } from './tiles';
+import type { Pt, TileRect } from './tiles';
 
-export interface Pt { x: number; y: number }
+export type { Pt };
 
 const toPts = (a: readonly (readonly [number, number])[]): readonly Pt[] => a.map(([x, y]) => ({ x, y }));
 
