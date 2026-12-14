@@ -3,7 +3,7 @@ import { TOWER_RECT, towerHeight } from '../src/office/tower';
 import { GROUND, STREET_FRAME } from '../src/office/street';
 import { OrthographicCamera, Vector3 } from 'three';
 import {
-  AGENT_PANEL_PX, clampCam, TURN_MS, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, toFloor, toScreen, zoomAt, ZOOMS, type Cam,
+  AGENT_PANEL_PX, clampCam, FRAME_MIN, TURN_MS, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, toFloor, toScreen, zoomAt, ZOOMS, type Cam,
 } from '../src/office/camera';
 import { cameraDir, floorAt, outline, project, WALL_HIGH, type Bounds } from '../src/office/iso';
 
@@ -87,12 +87,19 @@ describe('camera', () => {
     expect(a.x).toBeCloseTo(b.x, 9);
     expect(a.y).toBeCloseTo(b.y, 9);
     expect(zoomAt({ ...cam, zoom: 90, turn: 0 }, view, at, 1, size).zoom).toBe(120);
-    expect(zoomAt({ ...cam, zoom: 12, turn: 0 }, view, at, -1, size).zoom).toBe(16);
+    expect(zoomAt({ ...cam, zoom: 12, turn: 0 }, view, at, -1, size).zoom).toBe(7);
   });
   it('zoomAt stops at the ends', () => {
     expect(zoomAt({ ...cam, zoom: 180, turn: 0 }, view, at, 1, size).zoom).toBe(180);
-    expect(zoomAt({ ...cam, zoom: 16, turn: 0 }, view, at, -1, size).zoom).toBe(16);
-    expect(ZOOMS).toEqual([16, 24, 36, 54, 80, 120, 180]);
+    expect(zoomAt({ ...cam, zoom: 5, turn: 0 }, view, at, -1, size).zoom).toBe(5);
+    expect(ZOOMS).toEqual([5, 7, 11, 16, 24, 36, 54, 80, 120, 180]);
+  });
+  it('zooms three steps further out than the furthest framing, for the land round the building', () => {
+    const out1 = zoomAt({ ...cam, zoom: FRAME_MIN, turn: 0 }, view, at, -1, size);
+    expect(out1.zoom).toBe(11);
+    const out2 = zoomAt(out1, view, at, -1, size);
+    expect(out2.zoom).toBe(7);
+    expect(zoomAt(out2, view, at, -1, size).zoom).toBe(5);
   });
   it('zooms two steps closer than the closest framing', () => {
     const in1 = zoomAt({ ...cam, zoom: 80, turn: 0 }, view, at, 1, size);
@@ -360,8 +367,8 @@ describe('a map with an origin, and a framed overview', () => {
           }
         }
       } else {
-        // no zoom fits: the fallback is the smallest zoom, centred on the frame
-        expect(cam.zoom).toBe(ZOOMS[0]);
+        // no zoom fits: the fallback is the furthest framing zoom, centred on the frame
+        expect(cam.zoom).toBe(FRAME_MIN);
       }
     }
     // every storey count 1..12 fits at 1440x900 (the smallest zoom, 16, already fits the tallest tower), so the fallback branch never runs here
@@ -370,9 +377,9 @@ describe('a map with an origin, and a framed overview', () => {
     expect(zooms[1]).toBeGreaterThanOrEqual(zooms[12]);
   });
 
-  it('overview in a small view falls back to the smallest zoom, centred on the frame', () => {
+  it('overview in a small view falls back to the furthest framing zoom, centred on the frame', () => {
     const cam = overview(sizeFor(12), { width: 400, height: 300 }, STREET_FRAME);
-    expect(cam.zoom).toBe(ZOOMS[0]);
+    expect(cam.zoom).toBe(FRAME_MIN);
     const c = boxCentre(outlineOf(STREET_FRAME, towerHeight(12)));
     expect(centreOf(cam).x).toBeCloseTo(c.x, 6);
     expect(centreOf(cam).y).toBeCloseTo(c.y, 6);

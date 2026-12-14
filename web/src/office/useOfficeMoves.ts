@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useOffice, type Place } from '../state/store';
 import {
   clampCam, coveredWidth, framedBeside, frameRect, GLIDE_MS, glideAt, normaliseTurn, overview, shiftForPanel, TURN_MS,
-  ZOOMS, type Cam, type Glide, type MapSize, type View,
+  FRAME_MIN, type Cam, type Glide, type MapSize, type View,
 } from './camera';
 import { WALL_HIGH } from './iso';
 import { emptyFloor, type FloorMap } from './layout';
@@ -106,7 +106,7 @@ export function useOfficeMoves(input: OfficeMovesInput): OfficeMoves {
   // Floor stays mounted (hidden by its staging) in the building view, so its models load with the tower's.
   const sceneFloor = displayed ?? lastShown.current?.floor ?? floors[0];
 
-  const cam = useRef<Cam>({ cx: 0, cy: 0, zoom: ZOOMS[0], turn: partsTurn });
+  const cam = useRef<Cam>({ cx: 0, cy: 0, zoom: FRAME_MIN, turn: partsTurn });
   const glide = useRef<Glide | null>(null);
   /** The camera still shows the framing it was last sent to (no pan or wheel zoom since): the agent panel re-frames it. */
   const framed = useRef(true);
