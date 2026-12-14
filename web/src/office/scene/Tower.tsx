@@ -34,8 +34,10 @@ export const WINDOW_FADE_MS = 300;
 const HOVER_LIGHTEN = 0.35;
 /** How far the windows stand out from the storey's faces. */
 const PROUD = 0.01;
-/** Garden stack colours (spec 2026-12-14): graphite walls, the slab's top, its cream trim. */
-const GRAPHITE = '#2b2c45', SLAB_TOP = '#494b64', TRIM = '#eadfc8';
+/** Garden stack colours (spec 2026-12-14), lightened for the sunset: warm slate walls, the slab's top, its cream trim.
+ * The same as tower.py's, so the plain stand-in matches the model. */
+export const WALL_COLOUR = '#6a6584', SLAB_TOP_COLOUR = '#9a95a8';
+const TRIM = '#eadfc8';
 /** The slab trim's glow: faint at rest, brighter while its storey is hovered. */
 export const TRIM_REST = 0.15, HOVER_TRIM = 1.5;
 
@@ -151,7 +153,7 @@ function Storey({ index, state, windows, box, pane, stagingRef, hoveredRef, targ
   return (
     <group ref={group}>
       <mesh geometry={box} position={[CX, 0, CZ]} scale={[R.w - 2 * inset, STOREY_H - SLAB_H, R.h - 2 * inset]} castShadow receiveShadow>
-        <meshStandardMaterial color={GRAPHITE} />
+        <meshStandardMaterial color={WALL_COLOUR} />
       </mesh>
       <mesh geometry={box} position={[CX, STOREY_H - SLAB_H, CZ]} scale={[R.w, SLAB_H, R.h]} castShadow receiveShadow>
         <meshStandardMaterial ref={slab} color={TRIM} />
@@ -200,7 +202,7 @@ function PlainTower({ floors, windows, stagingRef, hoveredRef, target, lookRef }
       ))}
       <group ref={roof}>
         <mesh geometry={box} position={[CX, 0, CZ]} scale={[R.w, ROOF_H, R.h]} castShadow receiveShadow>
-          <meshStandardMaterial color={SLAB_TOP} />
+          <meshStandardMaterial color={SLAB_TOP_COLOUR} />
         </mesh>
       </group>
     </group>

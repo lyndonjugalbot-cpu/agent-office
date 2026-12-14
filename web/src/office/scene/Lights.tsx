@@ -1,30 +1,33 @@
-/** A dusk hemisphere light and the moon, whose shadow camera covers a box `width` x `height` x `depth` from the origin. */
+/** A sunset hemisphere light and the low sun, whose shadow camera covers a box `width` x `height` x `depth` from the origin. */
 import { useFrame } from '@react-three/fiber';
 import { useLayoutEffect, useMemo, useRef, type JSX } from 'react';
 import { Color, Object3D, type DirectionalLight, type HemisphereLight } from 'three';
 import type { Staging } from '../transition';
 
-/** Moonlight from high on the front-left: the tall back and left walls throw short shadows, mostly outside the floor. */
+/** Sunlight from high on the front-left: the tall back and left walls throw short shadows, mostly outside the floor. */
 export const SUN_DIR: readonly [number, number, number] = [-0.35, 1, 0.25];
 const SHADOW_MAP = 2048;
 
-/** The dusk, by view: the floor's light is about 82% of the old 1.2 ambient + 2.0 sun, the building's a little less. */
+/**
+ * The sunset, by view: a lavender sky over a warm peach ground, and a golden sun. The building is lit about half again
+ * as much as the old dusk (0.9 fill + 1.2 moon), a floor about a fifth more (1.1 + 1.5).
+ */
 const DUSK = {
-  building: { sky: '#6f6fb8', ground: '#ff9e6b', fill: 0.9, moon: '#c7d2fe', moonIntensity: 1.2 },
-  floor: { sky: '#c9c6ff', ground: '#ffc89a', fill: 1.1, moon: '#e0e4ff', moonIntensity: 1.5 },
+  building: { sky: '#a99be6', ground: '#ffb08a', fill: 1.4, sun: '#ffd2a1', sunIntensity: 1.8 },
+  floor: { sky: '#e6d9ff', ground: '#ffd2a8', fill: 1.3, sun: '#ffe2c2', sunIntensity: 1.8 },
 } as const;
 
-const colours = (d: (typeof DUSK)[keyof typeof DUSK]) => ({ sky: new Color(d.sky), ground: new Color(d.ground), moon: new Color(d.moon) });
+const colours = (d: (typeof DUSK)[keyof typeof DUSK]) => ({ sky: new Color(d.sky), ground: new Color(d.ground), sun: new Color(d.sun) });
 const BUILDING = colours(DUSK.building), FLOOR = colours(DUSK.floor);
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
-/** Sets the lights `t` of the way from the building's dusk (0) to the floor's (1), in place. */
-export function setDusk(hemi: HemisphereLight, moon: DirectionalLight, t: number): void {
+/** Sets the lights `t` of the way from the building's sunset (0) to the floor's (1), in place. */
+export function setDusk(hemi: HemisphereLight, sun: DirectionalLight, t: number): void {
   hemi.color.lerpColors(BUILDING.sky, FLOOR.sky, t);
   hemi.groundColor.lerpColors(BUILDING.ground, FLOOR.ground, t);
   hemi.intensity = lerp(DUSK.building.fill, DUSK.floor.fill, t);
-  moon.color.lerpColors(BUILDING.moon, FLOOR.moon, t);
-  moon.intensity = lerp(DUSK.building.moonIntensity, DUSK.floor.moonIntensity, t);
+  sun.color.lerpColors(BUILDING.sun, FLOOR.sun, t);
+  sun.intensity = lerp(DUSK.building.sunIntensity, DUSK.floor.sunIntensity, t);
 }
 
 /**
