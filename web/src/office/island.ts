@@ -209,3 +209,22 @@ export const CLOUDS: readonly Cloud[] = [
 ];
 /** Clouds drift this many tiles a second along +x and wrap round within this span. */
 export const CLOUD_DRIFT = 0.15, CLOUD_SPAN = 120;
+/** Tiles at each end of a cloud's drift over which it fades, and past the island's middle over which a high one does. */
+export const CLOUD_FADE_TILES = 10;
+
+/**
+ * How visible a cloud is, 0 to 1. Every cloud fades out at the ends of its drift (`offset` from its home, in
+ * [-CLOUD_SPAN / 2, CLOUD_SPAN / 2]) so it never jumps when it wraps. A high cloud (h > 0) is meant to hang behind the
+ * tower, so it also fades out as it comes nearer the camera than the island's middle: `forward` is the camera's view
+ * direction on the ground (unit), `at` is where the cloud is now.
+ */
+export function cloudFade(h: number, at: Pt, forward: Pt, offset: number): number {
+  const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+  let alpha = clamp01((CLOUD_SPAN / 2 - Math.abs(offset)) / CLOUD_FADE_TILES);
+  if (h > 0) {
+    const mid = { x: ISLAND_BOUNDS.x + ISLAND_BOUNDS.w / 2, y: ISLAND_BOUNDS.y + ISLAND_BOUNDS.h / 2 };
+    const beyond = (at.x - mid.x) * forward.x + (at.y - mid.y) * forward.y; // > 0: farther from the camera
+    alpha *= clamp01(beyond / CLOUD_FADE_TILES);
+  }
+  return alpha;
+}

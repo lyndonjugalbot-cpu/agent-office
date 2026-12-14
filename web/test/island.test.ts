@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  BOATS, clipToRect, CLOUDS, edgeDistance, inPolygon, ISLAND, ISLAND_BOUNDS, ISLETS, LAND, nearestOnPolygon, onIsland, onLand, ROAD_BACK,
+  BOATS, clipToRect, cloudFade, CLOUDS, CLOUD_SPAN, edgeDistance, inPolygon, ISLAND, ISLAND_BOUNDS, ISLETS, LAND, nearestOnPolygon, onIsland, onLand, ROAD_BACK,
   roadSpan, WATERFALL, WATERFALLS, type Pt,
 } from '../src/office/island';
 
@@ -159,5 +159,28 @@ describe('around the island (spec sections 3 to 5)', () => {
     expect(CLOUDS.filter((c) => c.h > 10)).toHaveLength(1);
     expect(CLOUDS.filter((c) => c.h < -20)).toHaveLength(3);
     for (const c of CLOUDS) { expect(c.puffs.length).toBeGreaterThanOrEqual(3); expect(c.alpha).toBeGreaterThanOrEqual(0.35); expect(c.alpha).toBeLessThanOrEqual(0.4); }
+  });
+});
+
+describe('cloud fades', () => {
+  // The camera looks along `forward` on the ground (unit): at turn 0 that is toward -x, -y... any unit vector will do.
+  const fwd = { x: -Math.SQRT1_2, y: -Math.SQRT1_2 };
+  const c = { x: ISLAND_BOUNDS.x + ISLAND_BOUNDS.w / 2, y: ISLAND_BOUNDS.y + ISLAND_BOUNDS.h / 2 };
+  it('a high cloud beyond the island from the camera shows in full', () => {
+    expect(cloudFade(18, { x: c.x - 30, y: c.y - 30 }, fwd, 0)).toBe(1);
+  });
+  it('a high cloud nearer the camera than the island is hidden', () => {
+    expect(cloudFade(18, { x: c.x + 10, y: c.y + 10 }, fwd, 0)).toBe(0);
+    expect(cloudFade(18, { x: c.x, y: c.y }, fwd, 0)).toBe(0);
+  });
+  it('a low cloud is never hidden for being near the camera (it is under the rock)', () => {
+    expect(cloudFade(-30, { x: c.x + 10, y: c.y + 10 }, fwd, 0)).toBe(1);
+  });
+  it('every cloud fades out at both ends of its drift instead of jumping', () => {
+    expect(cloudFade(-30, c, fwd, CLOUD_SPAN / 2)).toBe(0);
+    expect(cloudFade(-30, c, fwd, -CLOUD_SPAN / 2)).toBe(0);
+    expect(cloudFade(-30, c, fwd, CLOUD_SPAN / 2 - 5)).toBeGreaterThan(0);
+    expect(cloudFade(-30, c, fwd, CLOUD_SPAN / 2 - 5)).toBeLessThan(1);
+    expect(cloudFade(-30, c, fwd, 0)).toBe(1);
   });
 });

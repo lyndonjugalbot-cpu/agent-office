@@ -14,7 +14,7 @@ import {
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LOOK, lookTree } from '../art';
 import {
-  BEAM_PERIOD, BOATS, CLOUD_COLOUR, CLOUD_DRIFT, CLOUD_SPAN, CLOUDS, ISLET_BOB, ISLETS, WATERFALL, WATERFALLS, type Islet,
+  BEAM_PERIOD, BOATS, CLOUD_COLOUR, CLOUD_DRIFT, CLOUD_SPAN, cloudFade, CLOUDS, ISLET_BOB, ISLETS, WATERFALL, WATERFALLS, type Islet,
 } from '../island';
 import type { Model, Prepared } from '../models';
 import { bakeLook, freeBaked, GRASS_Y, useBakedLook, type FrameRef } from './streetModels';
@@ -147,6 +147,9 @@ function paintFade(): HTMLCanvasElement {
  * The two waterfalls: unlit planes hung from the rim, their streaks scrolling slowly down. Each turns about its upright
  * to face the camera, as the board draws them face-on: a plane facing straight out would show edge-on at some turns.
  */
+/** How far out from the lip a fall hangs: half its width clear, so turning to face the camera never sinks it in the rock. */
+const FALL_OUT = WATERFALL.width / 2 + 0.08;
+
 export function Waterfalls({ frame }: { frame: FrameRef }): JSX.Element {
   const camera = useThree((st) => st.camera);
   const falls = useRef<(Mesh | null)[]>([]);
@@ -174,7 +177,7 @@ export function Waterfalls({ frame }: { frame: FrameRef }): JSX.Element {
     <>
       {WATERFALLS.map((w, k) => (
         <mesh key={k} ref={(m) => { falls.current[k] = m; }} geometry={parts.geo} material={parts.mat} renderOrder={2}
-          position={[w.x + w.nx * 0.08, GRASS_Y, w.y + w.ny * 0.08]} />
+          position={[w.x + w.nx * FALL_OUT, GRASS_Y, w.y + w.ny * FALL_OUT]} />
       ))}
     </>
   );
@@ -194,12 +197,21 @@ export function Clouds({ frame }: { frame: FrameRef }): JSX.Element {
   }), []);
   useEffect(() => () => { parts.geos.forEach((g) => g.dispose()); parts.mats.forEach((m) => m.dispose()); }, [parts]);
   const groups = useRef<(Group | null)[]>([]);
+  const camera = useThree((st) => st.camera);
+  // After the street's fade (priority -0.5), which also writes these materials' opacity: this write is the one drawn.
   useFrame(() => {
-    const t = frame.current.t;
+    const { t, alpha } = frame.current;
+    // The camera's view direction on the ground: it looks along its -z.
+    const e = camera.matrixWorld.elements, len = Math.hypot(e[8], e[10]) || 1;
+    const forward = { x: -e[8] / len, y: -e[10] / len };
     CLOUDS.forEach((c, k) => {
       const g = groups.current[k];
       if (!g) return;
-      g.position.x = c.x + (((CLOUD_DRIFT * t + CLOUD_SPAN / 2) % CLOUD_SPAN) - CLOUD_SPAN / 2);
+      const offset = ((CLOUD_DRIFT * t + CLOUD_SPAN / 2) % CLOUD_SPAN) - CLOUD_SPAN / 2;
+      g.position.x = c.x + offset;
+      const fade = cloudFade(c.h, { x: g.position.x, y: c.y }, forward, offset);
+      g.visible = fade > 0;
+      parts.mats[k].opacity = c.alpha * fade * alpha;
     });
   });
   return (

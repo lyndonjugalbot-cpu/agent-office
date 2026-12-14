@@ -306,4 +306,10 @@ describe('Island 5 models (spec 2026-12-14, section 8)', () => {
       expect(n.scale ?? [1, 1, 1], n.name).toEqual([1, 1, 1]);
     }
   });
+  it('the rock and islets carry their colours per vertex (one white material would draw them white without)', () => {
+    for (const f of ['island-under.glb', 'islet-1.glb', 'islet-2.glb', 'islet-3.glb', 'islet-4.glb']) {
+      const json = readGlb(LOOK(f)) as { meshes: { primitives: { attributes: Record<string, number> }[] }[] };
+      for (const m of json.meshes) for (const p of m.primitives) expect(Object.keys(p.attributes), f).toContain('COLOR_0');
+    }
+  });
 });
