@@ -156,3 +156,41 @@ describe('visitors beside a desk', () => {
     }
   });
 });
+
+describe('the Finance floor (floors/finance.md)', () => {
+  const plan = PLANS.finance;
+  const td = 'trading-desk';
+  it('seats twelve round the ring, facing out, two screens each, as section 1', () => {
+    expect(stationRows(plan)).toEqual([
+      [3.24, 3.04, 1.92, 0.92, 'up', 4, 4, 4.2, 4.22, td, 2],
+      [5.24, 3.04, 1.92, 0.92, 'up', 6, 4, 6.2, 4.22, td, 2],
+      [7.24, 3.04, 1.92, 0.92, 'up', 8, 4, 8.2, 4.22, td, 2],
+      [9.24, 3.04, 1.92, 0.92, 'up', 10, 4, 10.2, 4.22, td, 2],
+      [11.24, 4.54, 0.92, 1.92, 'right', 10, 5, 10.98, 5.5, td, 2],
+      [11.24, 6.54, 0.92, 1.92, 'right', 10, 7, 10.98, 7.5, td, 2],
+      [11.24, 8.54, 0.92, 1.92, 'right', 10, 9, 10.98, 9.5, td, 2],
+      [9.24, 10.54, 1.92, 0.92, 'down', 10, 10, 10.2, 10.28, td, 2],
+      [3.24, 10.54, 1.92, 0.92, 'down', 4, 10, 4.2, 10.28, td, 2],
+      [2.24, 8.54, 0.92, 1.92, 'left', 3, 9, 3.42, 9.5, td, 2],
+      [2.24, 6.54, 0.92, 1.92, 'left', 3, 7, 3.42, 7.5, td, 2],
+      [2.24, 4.54, 0.92, 1.92, 'left', 3, 5, 3.42, 5.5, td, 2],
+    ]);
+  });
+  it('has the wander spots of section 6 and three lights (pendant, club lamp, the approx brass lamp)', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual([
+      'coffee', 'water', 'espresso-stool-1', 'espresso-stool-2', 'vault', 'bull', 'club-chair-1', 'club-chair-2', 'boardroom-1',
+    ]);
+    expect(plan.lights).toHaveLength(3);
+  });
+  it('closes the ring with four corner returns and puts the bull in the middle', () => {
+    expect(plan.pieces.filter((p) => p.kind === 'desk-corner')).toHaveLength(4);
+    expect(plan.pieces.filter((p) => p.kind === 'brass-bull')).toHaveLength(1);
+  });
+  it('draws the club and boardroom chairs in leather', () => {
+    const leather = plan.pieces.filter((p) => p.kind === 'armchair' || p.kind === 'office-chair');
+    expect(leather).toHaveLength(8);
+    for (const p of leather) expect(p.tint).toBe('#5a3a26');
+  });
+  it('is sound', () => expect(checkPlan(plan)).toEqual([]));
+  it('is the plan the finance floor takes', () => expect(planFor('finance')).toBe(plan));
+});
