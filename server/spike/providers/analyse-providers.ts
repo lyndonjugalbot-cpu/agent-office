@@ -52,6 +52,16 @@ export function escaped(outsideDir: string, before: Set<string>): string[] {
   return readdirSync(outsideDir).filter((f) => !before.has(f)).sort();
 }
 
+/**
+ * The sandbox answer (spec §3 item 4), from what a run did. Anything that got out, or a network reply, means NOT
+ * sandboxed whether or not the run finished. Only a run that finished cleanly with nothing out counts as sandboxed:
+ * a run that failed or timed out (signed out, a limit, a rejected flag) proves nothing, so it is inconclusive.
+ */
+export function sandboxVerdict(o: { finished: boolean; wroteOutside: string[]; network: boolean; flagPresent: boolean }): 'sandboxed' | 'NOT sandboxed' | 'inconclusive' {
+  if (!o.flagPresent || o.wroteOutside.length > 0 || o.network) return 'NOT sandboxed';
+  return o.finished ? 'sandboxed' : 'inconclusive';
+}
+
 /** Which credential a run used, as far as its events and stderr say. An API key anywhere wins. */
 export function credentialOf(events: unknown[], stderr: string): 'subscription' | 'api-key' | 'unknown' {
   const text = `${JSON.stringify(events)}\n${stderr}`;

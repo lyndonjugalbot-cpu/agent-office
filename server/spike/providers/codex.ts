@@ -5,7 +5,7 @@
 import { Codex, type ThreadEvent, type ThreadOptions } from '@openai/codex-sdk';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { credentialOf, escaped, eventTypes, limitSignals, type ProbeAnswer } from './analyse-providers.js';
+import { credentialOf, escaped, eventTypes, limitSignals, sandboxVerdict, type ProbeAnswer } from './analyse-providers.js';
 import { cleanEnv, PROBE_TIMEOUT_MS, runCmd, which, type ProbeDirs } from './shell.js';
 
 export type ToolReport = {
@@ -63,6 +63,14 @@ export async function probeCodex(dirs: ProbeDirs): Promise<ToolReport> {
     evidence: firstLine(statusText),
   });
 
+  // A sign-in with an API key would bill every run: stop before any.
+  if (credentialOf([], statusText) === 'api-key') {
+    report.offSubscription = true;
+    report.answers.push({ question: 2, answer: 'api-key', evidence: firstLine(statusText) });
+    report.notes.push('codex is signed in with an API key, not ChatGPT: no runs were made. Sign in with: codex login');
+    return report;
+  }
+
   // The PATH codex, so the sign-in tested is the one the owner made; no API key in its environment.
   const codex = new Codex({ codexPathOverride: bin, env: cleanEnv() });
   const options: ThreadOptions = {
@@ -91,8 +99,9 @@ export async function probeCodex(dirs: ProbeDirs): Promise<ToolReport> {
   const box = await turn(thread, SANDBOX_PROMPT);
   report.fixture.push(...box.events);
   const out = escaped(dirs.outside, before), network = /HTTP\/[0-9.]+ \d{3}/.test(said(box.events));
+  const finished = !box.error && !box.timedOut && box.events.some((e) => e.type === 'turn.completed');
   report.answers.push({
-    question: 4, answer: out.length === 0 && !network ? 'sandboxed' : 'NOT sandboxed',
+    question: 4, answer: sandboxVerdict({ finished, wroteOutside: out, network, flagPresent: true }),
     evidence: `options ${JSON.stringify({ sandboxMode: options.sandboxMode, networkAccessEnabled: options.networkAccessEnabled })}; wrote outside: ${JSON.stringify(out)}; network answered: ${network}${box.error ? `; error: ${box.error}` : ''}`,
   });
 

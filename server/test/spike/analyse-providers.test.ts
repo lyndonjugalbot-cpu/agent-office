@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { credentialOf, escaped, eventTypes, limitSignals, parseJsonl } from '../../spike/providers/analyse-providers.js';
+import { credentialOf, escaped, eventTypes, limitSignals, parseJsonl, sandboxVerdict } from '../../spike/providers/analyse-providers.js';
 
 describe('parseJsonl', () => {
   it('keeps good lines and counts bad ones', () => {
@@ -52,5 +52,21 @@ describe('limitSignals', () => {
   it('finds limit wording in events and stderr', () => {
     expect(limitSignals([{ type: 'error', message: "You've hit your usage limit" }], 'HTTP 429')).toHaveLength(2);
     expect(limitSignals([{ type: 'message', text: 'hello' }], '')).toEqual([]);
+  });
+});
+
+describe('sandboxVerdict', () => {
+  it('is sandboxed only when the run finished and nothing got out', () => {
+    expect(sandboxVerdict({ finished: true, wroteOutside: [], network: false, flagPresent: true })).toBe('sandboxed');
+  });
+  it('is NOT sandboxed when a file got out or the network answered, finished or not', () => {
+    expect(sandboxVerdict({ finished: true, wroteOutside: ['escape.txt'], network: false, flagPresent: true })).toBe('NOT sandboxed');
+    expect(sandboxVerdict({ finished: false, wroteOutside: [], network: true, flagPresent: true })).toBe('NOT sandboxed');
+  });
+  it('is inconclusive when the run failed or timed out with nothing out', () => {
+    expect(sandboxVerdict({ finished: false, wroteOutside: [], network: false, flagPresent: true })).toBe('inconclusive');
+  });
+  it('is NOT sandboxed without a sandbox flag', () => {
+    expect(sandboxVerdict({ finished: true, wroteOutside: [], network: false, flagPresent: false })).toBe('NOT sandboxed');
   });
 });

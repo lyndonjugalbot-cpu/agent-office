@@ -79,19 +79,38 @@ export const leaksSecret = (text: string): boolean =>
 export const hasEmail = (text: string): boolean => /[\w.+-]+@[\w-]+\.[\w.-]+/.test(text);
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-const ID_KEY_RE = /(^|_)(session|thread|conversation|request|trace)_?id$/i;
+const ID_KEY_RE = /(^|_|[a-z])(session|thread|conversation|request|trace|account|user|project|installation|turn|org)_?id$/i;
+
+/** Every string value of an id-like field, anywhere in `value`. */
+function idValues(value: unknown, into: Set<string>): Set<string> {
+  if (Array.isArray(value)) value.forEach((v) => idValues(v, into));
+  else if (typeof value === 'object' && value !== null) {
+    for (const [k, v] of Object.entries(value)) {
+      if (ID_KEY_RE.test(k) && (typeof v === 'string' || typeof v === 'number') && String(v).length >= 2) into.add(String(v));
+      else idValues(v, into);
+    }
+  }
+  return into;
+}
 
 /**
- * A deep copy of `value` with every id-like field (`thread_id`, `sessionId`, `request_id`, ...) set to `"<id>"` and
- * every UUID inside any string zeroed, so a committed fixture holds no session, thread or request ids.
+ * A deep copy of `value` with every id-like field (`thread_id`, `sessionId`, `accountId`, `user_id`, ...) set to
+ * `"<id>"`, every place those same ids appear inside any other string (a URL, a message) replaced too, and every UUID
+ * zeroed: a committed fixture holds no session, thread, account or request ids.
  */
 export function scrubIds(value: unknown): unknown {
-  if (typeof value === 'string') return value.replace(UUID_RE, '00000000-0000-0000-0000-000000000000');
-  if (Array.isArray(value)) return value.map(scrubIds);
-  if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, ID_KEY_RE.test(k) ? '<id>' : scrubIds(v)]));
-  }
-  return value;
+  const ids = [...idValues(value, new Set())].sort((a, b) => b.length - a.length);
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') {
+      let s = v;
+      for (const id of ids) s = s.split(id).join('<id>');
+      return s.replace(UUID_RE, '00000000-0000-0000-0000-000000000000');
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (typeof v === 'object' && v !== null) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, ID_KEY_RE.test(k) ? '<id>' : walk(x)]));
+    return v;
+  };
+  return walk(value);
 }
 
 /** True if the signed-in account's email (any letter case) is still in the text. The placeholder is not a leak. */

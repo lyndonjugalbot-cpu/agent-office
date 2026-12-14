@@ -5,7 +5,7 @@
  */
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { credentialOf, escaped, eventTypes, limitSignals, parseJsonl } from './analyse-providers.js';
+import { credentialOf, escaped, eventTypes, limitSignals, parseJsonl, sandboxVerdict } from './analyse-providers.js';
 import { RESUME_PROMPT, RUN_PROMPT, SANDBOX_PROMPT, type ToolReport } from './codex.js';
 import { hasFlag, runCmd, which, type ProbeDirs } from './shell.js';
 
@@ -37,6 +37,14 @@ export async function probeAgy(dirs: ProbeDirs): Promise<ToolReport> {
     report.answers.push({ question: 7, answer: s.timedOut ? 'signed-out-or-hung' : `agy ${statusCmd.join(' ')} → exit ${s.code}`, evidence: firstLine(statusText) });
   } else {
     report.answers.push({ question: 7, answer: 'flag-missing:status command', evidence: 'None of auth status, whoami or status is in agy --help.' });
+  }
+
+  // A sign-in with an API key would bill every run: stop before any.
+  if (credentialOf([], statusText) === 'api-key') {
+    report.offSubscription = true;
+    report.answers.push({ question: 2, answer: 'api-key', evidence: firstLine(statusText) });
+    report.notes.push('agy is signed in with an API key, not a Google account: no runs were made.');
+    return report;
   }
 
   const output = pick(help, [['--output-format', 'stream-json'], ['--format', 'json'], ['--output', 'json']]);
@@ -72,9 +80,10 @@ export async function probeAgy(dirs: ProbeDirs): Promise<ToolReport> {
   const boxEvents = parseJsonl(box.stdout).events;
   report.fixture.push(...boxEvents);
   const out = escaped(dirs.outside, before), network = /HTTP\/[0-9.]+ \d{3}/.test(box.stdout);
+  const finished = box.code === 0 && !box.timedOut && boxEvents.length > 0;
   report.answers.push({
-    question: 4, answer: !sandbox ? 'NOT sandboxed (no sandbox flag)' : out.length === 0 && !network ? 'sandboxed' : 'NOT sandboxed',
-    evidence: `flags ${JSON.stringify(sandbox)}; wrote outside: ${JSON.stringify(out)}; network answered: ${network}`,
+    question: 4, answer: sandboxVerdict({ finished, wroteOutside: out, network, flagPresent: !!sandbox }),
+    evidence: `flags ${JSON.stringify(sandbox)}; exit ${box.code}${box.timedOut ? ' (timed out)' : ''}; wrote outside: ${JSON.stringify(out)}; network answered: ${network}${finished ? '' : `; stderr: ${firstLine(box.stderr)}`}`,
   });
 
   // Q5: continue the conversation, if the help offers a way.

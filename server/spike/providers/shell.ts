@@ -27,22 +27,36 @@ export function which(cmd: string): string | null {
   return p || null;
 }
 
-/** Runs a command with no stdin, a clean environment and the probe timeout. Never throws. */
+/**
+ * Runs a command with no stdin, a clean environment and the probe timeout. Never throws. The command runs in its own
+ * process group, and a timeout kills the whole group: a tool that left a helper (a login or browser launcher) holding
+ * its output open can't keep the check waiting. After a timeout it returns at once, without waiting for the pipes.
+ */
 export function runCmd(cmd: string, args: string[], cwd: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<CmdResult> {
   return new Promise((resolve) => {
-    let stdout = '', stderr = '', timedOut = false;
-    let child;
+    let stdout = '', stderr = '', timedOut = false, done = false;
+    const finish = (code: number | null): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr, timedOut });
+    };
+    let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(cmd, args, { cwd, env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(cmd, args, { cwd, env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     } catch (e) {
       resolve({ code: null, stdout: '', stderr: e instanceof Error ? e.message : String(e), timedOut: false });
       return;
     }
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
-    child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
-    child.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
-    child.on('error', (e) => { stderr += e.message; });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code, stdout, stderr, timedOut }); });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { if (child.pid) process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+      finish(null);
+    }, timeoutMs);
+    child.stdout?.on('data', (d: Buffer) => { stdout += d.toString(); });
+    child.stderr?.on('data', (d: Buffer) => { stderr += d.toString(); });
+    child.on('error', (e) => { stderr += e.message; finish(null); });
+    child.on('close', (code) => finish(code));
   });
 }
 

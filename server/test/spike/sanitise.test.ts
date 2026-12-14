@@ -121,3 +121,16 @@ describe('hasEmail', () => {
     expect(hasEmail('no at sign')).toBe(false);
   });
 });
+
+describe('scrubIds beyond UUIDs', () => {
+  it('replaces the value of any id field everywhere it appears, and catches camelCase and account ids', () => {
+    const out = scrubIds({
+      session_id: 'a1b2c3d4e5', accountId: 'acct_77', parentSessionId: 'p-9', user_id: 'u-1',
+      note: 'see https://x.example/s/a1b2c3d4e5 and acct_77', keep: 'plain',
+    });
+    expect(out).toEqual({
+      session_id: '<id>', accountId: '<id>', parentSessionId: '<id>', user_id: '<id>',
+      note: 'see https://x.example/s/<id> and <id>', keep: 'plain',
+    });
+  });
+});
