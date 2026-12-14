@@ -22,7 +22,8 @@ async function giveTask(page: Page, agentId: number, instructions: string): Prom
 interface CameraPose { cx: number; cy: number; zoom: number; turn: number; gliding: boolean; moving: boolean; place: string }
 interface WalkerPose { agentId: number; x: number; y: number; mode: 'seated' | 'walking' | 'staying' }
 
-const ZOOMS = [16, 24, 36, 54, 80];
+/** The wheel's levels up to the closest framing: the three furthest only by hand, past the overview. */
+const ZOOMS = [5, 7, 11, 16, 24, 36, 54, 80];
 
 /** The camera from the dev-only hook, right now (null until the office is up). */
 const camera = (page: Page): Promise<CameraPose | null> =>

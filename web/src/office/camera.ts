@@ -5,8 +5,13 @@
 import { floorAt, outline, project, WALL_HIGH, type Bounds, type ScreenPt, type WorldPt } from './iso';
 import type { Pt, TileRect } from './tiles';
 
-/** Wheel zoom levels. The two past FRAME_MAX are for looking closer by hand; framing never picks them. */
-export const ZOOMS = [16, 24, 36, 54, 80, 120, 180] as const;
+/**
+ * Wheel zoom levels. Framing only picks those from FRAME_MIN to FRAME_MAX: the three below are for looking further out
+ * by hand, at the land round the building, and the two above for looking closer.
+ */
+export const ZOOMS = [5, 7, 11, 16, 24, 36, 54, 80, 120, 180] as const;
+/** The furthest zoom that overview and frameRect pick, and their fallback when nothing fits. */
+export const FRAME_MIN = 16;
 /** The closest zoom that overview and frameRect pick. */
 const FRAME_MAX = 80;
 export const GLIDE_MS = 600;
@@ -73,7 +78,7 @@ function clampToGround(cam: Cam, size: MapSize, tower: TileRect, covered: number
 
 const largestFit = (b: Bounds, view: View): number | null => {
   for (let i = ZOOMS.length - 1; i >= 0; i--) {
-    if (ZOOMS[i] > FRAME_MAX) continue;
+    if (ZOOMS[i] > FRAME_MAX || ZOOMS[i] < FRAME_MIN) continue;
     if ((b.maxX - b.minX) * ZOOMS[i] <= view.width && (b.maxY - b.minY) * ZOOMS[i] <= view.height) return ZOOMS[i];
   }
   return null;
@@ -88,12 +93,12 @@ const centreCam = (b: Bounds, zoom: number, turn: number): Cam =>
  */
 export function overview(size: MapSize, view: View, frame?: TileRect): Cam {
   const b = frame ? outline(frame, size.top, 0) : officeOutline(size, 0);
-  return clampCam(centreCam(b, largestFit(b, view) ?? ZOOMS[0], 0), size);
+  return clampCam(centreCam(b, largestFit(b, view) ?? FRAME_MIN, 0), size);
 }
 
 export function frameRect(rect: TileRect, view: View, size: MapSize, turn = 0): Cam {
   const b = outline({ x: rect.x - 1, y: rect.y - 1, w: rect.w + 2, h: rect.h + 2 }, WALL_HIGH, turn);
-  return clampCam(centreCam(b, largestFit(b, view) ?? ZOOMS[0], turn), size);
+  return clampCam(centreCam(b, largestFit(b, view) ?? FRAME_MIN, turn), size);
 }
 
 export function toScreen(cam: Cam, view: View, p: WorldPt): ScreenPt {
