@@ -9,8 +9,8 @@ import type { TileRect } from './tiles';
 
 /** The sea and the shore, painted on the island's top: the sea's gradient runs north to south. */
 export const SEA = { north: '#2f6f9c', south: '#4c9bb8' } as const;
-/** Today's lawn colour, so the island's grass matches the lit lawns of the street. */
-export const GRASS = '#a9c8a0';
+/** The board's grass (spec section 1). */
+export const GRASS = '#62805f';
 /** Bands either side of the shoreline, widest first, each drawn as a stroke this many tiles wide each side. */
 export const SHORE_BANDS: readonly { colour: string; alpha: number; width: number }[] = [
   { colour: '#8fe0dc', alpha: 0.2, width: 5.2 },

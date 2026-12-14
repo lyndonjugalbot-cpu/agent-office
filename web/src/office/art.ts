@@ -54,6 +54,7 @@ const OL = '/assets/office-look';
 const OL_FILES = [
   'base.glb', 'bench.glb', 'bollard.glb', 'crossing.glb', 'flower-bed-long.glb', 'flower-bed-round.glb', 'hedge.glb',
   'lamp.glb', 'lobby.glb', 'rock-a.glb', 'rock-b.glb', 'roof.glb', 'storey.glb',
+  'island-under.glb', 'islet-1.glb', 'islet-2.glb', 'islet-3.glb', 'islet-4.glb', 'lighthouse.glb', 'sailboat.glb',
   'office-a.png', 'office-b.png', 'office-c.png', 'office-d.png', 'reception-a.png', 'reception-b.png',
 ] as const;
 

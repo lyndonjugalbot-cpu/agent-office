@@ -30,6 +30,7 @@ import {
   GRASS_Y, Instanced, ownMaterials, PAVEMENT_H, ROAD_Y, spot, standOn, useBakedLook, usePreparedProp,
   type DrawnRef, type Frame, type FrameRef, type LiveRef, type Spot,
 } from './streetModels';
+import { Archipelago, Clouds, IslandUnder, Waterfalls } from './Archipelago';
 import { Island, shapeOf } from './Island';
 import { KenneyTrees, LookTrees } from './Trees';
 
@@ -348,8 +349,12 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   const [lampsFailed, setLampsFailed] = useState(false);
   const [treesFailed, setTreesFailed] = useState(false);
   const [carsFailed, setCarsFailed] = useState(false);
-  // The island stands where the Blender base did: it is drawn from code, so it is in place once the street mounts.
-  useEffect(() => { lookRef.current.settled.base = 'loaded'; }, [lookRef]);
+  // The island's Blender rock replaces the plain slab under it once it has loaded.
+  const [underLoaded, setUnderLoaded] = useState(false);
+  const onBase = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.base = outcome;
+    setUnderLoaded(outcome === 'loaded');
+  }, [lookRef]);
   const onProps = useCallback((outcome: Outcome) => { lookRef.current.settled.props = outcome; }, [lookRef]);
   const onLamps = useCallback((outcome: Outcome) => {
     lookRef.current.settled.lamps = outcome;
@@ -406,8 +411,12 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   return (
     <group ref={root} visible={false}>
       <group ref={statics}>
-        <Island />
+        <Island slab={!underLoaded} />
+        <Kind name="base" warning="The island's rock failed to load; a plain slab stands in:" onSettle={onBase}><IslandUnder /></Kind>
         <Ground />
+        <Kind name="islets" warning="The islets, lighthouse and boats failed to load and are left out:"><Archipelago frame={frame} /></Kind>
+        <Waterfalls frame={frame} />
+        <Clouds frame={frame} />
         <Kind name="props" warning="The street's benches, beds, bollards and crossings failed to load and are left out:" onSettle={onProps}>
           <LookProps />
         </Kind>

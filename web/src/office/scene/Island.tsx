@@ -56,7 +56,8 @@ function paintTop(): HTMLCanvasElement {
   return canvas;
 }
 
-export function Island(): JSX.Element {
+/** The painted top, and under it the plain slab while `slab` is set (until the Blender rock has loaded). */
+export function Island({ slab = true }: { slab?: boolean }): JSX.Element {
   const parts = useMemo(() => {
     const shape = shapeOf(ISLAND);
     const top = new ShapeGeometry(shape).rotateX(-Math.PI / 2);
@@ -86,7 +87,7 @@ export function Island(): JSX.Element {
     <>
       <mesh geometry={parts.top} material={parts.topMat} position-y={GRASS_Y} receiveShadow />
       {/* The slab's top sits just under the painted top, so the two never fight. */}
-      <mesh geometry={parts.under} material={parts.underMat} position-y={GRASS_Y - UNDERSIDE.depth - 0.01} />
+      {slab && <mesh geometry={parts.under} material={parts.underMat} position-y={GRASS_Y - UNDERSIDE.depth - 0.01} />}
     </>
   );
 }
