@@ -1,6 +1,7 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
-import { coveredTiles, DEPARTMENT_PLAN, LOBBY_PLAN, type FloorPlan, type SpotKind, type StationPlan } from './floorPlan';
+import { coveredTiles, LOBBY_PLAN, type FloorPlan, type SpotKind, type StationPlan } from './floorPlan';
 import type { Facing } from './iso';
+import { planFor } from './plans';
 import { FLOOR_D, FLOOR_W, type Pt, type TileKind, type TileRect } from './tiles';
 
 export type { SpotKind } from './floorPlan';
@@ -111,11 +112,12 @@ function lobbyFloor(): FloorMap {
 
 function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   const f = floorShell(base);
-  placePlan(f, DEPARTMENT_PLAN);
+  const plan = planFor(base.division);
+  placePlan(f, plan);
   const division = base.division;
-  f.stations = DEPARTMENT_PLAN.stations.map((s, i) => ({ ...s, agentId: agentIds[i] ?? null }));
+  f.stations = plan.stations.map((s, i) => ({ ...s, agentId: agentIds[i] ?? null }));
   f.stations.forEach((s) => { fillRect(f, s.desk, 'desk'); setTile(f, s.chair, 'chair'); });
-  f.spots = DEPARTMENT_PLAN.spots.map((s) => ({ ...s, division, besideAgentId: null }));
+  f.spots = plan.spots.map((s) => ({ ...s, division, besideAgentId: null }));
   f.desks = f.stations.flatMap((s, deskIndex): DeskMap[] => s.agentId === null ? [] : [{
     agentId: s.agentId, deskIndex, desk: s.desk, chair: s.chair, seat: s.seat, facing: s.facing,
   }]);
