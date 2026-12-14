@@ -5,7 +5,7 @@
  */
 import { KIT_SCREEN, type InteriorName } from '../art';
 import { FALLBACK_COLOUR, normaliseColour } from '../colour';
-import type { DeskModel, Light, Piece, PieceKind, WallKind, WallPiece } from '../floorPlan';
+import type { DeskModel, Light, Piece, PieceKind, PieceTint, WallKind, WallPiece } from '../floorPlan';
 import { facingYaw, nearSides, WALL_HIGH, type Facing, type Side } from '../iso';
 import type { FloorMap, Station } from '../layout';
 import { themeFor, type FeatureProp, type FloorTheme } from '../theme';
@@ -76,9 +76,12 @@ const WALL_MODEL: Record<WallKind, InteriorName> = {
   'key-board': 'key-board', 'project-board': 'project-board',
   blackboard: 'wall-blackboard', 'swatch-wall': 'wall-swatch-wall', 'pin-board': 'wall-pin-board',
   'build-wall': 'wall-build-wall', 'sprint-board': 'wall-sprint-board', screen: 'wall-screen',
+  'ticker-tape': 'wall-ticker-tape', 'vault-door': 'wall-vault-door', 'first-aid-sign': 'wall-first-aid-sign',
+  'wall-cabinet': 'wall-cabinet',
 };
 /** Pieces whose model is one unit long and is stretched along the piece's run (its area's long side). */
-const STRETCHED: ReadonlySet<PieceKind> = new Set(['glass-wall']);
+/** Pieces whose model is stretched along their area's long side instead of turned by their facing. */
+export const STRETCHED: ReadonlySet<PieceKind> = new Set(['glass-wall', 'desk-corner', 'curtain', 'low-shelf', 'partition-panel']);
 const LIGHT_MODEL: Record<Light['kind'], InteriorName> = { pendant: 'pendant', 'floor-lamp': 'floor-lamp', chandelier: 'chandelier' };
 /** The theme feature's models and their offsets along the feature's length. */
 const FEATURE: Record<FeatureProp, Array<[InteriorName, number]>> = {
@@ -89,10 +92,14 @@ const FEATURE: Record<FeatureProp, Array<[InteriorName, number]>> = {
   shelf: [['bookshelf', 0]],
 };
 
-const MAIN_IS_ACCENT: ReadonlySet<string> = new Set(['sofa', 'stool', 'armchair', 'window-seat', 'ottoman']);
-const MAIN_IS_ACCENT2: ReadonlySet<string> = new Set(['desk', 'chair', 'office-chair', 'hiring-desk', 'island', 'arcade', 'pinball', 'coffee-bar']);
+const MAIN_IS_ACCENT: ReadonlySet<string> = new Set(['sofa', 'stool', 'armchair', 'window-seat', 'ottoman', 'vr-pad', 'waiting-bench']);
+// The beanbag kept PR A's accent2 when PR B moved its colour onto `main`, so Engineering's beanbags are unchanged.
+const MAIN_IS_ACCENT2: ReadonlySet<string> = new Set(['desk', 'chair', 'office-chair', 'hiring-desk', 'island', 'arcade', 'pinball', 'coffee-bar', 'beanbag']);
 
 /** The theme colours for a model's tinted materials (spec "Colour roles"). */
+/** A piece tint's colour on this theme: a theme accent, or the fixed colour itself. */
+const tintColour = (tint: PieceTint, theme: FloorTheme): string => (tint === 'accent' || tint === 'accent2' ? theme[tint] : tint);
+
 export function tintsFor(kind: PieceKind | 'rug' | WallKind, theme: FloorTheme): Record<string, string> {
   const t: Record<string, string> = { accent: theme.accent, accent2: theme.accent2, rug: theme.rug, rug_border: theme.rugBorder };
   if (MAIN_IS_ACCENT.has(kind)) t.main = theme.accent;
@@ -107,8 +114,15 @@ const STEP: Record<Facing, { x: number; y: number }> = { up: { x: 0, y: -1 }, do
  * The model each desk kind draws. Kinds whose models come in a later floors PR draw today's desk until then.
  */
 const DESK_MODEL: Record<DeskModel, InteriorName> = {
-  desk: 'desk', 'reading-desk': 'reading-desk', 'bench-desk': 'bench-desk', 'trading-desk': 'desk', 'battle-desk': 'desk',
-  'clinic-desk': 'desk', 'lab-bench': 'desk', 'console-desk': 'desk',
+  desk: 'desk', 'reading-desk': 'reading-desk', 'bench-desk': 'bench-desk', 'trading-desk': 'trading-desk',
+  'battle-desk': 'battle-desk', 'clinic-desk': 'clinic-desk', 'lab-bench': 'lab-bench', 'console-desk': 'desk',
+};
+/** The chair each desk kind seats its agent on, and its colour where the board draws one (PR B Ruling 2). */
+const DESK_CHAIR: Record<DeskModel, { name: InteriorName; main?: PieceTint }> = {
+  desk: { name: 'chair' }, 'reading-desk': { name: 'chair' }, 'bench-desk': { name: 'chair' },
+  'trading-desk': { name: 'chair', main: '#5a3a26' }, 'battle-desk': { name: 'gaming-chair' },
+  'clinic-desk': { name: 'chair', main: 'accent' }, 'lab-bench': { name: 'chair', main: 'accent' },
+  'console-desk': { name: 'chair' },
 };
 const DESK_NAMES: ReadonlySet<InteriorName> = new Set(Object.values(DESK_MODEL));
 /** Whether a placed model is a station's desk. */
@@ -122,9 +136,17 @@ function stationPieces(s: Station, theme: FloorTheme): PlacedPiece[] {
   const yaw = facingYaw(OPPOSITE[s.facing]);
   const tuck = s.agentId === null ? TUCK : 0;
   const step = STEP[s.facing];
+  const deskTints = tintsFor('desk', theme);
+  // Battle stations alternate their glow: odd numbers in the accent, even in accent2 (PR B Ruling 8).
+  if (s.model === 'battle-desk' && s.number % 2 === 0) deskTints.accent = theme.accent2;
+  const chair = DESK_CHAIR[s.model];
+  const chairTints = tintsFor('chair', theme);
+  if (chair.main) chairTints.main = tintColour(chair.main, theme);
+  // The gaming chair carries the station's glow disc, so it alternates with its desk.
+  if (s.model === 'battle-desk') chairTints.accent = deskTints.accent;
   return [
-    { name: DESK_MODEL[s.model], ...centre(s.deskArea), yaw, tints: tintsFor('desk', theme), size: null },
-    { name: 'chair', x: s.seat.x + step.x * tuck, y: s.seat.y + step.y * tuck, yaw, tints: tintsFor('chair', theme), size: null },
+    { name: DESK_MODEL[s.model], ...centre(s.deskArea), yaw, tints: deskTints, size: null },
+    { name: chair.name, x: s.seat.x + step.x * tuck, y: s.seat.y + step.y * tuck, yaw, tints: chairTints, size: null },
   ];
 }
 
@@ -149,18 +171,21 @@ function screensOf(s: Station): Array<Placed & { agentId: number; key: string }>
 }
 
 /** A plan piece's models: the feature may be several. */
+/** The interior model a piece kind is drawn with. */
+export const pieceModel = (kind: PieceKind): InteriorName => MODEL[kind] ?? (kind as InteriorName);
+
 function piecesOf(p: Piece, theme: FloorTheme): PlacedPiece[] {
   const c = centre(p.area);
   const yaw = facingYaw(p.facing);
   const tints = tintsFor(p.kind, theme);
-  if (p.tint) tints.main = theme[p.tint];
+  if (p.tint) tints.main = tintColour(p.tint, theme);
   if (p.kind === 'feature') {
     // Along the area's long side.
     const alongX = p.area.w >= p.area.h;
     return FEATURE[theme.feature].map(([name, off]) =>
       ({ name, x: c.x + (alongX ? off : 0), y: c.y + (alongX ? 0 : off), yaw, tints, size: null }));
   }
-  const name = MODEL[p.kind] ?? (p.kind as InteriorName);
+  const name = pieceModel(p.kind);
   const size = STRETCHED.has(p.kind)
     ? { w: Math.max(p.area.w, p.area.h), d: Math.min(p.area.w, p.area.h) }
     : null;
@@ -177,7 +202,8 @@ function wallPieceOf(w: WallPiece, floor: FloorMap, theme: FloorTheme): PlacedWa
     west: [1, mid, 'right'], east: [floor.width - 1, mid, 'left'],
   };
   const [x, y, facing] = at[w.side];
-  return { name: WALL_MODEL[w.kind], side: w.side, x, y, yaw: facingYaw(facing), along: w.to - w.from, bottom: w.bottom, tints: tintsFor(w.kind, theme) };
+  const name: InteriorName = w.kind === 'neon' && w.shape ? `neon-${w.shape}` : WALL_MODEL[w.kind];
+  return { name, side: w.side, x, y, yaw: facingYaw(facing), along: w.to - w.from, bottom: w.bottom, tints: tintsFor(w.kind, theme) };
 }
 
 /** One floor of the building, seen at quarter turn `turn`: its two near walls low, wall pieces only on far walls. */

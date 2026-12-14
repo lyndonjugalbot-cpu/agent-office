@@ -7,11 +7,17 @@ import { FLOOR_D, FLOOR_W, type Pt } from '../tiles';
 import { ACADEMIC_PLAN } from './academic';
 import { DESIGN_PLAN } from './design';
 import { ENGINEERING_PLAN } from './engineering';
+import { FINANCE_PLAN } from './finance';
+import { GAME_DEVELOPMENT_PLAN } from './game-development';
+import { HEALTHCARE_PLAN } from './healthcare';
 
 export const PLANS: Readonly<Record<string, FloorPlan>> = {
   academic: ACADEMIC_PLAN,
   design: DESIGN_PLAN,
   engineering: ENGINEERING_PLAN,
+  finance: FINANCE_PLAN,
+  'game-development': GAME_DEVELOPMENT_PLAN,
+  healthcare: HEALTHCARE_PLAN,
 };
 
 /** The plan a department floor of `division` uses. */

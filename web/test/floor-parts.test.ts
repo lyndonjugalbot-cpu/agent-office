@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FALLBACK_COLOUR } from '../src/office/colour';
 import { facingYaw, nearSides, WALL_HIGH, type Side } from '../src/office/iso';
 import { layoutBuilding, type FloorMap } from '../src/office/layout';
-import { DEPARTMENT_PLAN, station } from '../src/office/floorPlan';
+import { area, DEPARTMENT_PLAN, inAccent, inColour, piece, station, wall } from '../src/office/floorPlan';
 import { floorParts, tintsFor, TUCK, type FloorParts, type PlacedPiece } from '../src/office/scene/parts';
 import { themeFor, type FeatureProp } from '../src/office/theme';
 
@@ -248,4 +248,71 @@ describe('the new piece and wall kinds', () => {
     expect(named(p, 'glass-wall').map((g) => g.size)).toEqual([{ w: 3, d: 0.14 }, { w: 2.5, d: 0.14 }]);
     expect(named(p, 'globe')[0].size).toBeNull();
   });
+});
+
+describe('PR B: desks, chairs, tints and neon', () => {
+  const withPlan = (plan: Partial<FloorMap['plan']>): FloorMap => ({ ...design, plan: { ...design.plan, ...plan } });
+  const deskOf = (model: 'trading-desk' | 'battle-desk' | 'clinic-desk' | 'lab-bench', number: number, agentId: number | null) => ({
+    ...station(number, { x: 4, y: 4, w: 1.92, h: 0.92 }, 'up', { x: 4, y: 5 }, { x: 4.9, y: 5.1 }, model, 1), agentId,
+  });
+  const withStations = (stations: FloorMap['stations']): FloorMap => ({ ...design, stations });
+  const theme = themeFor(design);
+
+  it.each(['trading-desk', 'battle-desk', 'clinic-desk', 'lab-bench'] as const)('a %s station draws its own model', (model) => {
+    const p = floorParts(withStations([deskOf(model, 1, 7)]), { turn: 0 });
+    expect(named(p, model)).toHaveLength(1);
+    expect(named(p, 'desk')).toHaveLength(0);
+  });
+  it('a battle desk seats its agent on a gaming chair, tucked in when unowned', () => {
+    const owned = named(floorParts(withStations([deskOf('battle-desk', 1, 7)]), { turn: 0 }), 'gaming-chair')[0];
+    const empty = named(floorParts(withStations([deskOf('battle-desk', 1, null)]), { turn: 0 }), 'gaming-chair')[0];
+    expect(owned.y).toBeCloseTo(5.1, 5);
+    expect(empty.y).toBeCloseTo(5.1 - TUCK, 5);
+  });
+  it('trading desks get leather chairs, clinic desks chairs in the accent', () => {
+    const chairOf = (m: 'trading-desk' | 'clinic-desk') => named(floorParts(withStations([deskOf(m, 1, 7)]), { turn: 0 }), 'chair')[0];
+    expect(chairOf('trading-desk').tints.main).toBe('#5a3a26');
+    expect(chairOf('clinic-desk').tints.main).toBe(theme.accent);
+  });
+  it('battle desks alternate accents by station number, owned or not', () => {
+    const at = (n: number) => named(floorParts(withStations([deskOf('battle-desk', n, null)]), { turn: 0 }), 'battle-desk')[0];
+    expect(at(3).tints.accent).toBe(theme.accent);
+    expect(at(4).tints.accent).toBe(theme.accent2);
+  });
+  it('a battle station chair, with its glow disc, takes the desk alternating accent', () => {
+    const at = (n: number) => named(floorParts(withStations([deskOf('battle-desk', n, 7)]), { turn: 0 }), 'gaming-chair')[0];
+    expect(at(3).tints.accent).toBe(theme.accent);
+    expect(at(4).tints.accent).toBe(theme.accent2);
+  });
+  it('a hex tint draws in that colour on any theme, and an accent tint in the theme accent', () => {
+    const bag = inColour(piece('beanbag', area(10, 8, 0.84, 0.84), 'right', 'chair'), '#f2c230');
+    for (const t of [theme, themeFor({ ...design, label: 'Finance', division: 'finance' })]) {
+      expect(named(floorParts(withPlan({ pieces: [bag] }), { turn: 0, theme: t }), 'beanbag')[0].tints.main).toBe('#f2c230');
+    }
+    const cyan = inAccent(piece('beanbag', area(10, 8, 0.84, 0.84), 'right', 'chair'));
+    expect(named(floorParts(withPlan({ pieces: [cyan] }), { turn: 0 }), 'beanbag')[0].tints.main).toBe(theme.accent);
+  });
+  it('an untinted beanbag keeps the accent2 it had before PR B', () => {
+    const bag = piece('beanbag', area(10, 8, 0.84, 0.84), 'right', 'chair');
+    expect(named(floorParts(withPlan({ pieces: [bag] }), { turn: 0 }), 'beanbag')[0].tints.main).toBe(theme.accent2);
+  });
+  it.each([['desk-corner', 1.0, 1.5], ['curtain', 2.8, 0.06]] as const)('a %s is stretched along its run', (kind, w, h) => {
+    const p = floorParts(withPlan({ pieces: [piece(kind, area(10, 8, w, h))] }), { turn: 0 });
+    expect(named(p, kind)[0].size).toEqual({ w: Math.max(w, h), d: Math.min(w, h) });
+  });
+  it('a neon wall piece hangs its shape, or the bolt sign without one', () => {
+    const p = floorParts(withPlan({ wall: [
+      wall('neon', 'north', 19.2, 20.2, 1.0, 2.0, 'heart'), wall('neon', 'north', 8.5, 9.6, 1.0, 2.0),
+    ] }), { turn: 0 });
+    expect(p.wallPieces.map((w) => w.name)).toEqual(['neon-heart', 'neon-sign']);
+  });
+  it.each([['ticker-tape', 'wall-ticker-tape'], ['vault-door', 'wall-vault-door'], ['first-aid-sign', 'wall-first-aid-sign'],
+    ['wall-cabinet', 'wall-cabinet']] as const)('a %s wall piece hangs %s', (kind, model) => {
+    const p = floorParts(withPlan({ wall: [wall(kind, 'west', 6.1, 9.8, 1.3, 2.2)] }), { turn: 0 });
+    expect(p.wallPieces.map((w) => w.name)).toEqual([model]);
+  });
+  it.each(['brass-bull', 'foosball-table', 'vr-pad', 'exam-bed', 'nurses-counter', 'waiting-bench', 'desk-lamp'] as const)(
+    'a %s piece places its model', (kind) => {
+      expect(named(floorParts(withPlan({ pieces: [piece(kind, area(10, 8, 1, 1))] }), { turn: 0 }), kind)).toHaveLength(1);
+    });
 });

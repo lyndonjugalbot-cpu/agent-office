@@ -121,18 +121,26 @@ function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   f.desks = f.stations.flatMap((s, deskIndex): DeskMap[] => s.agentId === null ? [] : [{
     agentId: s.agentId, deskIndex, desk: s.desk, chair: s.chair, seat: s.seat, facing: s.facing,
   }]);
-  f.desks.forEach((d) => {
-    const at = besideTile(f, d);
-    if (!at) return;
-    // Facing the chair; drawn a tile's width from the owner's seat (clamped inside its own tile), so it stays clear
-    // of the owner and of the next seat along the desk row.
+  // A visitor's drawn point, a tile's width from the owner's seat (clamped inside its own tile), so it stays clear of
+  // the owner and of the next seat along the desk row.
+  const within = (v: number, tile: number): number => Math.min(tile + 0.9, Math.max(tile + 0.1, v));
+  const drawnAt = (d: DeskMap, at: Pt): { x: number; y: number } => {
     const dx = at.x - d.chair.x, dy = at.y - d.chair.y;
-    const facing: Facing = dx > 0 ? 'left' : dx < 0 ? 'right' : dy > 0 ? 'up' : 'down';
-    const within = (v: number, tile: number): number => Math.min(tile + 0.9, Math.max(tile + 0.1, v));
-    const seat = dx !== 0
+    return dx !== 0
       ? { x: within(d.seat.x + Math.sign(dx), at.x), y: d.chair.y + 0.5 }
       : { x: d.chair.x + 0.5, y: within(d.seat.y + Math.sign(dy), at.y) };
-    f.spots.push({ id: `beside:${d.agentId}`, kind: 'beside', at, division, besideAgentId: d.agentId, facing, sit: false, seat });
+  };
+  f.desks.forEach((d) => {
+    // The first free side whose drawn point keeps clear of every other seat (a ring's corner puts one side close to
+    // the next trader), else the first free side as before.
+    const sides = besideTiles(f, d);
+    const clear = (at: Pt): boolean => f.stations.every((s) => s.chair === d.chair
+      || Math.hypot(drawnAt(d, at).x - s.seat.x, drawnAt(d, at).y - s.seat.y) >= BESIDE_CLEARANCE);
+    const at = sides.find(clear) ?? sides[0];
+    if (!at) return;
+    const dx = at.x - d.chair.x, dy = at.y - d.chair.y;
+    const facing: Facing = dx > 0 ? 'left' : dx < 0 ? 'right' : dy > 0 ? 'up' : 'down';
+    f.spots.push({ id: `beside:${d.agentId}`, kind: 'beside', at, division, besideAgentId: d.agentId, facing, sit: false, seat: drawnAt(d, at) });
   });
   return f;
 }
@@ -142,12 +150,16 @@ function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
  * (up and down desks: east, then west; sideways desks: south, then north), or null if neither is.
  */
 export function besideTile(f: Grid, s: { chair: Pt; facing: Facing }): Pt | null {
+  return besideTiles(f, s)[0] ?? null;
+}
+
+/** How far a visitor's drawn point keeps from any other seat. */
+export const BESIDE_CLEARANCE = 0.8;
+
+/** Both of the chair's neighbours across its facing that are free floor, in besideTile's order. */
+export function besideTiles(f: Grid, s: { chair: Pt; facing: Facing }): Pt[] {
   const across = s.facing === 'up' || s.facing === 'down' ? [{ x: 1, y: 0 }, { x: -1, y: 0 }] : [{ x: 0, y: 1 }, { x: 0, y: -1 }];
-  for (const d of across) {
-    const p = { x: s.chair.x + d.x, y: s.chair.y + d.y };
-    if (tileAt(f, p) === 'floor') return p;
-  }
-  return null;
+  return across.map((d) => ({ x: s.chair.x + d.x, y: s.chair.y + d.y })).filter((p) => tileAt(f, p) === 'floor');
 }
 
 /**

@@ -612,9 +612,16 @@ PROPS.update({"big-tv": build_big_tv})
 # --- redesigned floors (docs/superpowers/specs/2026-12-13-floors-redesign-design.md) ---
 # Sizes are in tiles; each origin is the centre of the footprint on the ground, front +y.
 
+def quarter_turn():
+    """Turns everything built so far a quarter turn about the origin, so a model laid out along y runs along x."""
+    turn = Matrix.Rotation(math.pi / 2, 4, "Z")
+    for o in bpy.context.scene.objects:
+        o.matrix_world = turn @ o.matrix_world
+
 def build_low_shelf():
-    """Waist-high spine shelf, 0.45 deep, 3.6 long (runs along app y), open on both sides: a wood frame,
-    a thin centre back, books in every cubby on both faces, plants and mugs on top."""
+    """Waist-high spine shelf, 0.45 deep, 3.6 long, open on both sides: a wood frame, a thin centre back,
+    books in every cubby on both faces, plants and mugs on top. Laid out along y, then turned to run along x:
+    the app stretches it along its area's long side."""
     box("plinth", -0.225, -1.8, 0, 0.225, 1.8, 0.1, wood_dark())
     soft_box("top", -0.25, -1.82, 0.9, 0.25, 1.82, 0.95, wood(), 0.02)
     box("back", -0.015, -1.8, 0.1, 0.015, 1.8, 0.9, wood_dark())
@@ -629,6 +636,7 @@ def build_low_shelf():
             small_plant(0.0, yc, 0.95, 0.9)
         else:
             mug(0.0, yc, 0.95, accent())
+    quarter_turn()
 
 def build_round_rug():
     """Round rug, radius 2.35, with a border ring and an inner ring."""
@@ -975,8 +983,8 @@ def build_maker_bench():
     soft_box("toolbox", 1.2, -0.2, 0.95, 1.75, 0.2, 1.2, toolbox_red(), 0.02)
 
 def build_beanbag():
-    ellipsoid("bag", 0, 0, 0.3, 0.42, 0.42, 0.3, accent2())
-    ellipsoid("dent", 0, -0.05, 0.42, 0.28, 0.24, 0.14, accent2())
+    ellipsoid("bag", 0, 0, 0.3, 0.42, 0.42, 0.3, main())
+    ellipsoid("dent", 0, -0.05, 0.42, 0.28, 0.24, 0.14, main())
 
 def build_drinks_cooler():
     soft_box("body", -0.42, -0.385, 0, 0.42, 0.385, 1.8, dark(), 0.03)
@@ -1044,6 +1052,360 @@ PROPS.update({
     "wall-sprint-board": build_wall_sprint_board,
     "wall-screen": build_wall_screen,
     "glass-wall": build_glass_wall,
+})
+
+# --- Floors redesign 2, PR B: Finance, Game Development and Healthcare ---
+def leather(): return material("leather", "#5a3a26", roughness=0.55)
+def stone(): return material("stone", "#e4e0d8", roughness=0.5)
+def black_matte(): return material("black_matte", "#16161c", roughness=0.6)
+def pitch_green(): return material("pitch_green", "#2f8f4e", roughness=0.8)
+def laminate(): return material("laminate", "#e6e9ea", roughness=0.5)
+def steel_grey(): return material("steel_grey", "#8d969e", roughness=0.5, metallic=0.4)
+def panel_grey(): return material("panel_grey", "#b9c0c4", roughness=0.8)
+def red_cross(): return material("red_cross", "#e5484d", roughness=0.6)
+
+def build_trading_desk():
+    """One 1.92 x 0.92 trading desk, chair side +y: walnut top, a dim pedestal, two lit-able monitors under a
+    second, raised tier of dark screens on the outer (-y) edge."""
+    soft_box("top", -0.96, -0.46, 0.7, 0.96, 0.46, 0.78, walnut(), 0.025)
+    box("pedestal", 0.45, -0.3, 0, 0.9, 0.3, 0.7, material("pedestal", "#3b4656", roughness=0.7))
+    for sx in (-0.88, 0.88):
+        box("leg", sx - 0.03, -0.4, 0, sx + 0.03, 0.4, 0.7, wood_dark())
+    for x in (-0.7, 0.1):
+        desk_monitor(x)
+    beam("tier_post", (-0.3, -0.42, 0.78), (-0.3, -0.42, 1.55), 0.04, dark())
+    for x in (-0.55, -0.05):
+        soft_box("tier_screen", x - 0.24, -0.46, 1.36, x + 0.24, -0.4, 1.62, dark(), 0.02)
+        quad("tier_face", [(x - 0.2, -0.395, 1.39), (x + 0.2, -0.395, 1.39), (x + 0.2, -0.395, 1.59), (x - 0.2, -0.395, 1.59)],
+             (0, 1, 0), screen_off())
+    keyboard(-0.3, 0.14, 0.78)
+    mug(0.6, 0.16, 0.78, white())
+    papers(0.25, 0.2, 0.78, 1, seed=5)
+
+def build_desk_corner():
+    """A 1 x 1 walnut corner return of the trading ring, one dark monitor, no seat; the app stretches it."""
+    soft_box("top", -0.5, -0.5, 0.7, 0.5, 0.5, 0.78, walnut(), 0.025)
+    box("base", -0.42, -0.42, 0, 0.42, 0.42, 0.7, wood_dark())
+    soft_box("monitor", -0.25, -0.3, 0.86, 0.25, -0.24, 1.2, dark(), 0.02)
+    cylinder("stand", 0, -0.28, 0.78, 0.86, 0.03, dark(), segments=10)
+
+def build_brass_bull():
+    """Stone plinth 1.4 x 0.84 x 0.35 with a brass (accent) bull standing on it, facing +y."""
+    soft_box("plinth", -0.7, -0.42, 0, 0.7, 0.42, 0.35, stone(), 0.03)
+    ellipsoid("body", 0, 0, 0.7, 0.42, 0.2, 0.17, accent())
+    ellipsoid("head", 0, 0.32, 0.72, 0.12, 0.13, 0.11, accent(), pitch=-0.3)
+    for sx in (-0.11, 0.11):
+        beam("horn", (sx, 0.36, 0.8), (sx * 2.2, 0.42, 0.92), 0.03, stone())
+    for sx in (-0.28, 0.28):
+        for sy in (-0.1, 0.1):
+            beam("leg", (sx, sy, 0.62), (sx, sy, 0.35), 0.07, accent())
+    beam("tail", (0, -0.42, 0.74), (0.05, -0.55, 0.55), 0.025, accent())
+
+def build_wall_ticker_tape():
+    """A black LED strip 1.0 long and 0.3 high with red, green and amber dashes; the app stretches it."""
+    box("strip", -0.5, -0.04, 0, 0.5, 0.02, 0.3, black_matte())
+    for i, g in enumerate((glow_red, glow_green, glow_amber, glow_green, glow_red)):
+        x = -0.45 + i * 0.19
+        box("dash", x, 0.02, 0.12, x + 0.12, 0.03, 0.18, g())
+
+def vdisc(name, x, h, y0, y1, r, mat, segments=32):
+    """An upright disc facing +y, centred on (x, h), from y0 (back) to y1 (front)."""
+    bm = bmesh.new()
+    ring = [(x + r * math.cos(2 * math.pi * i / segments), h + r * math.sin(2 * math.pi * i / segments)) for i in range(segments)]
+    front = [bm.verts.new(tile(px, y1, ph)) for px, ph in ring]
+    back = [bm.verts.new(tile(px, y0, ph)) for px, ph in ring]
+    bm.faces.new(front)
+    bm.faces.new(list(reversed(back)))
+    for i in range(segments):
+        j = (i + 1) % segments
+        bm.faces.new((front[i], back[i], back[j], front[j]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_object(name, bm, mat)
+
+def build_wall_vault_door():
+    """A round steel vault door, about 1.9 across, in a dark frame, facing +y; rim and wheel in accent (brass)."""
+    box("frame", -1.0, -0.05, 0, 1.0, 0.02, 1.9, dark())
+    vdisc("door", 0, 0.95, 0.0, 0.08, 0.85, steel())
+    for i in range(32):
+        a0, a1 = i * 2 * math.pi / 32, (i + 1) * 2 * math.pi / 32
+        beam("rim", (0.86 * math.cos(a0), 0.1, 0.95 + 0.86 * math.sin(a0)),
+             (0.86 * math.cos(a1), 0.1, 0.95 + 0.86 * math.sin(a1)), 0.06, accent())
+    vdisc("hub", 0, 0.95, 0.08, 0.18, 0.1, accent(), segments=16)
+    for k in range(6):
+        a = k * math.pi / 3
+        beam("spoke", (0, 0.16, 0.95), (0.42 * math.cos(a), 0.16, 0.95 + 0.42 * math.sin(a)), 0.035, accent())
+    for k in range(12):
+        a = k * math.pi / 6
+        sphere("rivet", 0.72 * math.cos(a), 0.09, 0.95 + 0.72 * math.sin(a), 0.03, steel())
+
+def build_battle_desk():
+    """One 1.92 x 0.92 battle station, chair side +y: matte black top with a glowing front edge (accent; the app
+    swaps it for every other station), one lit-able monitor, and a PC tower.
+    The glow disc is the gaming chair's, so the desk stays centred on its footprint."""
+    box("top", -0.96, -0.46, 0.7, 0.96, 0.46, 0.76, black_matte())
+    box("edge_glow", -0.96, 0.46, 0.7, 0.96, 0.48, 0.74, accent())
+    for sx in (-0.9, 0.9):
+        box("leg", sx - 0.03, -0.4, 0, sx + 0.03, 0.4, 0.7, black_matte())
+    box("tower", 0.55, -0.3, 0, 0.8, 0.2, 0.5, black_matte())
+    box("tower_glow", 0.55, 0.2, 0.05, 0.8, 0.21, 0.45, accent())
+    desk_monitor(-0.3)
+    keyboard(-0.3, 0.14, 0.76)
+    mug(0.35, 0.15, 0.76, white())
+
+def build_gaming_chair():
+    """Racing bucket seat on a round base, facing +y; black with accent and accent2 stripes up the back, on a glowing
+    accent floor disc (radius 0.8) that the app swaps to accent2 with its desk."""
+    cylinder("glow_disc", 0, 0, 0, 0.01, 0.8, accent(), segments=32)
+    cylinder("base", 0, 0, 0.01, 0.06, 0.28, black_matte(), segments=16)
+    beam("post", (0, 0, 0.05), (0, 0, 0.42), 0.05, steel())
+    soft_box("seat", -0.25, -0.22, 0.42, 0.25, 0.24, 0.55, black_matte(), 0.05)
+    soft_box("back", -0.24, -0.28, 0.55, 0.24, -0.16, 1.1, black_matte(), 0.05)
+    box("stripe_a", -0.13, -0.16, 0.62, -0.07, -0.155, 1.05, accent())
+    box("stripe_b", 0.07, -0.16, 0.62, 0.13, -0.155, 1.05, accent2())
+    for sx in (-0.27, 0.27):
+        soft_box("arm", sx - 0.03, -0.15, 0.55, sx + 0.03, 0.18, 0.7, black_matte(), 0.02)
+
+def build_foosball_table():
+    """Foosball table 2.2 x 1.64 x 0.9, long axis along x: green pitch, wood sides, rods with accent and accent2 players."""
+    box("pitch", -1.0, -0.5, 0.78, 1.0, 0.5, 0.8, pitch_green())
+    for sy in (-0.55, 0.55):
+        box("side", -1.05, sy - 0.05, 0.6, 1.05, sy + 0.05, 0.9, wood_dark())
+    for sx in (-1.05, 1.05):
+        box("end", sx - 0.05, -0.55, 0.6, sx + 0.05, 0.55, 0.9, wood_dark())
+    for sx in (-0.9, 0.9):
+        for sy in (-0.45, 0.45):
+            box("leg", sx - 0.05, sy - 0.05, 0, sx + 0.05, sy + 0.05, 0.6, wood_dark())
+    for i, x in enumerate((-0.75, -0.25, 0.25, 0.75)):
+        beam("rod", (x, -0.82, 0.86), (x, 0.82, 0.86), 0.025, steel())
+        for k in range(3):
+            y = -0.3 + k * 0.3
+            box("player", x - 0.04, y - 0.03, 0.8, x + 0.04, y + 0.03, 0.92, accent() if i % 2 else accent2())
+
+def build_vr_pad():
+    """A flat glowing pad 2.2 across: a ring and a faint disc, on `main` so each pad takes its own accent."""
+    cylinder("disc", 0, 0, 0, 0.015, 1.05, material("pad_dark", "#1a1530", roughness=0.4), segments=40)
+    torus("ring", 0, 0, 0.03, 1.05, 0.04, main())
+    torus("ring_inner", 0, 0, 0.02, 0.6, 0.02, main())
+
+def _neon(points, colour, closed=False, name="neon"):
+    mat = material(f"neon_{name}", colour, emission=colour, strength=3.2)
+    pts = points + points[:1] if closed else points
+    for a, b in zip(pts, pts[1:]):
+        beam(name, (a[0], 0.02, a[1]), (b[0], 0.02, b[1]), 0.04, mat)
+
+def _ring(colour, name, r=0.46, h=0.5):
+    _neon([(r * math.cos(i * math.pi / 12), h + r * math.sin(i * math.pi / 12)) for i in range(24)], colour, True, name)
+
+def build_neon_gamepad():
+    _neon([(-0.45, 0.35), (-0.3, 0.7), (0.3, 0.7), (0.45, 0.35), (0.25, 0.25), (0.1, 0.42), (-0.1, 0.42), (-0.25, 0.25)],
+          "#38e1ff", True, "gamepad")
+    _neon([(-0.3, 0.52), (-0.18, 0.52)], "#38e1ff", name="gamepad_dpad")
+    _neon([(-0.24, 0.46), (-0.24, 0.58)], "#38e1ff", name="gamepad_dpad")
+    for x in (0.18, 0.3):
+        _neon([(x - 0.03, 0.53), (x + 0.03, 0.53)], "#38e1ff", name="gamepad_btn")
+
+def build_neon_star():
+    pts = []
+    for i in range(10):
+        r = 0.45 if i % 2 == 0 else 0.19
+        a = math.pi / 2 + i * math.pi / 5
+        pts.append((r * math.cos(a), 0.5 + r * math.sin(a)))
+    _neon(pts, "#facc15", True, "star")
+
+def build_neon_heart():
+    pts = []
+    for i in range(32):
+        t = i * 2 * math.pi / 32
+        x = 16 * math.sin(t) ** 3
+        y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
+        pts.append((x * 0.027, 0.52 + y * 0.027))
+    _neon(pts, "#ff5da2", True, "heart")
+
+def build_neon_play():
+    _ring("#4ade80", "play")
+    _neon([(-0.14, 0.27), (-0.14, 0.73), (0.24, 0.5)], "#4ade80", True, "play_tri")
+
+def build_neon_bolt():
+    _ring("#ff5da2", "bolt_ring")
+    pts = [(0.08, 0.86), (-0.14, 0.48), (0.02, 0.48), (-0.1, 0.14), (0.2, 0.56), (0.04, 0.56)]
+    _neon(pts, "#38e1ff", True, "bolt")
+
+def build_clinic_desk():
+    """One 1.92 x 0.92 clinic desk, chair side +y: pale laminate top, an accent (teal) drawer pedestal, one monitor."""
+    soft_box("top", -0.96, -0.46, 0.7, 0.96, 0.46, 0.76, laminate(), 0.02)
+    box("pedestal", 0.45, -0.38, 0, 0.92, 0.38, 0.7, accent())
+    for k in range(3):
+        box("drawer_line", 0.47, 0.38, 0.2 + k * 0.2, 0.9, 0.39, 0.21 + k * 0.2, white())
+    for sx in (-0.9,):
+        box("leg", sx - 0.03, -0.4, 0, sx + 0.03, 0.4, 0.7, steel())
+    desk_monitor(-0.3)
+    keyboard(-0.3, 0.14, 0.76)
+    small_plant(0.7, -0.25, 0.76, 0.6)
+
+def build_lab_bench():
+    """One 1.92 x 0.92 lab bench segment, chair side +y: white top over accent (teal) cabinet doors, monitor, tube rack."""
+    soft_box("top", -0.96, -0.46, 0.8, 0.96, 0.46, 0.86, white(), 0.02)
+    box("cabinet", -0.92, -0.42, 0, 0.92, 0.3, 0.8, white())
+    for x in (-0.7, -0.24, 0.22, 0.68):
+        box("door", x - 0.21, 0.3, 0.08, x + 0.21, 0.32, 0.74, accent())
+    soft_box("monitor", -0.62, -0.38, 0.94, 0.02, -0.31, 1.4, dark(), 0.03)
+    quad("screen_face", [(-0.57, -0.305, 0.99), (-0.03, -0.305, 0.99), (-0.03, -0.305, 1.35), (-0.57, -0.305, 1.35)],
+         (0, 1, 0), screen_off())
+    keyboard(-0.3, 0.14, 0.86)
+    box("rack", 0.4, -0.25, 0.86, 0.75, -0.1, 0.92, steel())
+    for k in range(5):
+        cylinder("tube", 0.44 + k * 0.07, -0.175, 0.88, 1.02, 0.018, (glow_cyan, glow_amber, glow_red)[k % 3](), segments=8)
+
+def build_partition_panel():
+    """A grey bay partition 0.10 thick, 3.8 long along x, 1.7 high, with an accent (teal) cap rail; the app
+    stretches it along its area's long side."""
+    box("panel", -1.9, -0.05, 0, 1.9, 0.05, 1.62, panel_grey())
+    box("cap", -1.9, -0.06, 1.62, 1.9, 0.06, 1.7, accent())
+
+def build_exam_bed():
+    """Exam bed 2.0 x 0.74 x 0.55: grey base, white mattress, pillow, accent (teal) blanket stripe."""
+    box("base", -0.95, -0.33, 0, 0.95, 0.33, 0.4, steel_grey())
+    soft_box("mattress", -1.0, -0.37, 0.4, 1.0, 0.37, 0.55, white(), 0.04)
+    soft_box("pillow", -0.95, -0.28, 0.55, -0.6, 0.28, 0.63, white(), 0.04)
+    box("blanket", 0.2, -0.375, 0.42, 0.45, 0.375, 0.56, accent())
+
+def build_curtain():
+    """A see-through accent (teal) curtain on a grey ceiling rail, 1.0 long along x; the app stretches it.
+    It hangs from h 1.75 down to h 0.15, so it is drawn, but its bottom clears the floor."""
+    box("rail", -0.5, -0.02, 1.75, 0.5, 0.02, 1.8, steel_grey())
+    curtain = material("accent", "#2a9d8f", alpha=0.5, roughness=0.8)
+    for k in range(5):
+        x = -0.45 + k * 0.2
+        box("fold", x, -0.03 + 0.02 * (k % 2), 0.15, x + 0.18, 0.0 + 0.02 * (k % 2), 1.75, curtain)
+
+def build_iv_stand():
+    """Steel IV pole 1.6 high on a star base, with a drip bag."""
+    for k in range(5):
+        a = k * 2 * math.pi / 5
+        beam("foot", (0, 0, 0.05), (0.14 * math.cos(a), 0.14 * math.sin(a), 0.02), 0.02, steel())
+    beam("pole", (0, 0, 0.02), (0, 0, 1.6), 0.02, steel())
+    beam("hook", (0, 0, 1.55), (0.12, 0, 1.55), 0.015, steel())
+    ellipsoid("bag", 0.12, 0, 1.42, 0.06, 0.03, 0.1, material("iv_bag", "#dff3f1", alpha=0.7, roughness=0.3))
+
+def build_sink_counter():
+    """White scrub-sink counter 2.4 x 0.7 x 0.9 with a steel basin and tap."""
+    soft_box("counter", -1.2, -0.35, 0, 1.2, 0.35, 0.9, white(), 0.02)
+    box("basin", -0.35, -0.2, 0.84, 0.35, 0.2, 0.91, steel())
+    beam("tap", (0, -0.28, 0.9), (0, -0.28, 1.15), 0.025, steel())
+    beam("spout", (0, -0.28, 1.15), (0, -0.12, 1.12), 0.02, steel())
+    cylinder("cup", 0.7, 0.05, 0.9, 1.02, 0.04, red_cross(), segments=10)
+    papers(-0.75, 0.0, 0.9, 2, seed=8)
+
+def build_pharmacy_shelf():
+    """Wood shelving 3.0 x 0.44 x 2.0 with four shelves of coloured medicine boxes, facing +y."""
+    box("back", -1.5, -0.22, 0, 1.5, -0.18, 2.0, wood_dark())
+    for sx in (-1.5, 0, 1.5):
+        box("side", sx - 0.03, -0.22, 0, sx + 0.03, 0.22, 2.0, wood())
+    rng = random.Random(21)
+    for r in range(5):
+        h = 0.05 + r * 0.48
+        box("shelf", -1.5, -0.2, h, 1.5, 0.22, h + 0.03, wood())
+        if r == 4:
+            continue
+        x = -1.42
+        while x < 1.35:
+            w = 0.1 + rng.random() * 0.12
+            if abs(x) < 0.06:
+                x += 0.08
+                continue
+            box("box", x, -0.12, h + 0.03, x + w, 0.14, h + 0.2 + rng.random() * 0.15, book(rng.randrange(12)))
+            x += w + 0.03
+
+def build_filing_cabinet():
+    """White three-drawer cabinet 0.84 x 0.78 x 1.1 with dark handles, facing +y."""
+    soft_box("body", -0.42, -0.39, 0, 0.42, 0.39, 1.1, white(), 0.02)
+    for k in range(3):
+        h = 0.2 + k * 0.34
+        box("handle", -0.15, 0.39, h, 0.15, 0.42, h + 0.04, dark())
+
+def build_nurses_counter():
+    """The nurses' counter's front run, 8.8 x 0.54 x 1.0: an accent (teal) front panel under a pale top cap,
+    open behind so the desks it wraps show."""
+    box("front", -4.4, -0.27, 0, 4.4, 0.27, 0.96, accent())
+    soft_box("cap", -4.42, -0.3, 0.96, 4.42, 0.29, 1.04, laminate(), 0.02)
+    small_plant(-2.6, 0.0, 1.04, 0.5)
+    papers(1.8, 0.0, 1.04, 2, seed=4)
+
+def build_counter_ledge():
+    """The raised ledge at the counter's west end, 0.44 x 1.06 x 1.15, accent (teal) with a pale top."""
+    box("body", -0.22, -0.53, 0, 0.22, 0.53, 1.08, accent())
+    soft_box("cap", -0.23, -0.54, 1.08, 0.23, 0.54, 1.15, laminate(), 0.02)
+
+def build_waiting_bench():
+    """Four seat-and-back modules on a steel frame, 3.1 x 0.58 x 0.8, facing +y, on `main`."""
+    box("rail", -1.5, -0.05, 0.3, 1.5, 0.05, 0.36, steel())
+    for sx in (-1.35, 1.35):
+        box("leg", sx - 0.04, -0.22, 0, sx + 0.04, 0.22, 0.3, steel())
+    for k in range(4):
+        x = -1.16 + k * 0.775
+        soft_box("seat", x - 0.34, -0.25, 0.36, x + 0.34, 0.29, 0.46, main(), 0.04)
+        soft_box("back", x - 0.34, -0.29, 0.46, x + 0.34, -0.19, 0.8, main(), 0.04)
+
+def build_desk_lamp():
+    """A small accent (teal) dome lamp whose foot rests on a 0.78-high desk top (it is placed on the floor plan)."""
+    h = 0.78
+    cylinder("foot", 0, 0, h, h + 0.02, 0.08, accent(), segments=12)
+    beam("stem", (0, 0, h + 0.02), (0.03, 0, h + 0.32), 0.018, steel())
+    cone("shade", 0.03, 0, h + 0.24, h + 0.38, 0.12, 0.04, accent(), segments=16)
+    sphere("bulb", 0.03, 0, h + 0.25, 0.03, glow_warm())
+
+def build_wall_first_aid_sign():
+    """A white square plate 0.7 x 0.7 with an accent2 (coral red) cross, facing +y."""
+    box("plate", -0.35, -0.03, 0, 0.35, 0.01, 0.7, white())
+    box("cross_v", -0.08, 0.01, 0.12, 0.08, 0.02, 0.58, accent2())
+    box("cross_h", -0.23, 0.01, 0.27, 0.23, 0.02, 0.43, accent2())
+
+def build_wall_cabinet():
+    """A white three-door glass medicine cabinet 3.7 x 0.35 x 0.9 with bottles, facing +y."""
+    box("carcass", -1.85, -0.35, 0, 1.85, -0.31, 0.9, white())
+    box("top", -1.85, -0.35, 0.86, 1.85, 0.0, 0.9, white())
+    box("bottom", -1.85, -0.35, 0, 1.85, 0.0, 0.04, white())
+    box("shelf", -1.85, -0.35, 0.44, 1.85, 0.0, 0.47, white())
+    for sx in (-1.85, -0.62, 0.62, 1.85):
+        box("stile", sx - 0.02, -0.35, 0, sx + 0.02, 0.0, 0.9, white())
+    rng = random.Random(5)
+    bottle = (glow_cyan, glow_amber, glow_red)
+    for k in range(18):
+        x = -1.7 + k * 0.2
+        h = 0.04 if k % 2 else 0.47
+        cylinder("bottle", x, -0.17, h, h + 0.18 + rng.random() * 0.1, 0.045, bottle[k % 3](), segments=8)
+    box("glass", -1.83, -0.01, 0.04, 1.83, 0.0, 0.86, glass())
+
+PROPS.update({
+    "trading-desk": build_trading_desk,
+    "desk-corner": build_desk_corner,
+    "brass-bull": build_brass_bull,
+    "wall-ticker-tape": build_wall_ticker_tape,
+    "wall-vault-door": build_wall_vault_door,
+    "battle-desk": build_battle_desk,
+    "gaming-chair": build_gaming_chair,
+    "foosball-table": build_foosball_table,
+    "vr-pad": build_vr_pad,
+    "neon-gamepad": build_neon_gamepad,
+    "neon-star": build_neon_star,
+    "neon-heart": build_neon_heart,
+    "neon-play": build_neon_play,
+    "neon-bolt": build_neon_bolt,
+    "clinic-desk": build_clinic_desk,
+    "lab-bench": build_lab_bench,
+    "partition-panel": build_partition_panel,
+    "exam-bed": build_exam_bed,
+    "curtain": build_curtain,
+    "iv-stand": build_iv_stand,
+    "sink-counter": build_sink_counter,
+    "pharmacy-shelf": build_pharmacy_shelf,
+    "filing-cabinet": build_filing_cabinet,
+    "nurses-counter": build_nurses_counter,
+    "counter-ledge": build_counter_ledge,
+    "waiting-bench": build_waiting_bench,
+    "desk-lamp": build_desk_lamp,
+    "wall-first-aid-sign": build_wall_first_aid_sign,
+    "wall-cabinet": build_wall_cabinet,
 })
 
 def main_build():

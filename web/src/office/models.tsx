@@ -44,6 +44,12 @@ export function useInteriorModels(): Record<InteriorName, Model> {
 
 const boxes = new WeakMap<Object3D, Box3>();
 /** The model's own bounding box, unscaled; cached per loaded scene. */
+/** How high a model was built off the floor (a lamp on a desk top, a curtain's drop): prepareModel sets every model on
+ * the floor, so pieces drawn with it are raised by this much to keep their height. */
+export function kitLift(model: Model): number {
+  return Math.max(0, boxOf(model).min.y);
+}
+
 export function boxOf(model: Model): Box3 {
   let b = boxes.get(model.scene);
   if (!b) {

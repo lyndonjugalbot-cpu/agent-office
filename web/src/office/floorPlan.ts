@@ -21,20 +21,32 @@ export type PieceKind =
   | 'glass-wall' | 'beanbag'
   | 'banker-lamp' | 'lectern' | 'lecture-bench' | 'globe' | 'library-ladder'
   | 'plotter' | 'paper-roll-rack' | 'easel' | 'cutting-table' | 'desk-divider'
-  | 'server-rack' | 'ping-pong-table' | 'whiteboard' | 'maker-bench' | 'drinks-cooler';
+  | 'server-rack' | 'ping-pong-table' | 'whiteboard' | 'maker-bench' | 'drinks-cooler'
+  // PR B: Finance, Game Development and Healthcare.
+  | 'desk-corner' | 'brass-bull'
+  | 'foosball-table' | 'vr-pad'
+  | 'partition-panel' | 'exam-bed' | 'curtain' | 'iv-stand' | 'sink-counter' | 'pharmacy-shelf' | 'filing-cabinet'
+  | 'nurses-counter' | 'counter-ledge' | 'waiting-bench' | 'desk-lamp';
+
+/** A piece's colour override: one of the theme's accents, or a fixed hex colour the board draws on every theme. */
+export type PieceTint = 'accent' | 'accent2' | `#${string}`;
 
 /** A standing piece. `blocks`: the tile kind it leaves under it ('chair' is walkable), or null for none. */
 export interface Piece {
   kind: PieceKind; area: Area; facing: Facing; blocks: 'furniture' | 'chair' | null;
-  /** Where a board draws this piece in the other accent than its kind's colour role. */
-  tint?: 'accent' | 'accent2';
+  /** Where a board draws this piece in another colour than its kind's role: a theme accent, or a fixed colour. */
+  tint?: PieceTint;
 }
 
 export type WallKind = 'window' | 'art' | 'clock' | 'neon' | 'feature-wall' | 'key-board' | 'project-board'
   // Floors redesign 2 (PR A's six; each hangs the `wall-<kind>` model).
-  | 'blackboard' | 'swatch-wall' | 'pin-board' | 'build-wall' | 'sprint-board' | 'screen';
+  | 'blackboard' | 'swatch-wall' | 'pin-board' | 'build-wall' | 'sprint-board' | 'screen'
+  // PR B.
+  | 'ticker-tape' | 'vault-door' | 'first-aid-sign' | 'wall-cabinet';
+/** The shapes a `neon` wall piece can take; without one it is the lobby's bolt-in-a-ring sign. */
+export type NeonShape = 'gamepad' | 'star' | 'heart' | 'play' | 'bolt';
 /** Hung on the inner face of a wall, from `from` to `to` along it, between heights `bottom` and `top`. */
-export interface WallPiece { kind: WallKind; side: Side; from: number; to: number; bottom: number; top: number }
+export interface WallPiece { kind: WallKind; side: Side; from: number; to: number; bottom: number; top: number; shape?: NeonShape }
 
 export interface Zone { role: 'floorWork' | 'corridor' | 'floorBreak'; area: Area }
 /** A round rug's area is its bounding square. */
@@ -91,6 +103,10 @@ export function coveredTiles(a: Area): Pt[] {
 export const area = (x: number, y: number, w: number, h: number): Area => ({ x, y, w, h });
 /** In the theme's `accent2` where the board draws it so, not its kind's usual colour. */
 export const inAccent2 = (p: Piece): Piece => ({ ...p, tint: 'accent2' });
+/** In the theme's `accent` where the board draws it so (for kinds whose colour role is `accent2`). */
+export const inAccent = (p: Piece): Piece => ({ ...p, tint: 'accent' });
+/** In a fixed colour the board draws on every theme. */
+export const inColour = (p: Piece, hex: `#${string}`): Piece => ({ ...p, tint: hex });
 export const piece = (kind: PieceKind, a: Area, facing: Facing = 'down', blocks: Piece['blocks'] = 'furniture'): Piece =>
   ({ kind, area: a, facing, blocks });
 /** A small piece centred on a point. */
@@ -98,8 +114,8 @@ const at = (kind: PieceKind, x: number, y: number, size: number, facing: Facing 
   piece(kind, area(x - size / 2, y - size / 2, size, size), facing, blocks);
 const plant = (x: number, y: number): Piece => at('plant', x, y, 0.6);
 const stool = (x: number, y: number, facing: Facing): Piece => at('stool', x, y, 0.34, facing, null);
-export const wall = (kind: WallKind, side: Side, from: number, to: number, bottom: number, top: number): WallPiece =>
-  ({ kind, side, from, to, bottom, top });
+export const wall = (kind: WallKind, side: Side, from: number, to: number, bottom: number, top: number, shape?: NeonShape): WallPiece =>
+  (shape === undefined ? { kind, side, from, to, bottom, top } : { kind, side, from, to, bottom, top, shape });
 
 // Spec "Pods and desks": pod origins A (2, 3), B (8, 3), C (2, 9); desks two by two, back to back.
 const POD_ORIGINS: Pt[] = [{ x: 2, y: 3 }, { x: 8, y: 3 }, { x: 2, y: 9 }];
