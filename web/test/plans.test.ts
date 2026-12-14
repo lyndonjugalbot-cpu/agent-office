@@ -194,3 +194,44 @@ describe('the Finance floor (floors/finance.md)', () => {
   it('is sound', () => expect(checkPlan(plan)).toEqual([]));
   it('is the plan the finance floor takes', () => expect(planFor('finance')).toBe(plan));
 });
+
+describe('the Game Development floor (floors/game-development.md)', () => {
+  const plan = PLANS['game-development'];
+  const bd = 'battle-desk';
+  it('seats twelve at battle stations along the north and west walls, one screen each, as section 1', () => {
+    expect(stationRows(plan)).toEqual([
+      [2.44, 1.16, 1.92, 0.92, 'up', 3, 2, 3.4, 2.36, bd, 1],
+      [4.44, 1.16, 1.92, 0.92, 'up', 5, 2, 5.4, 2.36, bd, 1],
+      [6.44, 1.16, 1.92, 0.92, 'up', 7, 2, 7.4, 2.36, bd, 1],
+      [8.44, 1.16, 1.92, 0.92, 'up', 9, 2, 9.4, 2.36, bd, 1],
+      [10.44, 1.16, 1.92, 0.92, 'up', 11, 2, 11.4, 2.36, bd, 1],
+      [12.44, 1.16, 1.92, 0.92, 'up', 13, 2, 13.4, 2.36, bd, 1],
+      [14.44, 1.16, 1.92, 0.92, 'up', 15, 2, 15.4, 2.36, bd, 1],
+      [1.16, 3.54, 0.92, 1.92, 'left', 2, 4, 2.36, 4.5, bd, 1],
+      [1.16, 5.54, 0.92, 1.92, 'left', 2, 6, 2.36, 6.5, bd, 1],
+      [1.16, 7.54, 0.92, 1.92, 'left', 2, 8, 2.36, 8.5, bd, 1],
+      [1.16, 9.54, 0.92, 1.92, 'left', 2, 10, 2.36, 10.5, bd, 1],
+      [1.16, 11.54, 0.92, 1.92, 'left', 2, 12, 2.36, 12.5, bd, 1],
+    ]);
+  });
+  it('has the wander spots of section 6 and the one floor lamp of section 4', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual([
+      'coffee', 'water', 'snack-stool-1', 'snack-stool-3', 'console-sofa', 'pit-beanbag-cyan', 'pit-beanbag-yellow',
+      'pit-beanbag-green', 'vr-1', 'vr-2', 'arcade-1', 'arcade-2', 'pinball', 'foosball', 'handheld-pink', 'handheld-green',
+      'handheld-cyan',
+    ]);
+    expect(plan.lights).toHaveLength(1);
+  });
+  it('colours the beanbags as the board: cyan and pink in the accents, yellow and green fixed', () => {
+    expect(plan.pieces.filter((p) => p.kind === 'beanbag').map((p) => p.tint)).toEqual([
+      'accent', '#f2c230', '#4fbf6a', 'accent2', '#4fbf6a', 'accent',
+    ]);
+  });
+  it('lays two VR pads you can walk on, and hangs the neon in its five shapes', () => {
+    const pads = plan.pieces.filter((p) => p.kind === 'vr-pad');
+    expect(pads.map((p) => p.blocks)).toEqual([null, null]);
+    expect(plan.wall.filter((w) => w.kind === 'neon').map((w) => w.shape)).toEqual(['gamepad', 'star', 'heart', 'play', 'bolt']);
+  });
+  it('is sound', () => expect(checkPlan(plan)).toEqual([]));
+  it('is the plan the game development floor takes', () => expect(planFor('game-development')).toBe(plan));
+});
