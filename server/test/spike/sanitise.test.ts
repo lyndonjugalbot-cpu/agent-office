@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leaksEmail, leaksSecret, makeSanitiser, scrubRateLimits } from '../../spike/sanitise.js';
+import { hasEmail, leaksEmail, leaksSecret, makeSanitiser, scrubIds, scrubRateLimits } from '../../spike/sanitise.js';
 
 const RAW = '/var/folders/ab/cd12ef/T/agent-office-spike-XYZ';
 const REAL = `/private${RAW}`;
@@ -90,4 +90,34 @@ describe('leaksSecret', () => {
   it('finds an Anthropic key anywhere in the text', () => expect(leaksSecret('x sk-ant-api03-abc')).toBe(true));
   it('passes other sk- strings', () => expect(leaksSecret('sk-test-1')).toBe(false));
   it('passes plain text', () => expect(leaksSecret('nothing')).toBe(false));
+});
+
+describe('scrubIds', () => {
+  it('replaces id fields and UUIDs anywhere in an event, leaving the rest', () => {
+    const u = '1b4e28ba-2fa1-11d2-883f-0016d3cca427';
+    const out = scrubIds({
+      type: 'thread.started', thread_id: 'th_abc123',
+      item: { sessionId: 'sess-9', url: `https://x.example/c/${u}?q=1`, list: [{ request_id: 'r1', text: 'keep me' }] },
+    });
+    expect(out).toEqual({
+      type: 'thread.started', thread_id: '<id>',
+      item: { sessionId: '<id>', url: 'https://x.example/c/00000000-0000-0000-0000-000000000000?q=1', list: [{ request_id: '<id>', text: 'keep me' }] },
+    });
+  });
+});
+
+describe('leaksSecret for OpenAI and Google tokens', () => {
+  it('catches OpenAI keys, Google API keys and Google access tokens', () => {
+    expect(leaksSecret('key sk-proj-abcdefghijklmnopqrstuv')).toBe(true);
+    expect(leaksSecret('AIza' + 'x'.repeat(35))).toBe(true);
+    expect(leaksSecret('token ya29.abc')).toBe(true);
+    expect(leaksSecret('a plain sentence about skis')).toBe(false);
+  });
+});
+
+describe('hasEmail', () => {
+  it('finds any email address', () => {
+    expect(hasEmail('signed in as a.b@c.io')).toBe(true);
+    expect(hasEmail('no at sign')).toBe(false);
+  });
 });

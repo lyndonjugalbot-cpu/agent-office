@@ -68,8 +68,31 @@ export function scrubRateLimits(messages: unknown[]): unknown[] {
   });
 }
 
-/** True if the text holds anything shaped like an Anthropic key (`sk-ant-`). */
-export const leaksSecret = (text: string): boolean => /sk-ant-/.test(text);
+/**
+ * True if the text holds anything shaped like a secret: an Anthropic key (`sk-ant-`), an OpenAI key (`sk-` or
+ * `sk-proj-` and a long tail), a Google API key (`AIza` and 35 characters) or a Google access token (`ya29.`).
+ */
+export const leaksSecret = (text: string): boolean =>
+  /sk-ant-|sk-(proj-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]+/.test(text);
+
+/** True if the text holds any email address. The providers check doesn't know the owner's, so any address counts. */
+export const hasEmail = (text: string): boolean => /[\w.+-]+@[\w-]+\.[\w.-]+/.test(text);
+
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const ID_KEY_RE = /(^|_)(session|thread|conversation|request|trace)_?id$/i;
+
+/**
+ * A deep copy of `value` with every id-like field (`thread_id`, `sessionId`, `request_id`, ...) set to `"<id>"` and
+ * every UUID inside any string zeroed, so a committed fixture holds no session, thread or request ids.
+ */
+export function scrubIds(value: unknown): unknown {
+  if (typeof value === 'string') return value.replace(UUID_RE, '00000000-0000-0000-0000-000000000000');
+  if (Array.isArray(value)) return value.map(scrubIds);
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, ID_KEY_RE.test(k) ? '<id>' : scrubIds(v)]));
+  }
+  return value;
+}
 
 /** True if the signed-in account's email (any letter case) is still in the text. The placeholder is not a leak. */
 export function leaksEmail(text: string, email: string | null | undefined): boolean {
