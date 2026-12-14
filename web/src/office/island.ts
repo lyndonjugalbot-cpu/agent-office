@@ -163,14 +163,14 @@ export const ISLETS: readonly Islet[] = [
     ] },
   { file: 'islet-3', x: 32, y: 30, h: -22, r: 4.5, period: 8, phase: 3.4, trees: [{ species: 'oak', x: 0, y: 0 }] },
   { file: 'islet-4', x: 41.5, y: 7, h: -12, r: 6.5, period: 10, phase: 5.1,
-    trees: [{ species: 'oak', x: 1.4, y: 1.6 }], lighthouse: { x: -0.8, y: -0.6 } },
+    trees: [], lighthouse: { x: 0, y: 0 } }, // the lighthouse stands alone in the middle of its islet
 ];
 
 /** The lighthouse's beam turns once in this many seconds. */
 export const BEAM_PERIOD = 12;
 
 /** A waterfall's size, in tiles. */
-export const WATERFALL = { width: 1.5, drop: 22 } as const;
+export const WATERFALL = { width: 2.6, drop: 22 } as const;
 /**
  * Where each fall pours over the rim (on the outline) and the way it faces (outward, unit): the island's left and right
  * corners at turn 0, where the sea meets the front, as the board draws them.
@@ -228,3 +228,35 @@ export function cloudFade(h: number, at: Pt, forward: Pt, offset: number): numbe
   }
   return alpha;
 }
+
+/**
+ * A fall's lip: the stretch of the island's outline it pours over, WATERFALL.width long and centred on its anchor,
+ * as points along the rim (the outline's own corners in between included), so the water hugs the edge.
+ */
+export function fallPath(w: Pt): Pt[] {
+  const n = ISLAND.length;
+  const seg = ISLAND.map((a, i) => { const b = ISLAND[(i + 1) % n]; return Math.hypot(b.x - a.x, b.y - a.y); });
+  const total = seg.reduce((t, l) => t + l, 0);
+  const start: number[] = [];
+  seg.reduce((t, l, i) => { start[i] = t; return t + l; }, 0);
+  // The anchor's arc position: along its nearest edge.
+  let at = 0, bd = Infinity;
+  for (let i = 0; i < n; i++) {
+    const a = ISLAND[i], b = ISLAND[(i + 1) % n], q = nearestOnPolygon([a, b], w.x, w.y);
+    const d = Math.hypot(q.x - w.x, q.y - w.y);
+    if (d < bd) { bd = d; at = start[i] + Math.hypot(q.x - a.x, q.y - a.y); }
+  }
+  const pointAt = (u: number): Pt => {
+    const s = ((u % total) + total) % total;
+    let i = 0;
+    while (i < n - 1 && start[i + 1] <= s) i++;
+    const a = ISLAND[i], b = ISLAND[(i + 1) % n], f = seg[i] ? (s - start[i]) / seg[i] : 0;
+    return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+  };
+  const from = at - WATERFALL.width / 2, to = at + WATERFALL.width / 2;
+  const cuts = [from];
+  for (let k = -1; k <= 1; k++) for (const s0 of start) { const u = s0 + k * total; if (u > from && u < to) cuts.push(u); }
+  cuts.push(to);
+  return cuts.sort((p, q) => p - q).map(pointAt);
+}
+

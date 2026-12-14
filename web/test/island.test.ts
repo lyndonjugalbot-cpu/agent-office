@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  BOATS, clipToRect, cloudFade, CLOUDS, CLOUD_SPAN, edgeDistance, inPolygon, ISLAND, ISLAND_BOUNDS, ISLETS, LAND, nearestOnPolygon, onIsland, onLand, ROAD_BACK,
+  BOATS, clipToRect, cloudFade, fallPath, CLOUDS, CLOUD_SPAN, edgeDistance, inPolygon, ISLAND, ISLAND_BOUNDS, ISLETS, LAND, nearestOnPolygon, onIsland, onLand, ROAD_BACK,
   roadSpan, WATERFALL, WATERFALLS, type Pt,
 } from '../src/office/island';
 
@@ -126,9 +126,9 @@ describe('around the island (spec sections 3 to 5)', () => {
     expect(new Set(ISLETS.map((i) => i.phase)).size).toBe(4); // each out of step
   });
 
-  it('the islets carry the spec\'s trees, and the right one the lighthouse, all well inside their tops', () => {
+  it('the islets carry their trees, and the right one the lighthouse alone (no tree beside it), all well inside their tops', () => {
     const kinds = ISLETS.map((i) => i.trees.map((t) => t.species).sort().join(','));
-    expect(kinds).toEqual(['oak,pine', 'oak,pine,pine,pine,pine', 'oak', 'oak']);
+    expect(kinds).toEqual(['oak,pine', 'oak,pine,pine,pine,pine', 'oak', '']);
     expect(ISLETS.map((i) => !!i.lighthouse)).toEqual([false, false, false, true]);
     for (const i of ISLETS) for (const p of [...i.trees, ...(i.lighthouse ? [i.lighthouse] : [])])
       expect(Math.hypot(p.x, p.y)).toBeLessThanOrEqual(i.r * 0.6);
@@ -142,7 +142,7 @@ describe('around the island (spec sections 3 to 5)', () => {
       expect(inPolygon(LAND, w.x - w.nx * 0.5, w.y - w.ny * 0.5)).toBe(false); // …and its sea
       expect(Math.hypot(w.nx, w.ny)).toBeCloseTo(1, 9);
     }
-    expect(WATERFALL).toEqual({ width: 1.5, drop: 22 });
+    expect(WATERFALL).toEqual({ width: 2.6, drop: 22 }); // wide enough to read as a sheet at the building view's zoom
   });
 
   it('the two sailboats float on the sea, a tile clear of the beach and the rim', () => {
@@ -182,5 +182,20 @@ describe('cloud fades', () => {
     expect(cloudFade(-30, c, fwd, CLOUD_SPAN / 2 - 5)).toBeGreaterThan(0);
     expect(cloudFade(-30, c, fwd, CLOUD_SPAN / 2 - 5)).toBeLessThan(1);
     expect(cloudFade(-30, c, fwd, 0)).toBe(1);
+  });
+});
+
+describe('the waterfall pours along the rim', () => {
+  it('each fall\'s lip runs along the outline, centred on its anchor, as wide as the fall', () => {
+    for (const w of WATERFALLS) {
+      const lip = fallPath(w);
+      expect(lip.length).toBeGreaterThanOrEqual(2);
+      let len = 0;
+      for (let i = 1; i < lip.length; i++) len += Math.hypot(lip[i].x - lip[i - 1].x, lip[i].y - lip[i - 1].y);
+      expect(len).toBeCloseTo(WATERFALL.width, 1);
+      for (const p of lip) expect(edgeDistance(ISLAND, p.x, p.y)).toBeLessThan(0.01); // on the rim, not hanging off it
+      const mid = lip.reduce((a, p) => ({ x: a.x + p.x / lip.length, y: a.y + p.y / lip.length }), { x: 0, y: 0 });
+      expect(Math.hypot(mid.x - w.x, mid.y - w.y)).toBeLessThan(WATERFALL.width / 2);
+    }
   });
 });
