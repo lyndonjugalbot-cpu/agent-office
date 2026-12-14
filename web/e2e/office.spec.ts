@@ -2,8 +2,8 @@ import type { Approval, StateSnapshot, Task } from '@agent-office/shared';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { treeSpots } from '../src/office/street';
 import {
-  createProject, enterFloor, enterFloorOf, floorOf, hire, look, renderInfo, setup, stopOwnTasks, street, waitUntilStill,
-  type LookReading,
+  createProject, enterFloor, enterFloorOf, floorOf, hire, leaveToBuilding, look, renderInfo, setup, stopOwnTasks, street,
+  waitUntilStill, type LookReading,
 } from './helpers';
 
 const SLUG = 'engineering-frontend-developer';
@@ -163,11 +163,13 @@ test('a queued task shows the clock', async ({ page }) => {
     const a = await hire(page, SLUG);
     const b = await hire(page, SLUG);
     tasks.push(await giveTask(page, a, 'Hold the slot E2E-WAIT'));
-    await expect(page.getByTestId(`team-row-${a}`)).toHaveAttribute('data-status', 'working');
     tasks.push(await giveTask(page, b, 'Wait in line E2E-WAIT'));
-    await expect(page.getByTestId(`team-row-${b}`)).toHaveAttribute('data-status', 'queued');
-    // The two may share a floor or not (a floor holds only so many desks): go to b's own.
+    // The two may share a floor or not (a floor holds only so many desks): the Team list shows each on their own.
+    await enterFloorOf(page, a);
+    await expect(page.getByTestId(`team-row-${a}`)).toHaveAttribute('data-status', 'working');
+    await leaveToBuilding(page);
     await enterFloorOf(page, b);
+    await expect(page.getByTestId(`team-row-${b}`)).toHaveAttribute('data-status', 'queued');
     await expect(page.getByTestId(`agent-tag-${b}`)).toHaveAttribute('data-status', 'queued');
     await expect(page.getByTestId(`agent-clock-${b}`)).toBeVisible();
   } finally {
@@ -331,16 +333,26 @@ test('floor up and down change floor and stop at the ends', async ({ page }) => 
   await expect(page.getByTestId('floor-down')).toBeDisabled();
 });
 
-test('a Team list click lands on the agent floor with the panel open', async ({ page }) => {
+test('the Team list shows only on a floor, with that floor\'s people, and opens the panel', async ({ page }) => {
   await setup(page);
   await officeReady(page);
   const nickname = `Listed ${Date.now()}`;
   const id = await hireNamed(page, nickname);
-  const floor = await floorOf(page, id);
   await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
-  await page.getByTestId(`team-row-${id}`).click();
-  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floor}:0`);
+  await expect(page.getByTestId('team-list')).toHaveCount(0);
+  await enterFloor(page, 'lobby');
+  await expect(page.getByTestId('team-list')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
   await waitUntilStill(page);
+  const floor = await enterFloorOf(page, id);
+  const state = (await (await page.request.get('/api/state', { headers: HEADERS })).json()) as StateSnapshot;
+  const elsewhere = state.team.find((a) => a.firedAt === null && a.division !== floor.split(':')[0]);
+  const list = page.getByTestId('team-list');
+  await expect(list.getByTestId(`team-row-${id}`)).toBeVisible();
+  if (elsewhere) await expect(list.getByTestId(`team-row-${elsewhere.id}`)).toHaveCount(0);
+  await list.getByTestId(`team-row-${id}`).click();
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floor}:0`);
   await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
 });
 
@@ -593,31 +605,6 @@ test.describe('camera, with motion', () => {
     await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floor}:0`);
   });
 
-  test('a Team list click during a move lands after it', async ({ page }) => {
-    await setup(page);
-    await officeReady(page);
-    const nickname = `Queued ${Date.now()}`;
-    const id = await hireNamed(page, nickname);
-    const floor = await floorOf(page, id);
-    // Both clicks inside the page, so the Team click lands inside the enter move. A microtask later React has handled
-    // it (the panel is open, its effects have run) and no frame has run, so the move cannot have landed: the jump to
-    // the agent's floor waits, and the office is still headed for the lobby. (Frames are no clock here: the first
-    // frame inside a floor can take most of the move.)
-    const during = await page.evaluate(async (agentId) => {
-      const cam = (window as unknown as { __agentOfficeCamera: () => { moving: boolean; place: string } }).__agentOfficeCamera;
-      (document.querySelector('[data-testid="floor-sign-lobby"]') as HTMLElement).click();
-      const before = cam().moving;
-      (document.querySelector(`[data-testid="team-row-${agentId}"]`) as HTMLElement).click();
-      await Promise.resolve();
-      const panel = document.querySelector('[data-testid="agent-panel"]') !== null;
-      return { before, after: cam().moving, panel, place: cam().place };
-    }, id);
-    expect(during).toEqual({ before: true, after: true, panel: true, place: 'floor:lobby:0' });
-    await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', new RegExp(`^floor:${floor}:\\d$`));
-    await waitUntilStill(page);
-    await expect(page.getByTestId('agent-panel').getByRole('heading', { name: nickname })).toBeVisible();
-  });
-
   test('a quarter turn keeps the centre and zoom', async ({ page }) => {
     await setup(page);
     await officeReady(page);
@@ -809,7 +796,7 @@ test('a street model that fails to load leaves the office working', async ({ pag
   expect((await street(page)).cars).toBe(0);
   const nickname = `Street ${Date.now()}`;
   const id = await hireNamed(page, nickname);
-  const floor = await floorOf(page, id);
+  const floor = await enterFloorOf(page, id);
   await page.getByTestId(`team-row-${id}`).click();
   await expect(office).toHaveAttribute('data-place', `floor:${floor}:0`);
   await waitUntilStill(page);
@@ -1078,7 +1065,7 @@ test.describe('the office look', () => {
     // The Team list still works.
     const nickname = `Blocked ${Date.now()}`;
     const id = await hireNamed(page, nickname);
-    const floor = await floorOf(page, id);
+    const floor = await enterFloorOf(page, id);
     await page.getByTestId(`team-row-${id}`).click();
     await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', `floor:${floor}:0`);
     await waitUntilStill(page);

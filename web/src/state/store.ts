@@ -40,6 +40,9 @@ interface ClientState {
   place: Place;
   /** Bumped by showAgent, even for the same agent twice. */
   agentShown: { id: number; n: number } | null;
+  /** The 3D office can't be drawn (no WebGL, or the scene failed): the Team list then lists everyone. */
+  officeUnavailable: boolean;
+  setOfficeUnavailable(unavailable: boolean): void;
 }
 
 export const useOffice = create<OfficeState & OfficeActions & ClientState>((set) => ({
@@ -49,6 +52,7 @@ export const useOffice = create<OfficeState & OfficeActions & ClientState>((set)
   cameraReset: 0,
   place: { kind: 'building' },
   agentShown: null,
+  officeUnavailable: false,
   setSnapshot: (snapshot) => set({ snapshot, loadFailed: false }),
   setLoadFailed: (loadFailed) => set({ loadFailed }),
   applyEvent: (e) => set((s) => reduce(s, e)),
@@ -58,6 +62,7 @@ export const useOffice = create<OfficeState & OfficeActions & ClientState>((set)
   selectProject: (selectedProjectId) => set({ selectedProjectId }),
   resetCamera: () => set((s) => ({ place: { kind: 'building' }, cameraReset: s.cameraReset + 1 })),
   setScreen: (screen) => set({ screen }),
+  setOfficeUnavailable: (officeUnavailable) => set({ officeUnavailable }),
   enterFloor: (floorId) => set((s) => ({ place: { kind: 'floor', floorId, turn: s.place.kind === 'floor' ? s.place.turn : 0 } })),
   leaveFloor: () => set({ place: { kind: 'building' } }),
   setTurn: (turn) => set((s) => (s.place.kind === 'floor' ? { place: { ...s.place, turn } } : s)),

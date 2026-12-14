@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createProject, enterFloorOf, hire, setFakeAuth, setup, stopOwnTasks } from './helpers';
+import { createProject, enterFloorOf, hire, leaveToBuilding, setFakeAuth, setup, stopOwnTasks } from './helpers';
 
 const HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
 
@@ -79,16 +79,18 @@ test('a scripted limit makes the work wait, then both tasks run', async ({ page 
     };
     const taskA = await post(a, 'Hit the limit E2E-LIMIT');
 
+    await enterFloorOf(page, a);
     const rowA = page.getByTestId(`team-row-${a}`);
     await expect(rowA).toHaveAttribute('data-status', 'waiting_for_plan');
     await expect(rowA).toContainText('Waiting for plan · ');
     await expect(pill).toHaveText(/^Limit · resets /);
-
-    await enterFloorOf(page, a);
     await expect(page.getByTestId(`agent-plan-clock-${a}`)).toBeVisible();
 
     const taskB = await post(b, '[e2e:quick] after the limit');
     await page.waitForTimeout(1000);
+    // b may sit on another floor (a floor holds only so many desks): the Team list shows its own floor.
+    await leaveToBuilding(page);
+    await enterFloorOf(page, b);
     await expect(page.getByTestId(`team-row-${b}`)).toHaveAttribute('data-status', 'queued');
 
     await expect.poll(() => statusOf(page, taskA), { timeout: 120_000 }).toBe('done');

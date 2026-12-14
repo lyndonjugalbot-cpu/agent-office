@@ -127,6 +127,8 @@ export function OfficeView() {
   const onReady = useCallback(() => setReady(true), []);
   const onError = useCallback(() => setFailed(true), []);
   const unavailable = !webgl || failed;
+  const setOfficeUnavailable = useOffice((s) => s.setOfficeUnavailable);
+  useEffect(() => setOfficeUnavailable(unavailable), [unavailable, setOfficeUnavailable]);
 
   /** The storey under the pointer in the building view. */
   const [hovered, setHovered] = useState<number | null>(null);
