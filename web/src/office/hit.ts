@@ -1,7 +1,7 @@
 import { toFloor, toScreen, type Cam, type View } from './camera';
 import { depth, FIGURE_H, nearSides, type ScreenPt } from './iso';
 import type { FloorMap } from './layout';
-import { storeyBase, STOREY_H, TOWER_RECT, towerHeight } from './tower';
+import { storeyBase, STOREY_H, storeyOffset, TOWER_RECT, towerHeight } from './tower';
 import type { TileRect } from './tiles';
 import type { Walker } from './wander';
 
@@ -72,13 +72,15 @@ function convexHull(points: ScreenPt[]): ScreenPt[] {
 }
 
 /**
- * The storey whose block (TOWER_RECT from storeyBase(i) to + STOREY_H; the top one up to towerHeight) contains `s`,
+ * The storey whose block (TOWER_RECT moved by its stagger, from storeyBase(i) to + STOREY_H; the top one up to
+ * towerHeight) contains `s`,
  * highest first; null if none.
  */
 export function hitStorey(count: number, cam: Cam, view: View, s: ScreenPt): number | null {
   for (let i = count - 1; i >= 0; i--) {
     const top = i === count - 1 ? towerHeight(count) : storeyBase(i) + STOREY_H;
-    if (inBlock(TOWER_RECT, storeyBase(i), top, cam, view, s)) return i;
+    const o = storeyOffset(i);
+    if (inBlock({ ...TOWER_RECT, x: TOWER_RECT.x + o.x, y: TOWER_RECT.y + o.y }, storeyBase(i), top, cam, view, s)) return i;
   }
   return null;
 }

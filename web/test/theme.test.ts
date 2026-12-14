@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LOBBY_THEME, themeFor, type FloorTheme } from '../src/office/theme';
+import { LOBBY_THEME, themeFor, type FloorTheme, DIVISION_THEME } from '../src/office/theme';
 
 const dept = (label: string, division = '', color = '#3366ff') =>
   ({ kind: 'department' as const, division, label, color });
@@ -46,5 +46,34 @@ describe('themeFor', () => {
       const colours = [t.wall, t.floorWork, t.floorBreak, t.corridor, t.rug, t.rugBorder, t.accent, t.accent2, ...t.art];
       for (const c of colours) expect(c).toMatch(/^#[0-9a-f]{6}$/);
     }
+  });
+});
+
+describe('themes by division (floors redesign 2)', () => {
+  const dept = (division: string, label: string) => themeFor({ kind: 'department', division, label, color: '#000000' });
+  it('Game Development and Paid Media take their own themes, not the word-matched ones', () => {
+    expect(dept('game-development', 'Game Development').name).toBe('gamedev');
+    expect(dept('paid-media', 'Paid Media').name).toBe('paidmedia');
+  });
+  it('every board division takes its theme by its slug', () => {
+    expect(Object.entries(DIVISION_THEME)).toEqual([
+      ['academic', 'academic'], ['design', 'design'], ['engineering', 'engineering'], ['finance', 'finance'],
+      ['game-development', 'gamedev'], ['healthcare', 'healthcare'], ['marketing', 'marketing'],
+      ['paid-media', 'paidmedia'], ['support', 'support'],
+    ]);
+    for (const [division, name] of Object.entries(DIVISION_THEME)) expect(dept(division, 'Anything').name).toBe(name);
+  });
+  it('a division without a board still takes its word-matched theme', () => {
+    expect(dept('product', 'Product').name).toBe('product');
+  });
+  it.each([
+    ['academic', ['#2f4a3c', '#7a5a3a', '#6e5034', '#5f442b', '#6a2a2a', '#c9a24a', '#c9a24a', '#7a2f2f'], ['#c9a24a', '#7a2f2f', '#5b8db8', '#e8c39a']],
+    ['game-development', ['#2a1f4a', '#40395e', '#352f52', '#2b2646', '#1f1a38', '#a855f7', '#22d3ee', '#f0409a'], ['#22d3ee', '#f0409a', '#a855f7', '#facc15']],
+    ['healthcare', ['#bfd8d2', '#d9dfe0', '#c8d4d6', '#a9c4c4', '#3f8f8a', '#e6f2ef', '#2a9d8f', '#e76f6f'], ['#2a9d8f', '#e76f6f', '#e9c46a', '#a8dadc']],
+    ['paid-media', ['#30343f', '#6b5a48', '#5f4f3f', '#514335', '#23262f', '#f5b63a', '#f5b63a', '#e5533d'], ['#f5b63a', '#e5533d', '#67e8f9', '#a3e635']],
+  ])('the %s theme has the board colours', (division, swatches, art) => {
+    const t = dept(division, 'x');
+    expect([t.wall, t.floorWork, t.floorBreak, t.corridor, t.rug, t.rugBorder, t.accent, t.accent2]).toEqual(swatches);
+    expect(t.art).toEqual(art);
   });
 });

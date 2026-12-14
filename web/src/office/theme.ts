@@ -65,6 +65,39 @@ const THEMES: Array<{ match: RegExp; theme: FloorTheme }> = [
     art: ['#e8836b', '#2a9d8f', '#e9c46a', '#a8dadc'], feature: 'shelf' } },
 ];
 
+/** The themes of the boards' new departments (floors redesign 2): chosen by division only, never by words. */
+const BOARD_THEMES: Record<string, FloorTheme> = {
+  academic: {
+    name: 'academic', wall: '#2f4a3c', floorWork: '#7a5a3a', floorBreak: '#6e5034', corridor: '#5f442b',
+    rug: '#6a2a2a', rugBorder: '#c9a24a', accent: '#c9a24a', accent2: '#7a2f2f',
+    art: ['#c9a24a', '#7a2f2f', '#5b8db8', '#e8c39a'], feature: 'shelf' },
+  gamedev: {
+    name: 'gamedev', wall: '#2a1f4a', floorWork: '#40395e', floorBreak: '#352f52', corridor: '#2b2646',
+    rug: '#1f1a38', rugBorder: '#a855f7', accent: '#22d3ee', accent2: '#f0409a',
+    art: ['#22d3ee', '#f0409a', '#a855f7', '#facc15'], feature: 'server' },
+  healthcare: {
+    name: 'healthcare', wall: '#bfd8d2', floorWork: '#d9dfe0', floorBreak: '#c8d4d6', corridor: '#a9c4c4',
+    rug: '#3f8f8a', rugBorder: '#e6f2ef', accent: '#2a9d8f', accent2: '#e76f6f',
+    art: ['#2a9d8f', '#e76f6f', '#e9c46a', '#a8dadc'], feature: 'board' },
+  paidmedia: {
+    name: 'paidmedia', wall: '#30343f', floorWork: '#6b5a48', floorBreak: '#5f4f3f', corridor: '#514335',
+    rug: '#23262f', rugBorder: '#f5b63a', accent: '#f5b63a', accent2: '#e5533d',
+    art: ['#f5b63a', '#e5533d', '#67e8f9', '#a3e635'], feature: 'board' },
+};
+
+/** The theme each board division takes, by its slug, before any word matching. */
+export const DIVISION_THEME: Readonly<Record<string, string>> = {
+  academic: 'academic', design: 'design', engineering: 'engineering', finance: 'finance',
+  'game-development': 'gamedev', healthcare: 'healthcare', marketing: 'marketing', 'paid-media': 'paidmedia',
+  support: 'support',
+};
+
+/** Every named theme. */
+const BY_NAME: Record<string, FloorTheme> = {
+  ...Object.fromEntries(THEMES.map((t) => [t.theme.name, t.theme])),
+  ...BOARD_THEMES,
+};
+
 export const LOBBY_THEME: FloorTheme = {
   name: 'lobby', wall: '#8a6a4e', floorWork: '#7d5f3e', floorBreak: '#725636', corridor: '#63492d',
   rug: '#5e2f26', rugBorder: '#b08d3e', accent: '#b08d3e', accent2: '#3e6484',
@@ -78,11 +111,13 @@ function mixHex(base: string, colour: string, amount: number): string {
 }
 
 /**
- * A floor's interior theme: matched by department name when one fits, else built from the
+ * A floor's interior theme: its division's board theme when it has one, else matched by department name when one fits, else built from the
  * department's own colour so every floor still looks designed. The lobby is warm and neutral.
  */
 export function themeFor(floor: Pick<FloorMap, 'kind' | 'division' | 'label' | 'color'>): FloorTheme {
   if (floor.kind === 'lobby') return LOBBY_THEME;
+  const named = floor.division !== null ? DIVISION_THEME[floor.division] : undefined;
+  if (named && BY_NAME[named]) return BY_NAME[named];
   const key = `${floor.division ?? ''} ${floor.label}`.toLowerCase();
   const hit = THEMES.find((t) => t.match.test(key));
   if (hit) return hit.theme;

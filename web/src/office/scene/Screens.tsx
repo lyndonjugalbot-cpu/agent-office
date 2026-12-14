@@ -30,7 +30,7 @@ export function Screens({ screens, visuals }: {
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <group>
-      {screens.map((s) => <Panel key={s.agentId} at={s} geometry={geometry} visual={visuals.get(s.agentId)} />)}
+      {screens.map((s) => <Panel key={s.key} at={s} geometry={geometry} visual={visuals.get(s.agentId)} />)}
     </group>
   );
 }

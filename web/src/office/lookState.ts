@@ -1,17 +1,17 @@
 export type LookKind = 'tower' | 'windows' | 'base' | 'props' | 'lamps' | 'trees' | 'cars';
 export type Settle = 'loading' | 'loaded' | 'failed';
-/** `shown` and `bands` hold each storey's drawn alpha and band glow, as the tower last drew them. */
-export interface LookState { settled: Record<LookKind, Settle>; bloom: boolean; storeys: number; bands: number[]; shown: number[] }
+/** `shown` and `trims` hold each storey's drawn alpha and trim glow (1 at rest, HOVER_TRIM while hovered), as the tower last drew them. */
+export interface LookState { settled: Record<LookKind, Settle>; bloom: boolean; storeys: number; trims: number[]; shown: number[] }
 
 export const newLookState = (): LookState => ({
   settled: {
     tower: 'loading', windows: 'loading', base: 'loading', props: 'loading', lamps: 'loading', trees: 'loading', cars: 'loading',
   },
-  bloom: true, storeys: 0, bands: [], shown: [],
+  bloom: true, storeys: 0, trims: [], shown: [],
 });
 
 export interface LookReading {
-  loaded: boolean; fallback: boolean; bloom: boolean; storeys: number; bands: number[]; shown: number[];
+  loaded: boolean; fallback: boolean; bloom: boolean; storeys: number; trims: number[]; shown: number[];
   settled: Record<LookKind, Settle>;
 }
 
@@ -19,7 +19,7 @@ export interface LookReading {
 export function lookReading(s: LookState): LookReading {
   const v = Object.values(s.settled);
   return {
-    loaded: !v.includes('loading'), fallback: v.includes('failed'), bloom: s.bloom, storeys: s.storeys, bands: s.bands,
+    loaded: !v.includes('loading'), fallback: v.includes('failed'), bloom: s.bloom, storeys: s.storeys, trims: s.trims,
     shown: s.shown, settled: { ...s.settled },
   };
 }

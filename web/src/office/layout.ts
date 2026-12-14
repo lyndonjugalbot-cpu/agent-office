@@ -1,11 +1,12 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
-import { coveredTiles, DEPARTMENT_PLAN, LOBBY_PLAN, type FloorPlan, type SpotKind, type StationPlan } from './floorPlan';
+import { coveredTiles, LOBBY_PLAN, type FloorPlan, type SpotKind, type StationPlan } from './floorPlan';
 import type { Facing } from './iso';
+import { planFor } from './plans';
 import { FLOOR_D, FLOOR_W, type Pt, type TileKind, type TileRect } from './tiles';
 
 export type { SpotKind } from './floorPlan';
 /** An occupied desk: where its agent walks to (chair), sits (seat) and faces. */
-export interface DeskMap { agentId: number; deskIndex: number; desk: TileRect; chair: Pt; seat: { x: number; y: number }; facing: 'up' | 'down' }
+export interface DeskMap { agentId: number; deskIndex: number; desk: TileRect; chair: Pt; seat: { x: number; y: number }; facing: Facing }
 /** One of a department floor's twelve desks, owned or not. */
 export interface Station extends StationPlan { agentId: number | null }
 /** Anything with a tile grid (a `FloorMap`). */
@@ -111,20 +112,54 @@ function lobbyFloor(): FloorMap {
 
 function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   const f = floorShell(base);
-  placePlan(f, DEPARTMENT_PLAN);
+  const plan = planFor(base.division);
+  placePlan(f, plan);
   const division = base.division;
-  f.stations = DEPARTMENT_PLAN.stations.map((s, i) => ({ ...s, agentId: agentIds[i] ?? null }));
+  f.stations = plan.stations.map((s, i) => ({ ...s, agentId: agentIds[i] ?? null }));
   f.stations.forEach((s) => { fillRect(f, s.desk, 'desk'); setTile(f, s.chair, 'chair'); });
-  f.spots = DEPARTMENT_PLAN.spots.map((s) => ({ ...s, division, besideAgentId: null }));
+  f.spots = plan.spots.map((s) => ({ ...s, division, besideAgentId: null }));
   f.desks = f.stations.flatMap((s, deskIndex): DeskMap[] => s.agentId === null ? [] : [{
     agentId: s.agentId, deskIndex, desk: s.desk, chair: s.chair, seat: s.seat, facing: s.facing,
   }]);
-  f.desks.forEach((d) => f.spots.push({
-    id: `beside:${d.agentId}`, kind: 'beside', at: { x: d.chair.x + 1, y: d.chair.y }, division,
-    // Drawn near the far edge of its tile, clear of the agent seated at the desk's middle.
-    besideAgentId: d.agentId, facing: 'left', sit: false, seat: { x: d.seat.x + 0.9, y: d.chair.y + 0.5 },
-  }));
+  // A visitor's drawn point, a tile's width from the owner's seat (clamped inside its own tile), so it stays clear of
+  // the owner and of the next seat along the desk row.
+  const within = (v: number, tile: number): number => Math.min(tile + 0.9, Math.max(tile + 0.1, v));
+  const drawnAt = (d: DeskMap, at: Pt): { x: number; y: number } => {
+    const dx = at.x - d.chair.x, dy = at.y - d.chair.y;
+    return dx !== 0
+      ? { x: within(d.seat.x + Math.sign(dx), at.x), y: d.chair.y + 0.5 }
+      : { x: d.chair.x + 0.5, y: within(d.seat.y + Math.sign(dy), at.y) };
+  };
+  f.desks.forEach((d) => {
+    // The first free side whose drawn point keeps clear of every other seat (a ring's corner puts one side close to
+    // the next trader), else the first free side as before.
+    const sides = besideTiles(f, d);
+    const clear = (at: Pt): boolean => f.stations.every((s) => s.chair === d.chair
+      || Math.hypot(drawnAt(d, at).x - s.seat.x, drawnAt(d, at).y - s.seat.y) >= BESIDE_CLEARANCE);
+    const at = sides.find(clear) ?? sides[0];
+    if (!at) return;
+    const dx = at.x - d.chair.x, dy = at.y - d.chair.y;
+    const facing: Facing = dx > 0 ? 'left' : dx < 0 ? 'right' : dy > 0 ? 'up' : 'down';
+    f.spots.push({ id: `beside:${d.agentId}`, kind: 'beside', at, division, besideAgentId: d.agentId, facing, sit: false, seat: drawnAt(d, at) });
+  });
   return f;
+}
+
+/**
+ * Where a colleague stands to visit a desk: the first free floor tile of the chair's two neighbours across its facing
+ * (up and down desks: east, then west; sideways desks: south, then north), or null if neither is.
+ */
+export function besideTile(f: Grid, s: { chair: Pt; facing: Facing }): Pt | null {
+  return besideTiles(f, s)[0] ?? null;
+}
+
+/** How far a visitor's drawn point keeps from any other seat. */
+export const BESIDE_CLEARANCE = 0.8;
+
+/** Both of the chair's neighbours across its facing that are free floor, in besideTile's order. */
+export function besideTiles(f: Grid, s: { chair: Pt; facing: Facing }): Pt[] {
+  const across = s.facing === 'up' || s.facing === 'down' ? [{ x: 1, y: 0 }, { x: -1, y: 0 }] : [{ x: 0, y: 1 }, { x: 0, y: -1 }];
+  return across.map((d) => ({ x: s.chair.x + d.x, y: s.chair.y + d.y })).filter((p) => tileAt(f, p) === 'floor');
 }
 
 /**

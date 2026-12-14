@@ -900,11 +900,15 @@ const storeyOf = (page: Page, floor: string): Promise<number> =>
     floor,
   );
 
-/** One storey's band glow, right now. */
-const bandOf = async (page: Page, storey: number): Promise<number> => (await look(page)).bands[storey];
+/** A floor sign's state marker: its background colour and its animation, right now. */
+const markerOf = async (page: Page, floor: string): Promise<{ colour: string; animation: string }> =>
+  page.getByTestId(`floor-sign-${floor}`).locator('[data-marker]').evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { colour: s.backgroundColor, animation: s.animationName };
+  });
 
 /** Hires a designer into an empty Design floor, gives them a task that waits for approval, and returns what the test needs. */
-async function waitingFloor(page: Page): Promise<{ storey: number; approve: () => Promise<void> }> {
+async function waitingFloor(page: Page): Promise<{ floor: string; approve: () => Promise<void> }> {
   await setup(page);
   await officeReady(page);
   await clearDivision(page, 'design');
@@ -914,9 +918,7 @@ async function waitingFloor(page: Page): Promise<{ storey: number; approve: () =
   await expect(sign).toHaveAttribute('data-windows', 'idle');
   const taskId = await giveTask(page, id, 'Write notes E2E-INSTALL');
   await expect(sign).toHaveAttribute('data-windows', 'waiting');
-  const storey = await storeyOf(page, floor);
-  expect(storey).toBeGreaterThanOrEqual(0);
-  return { storey, approve: () => approveTask(page, taskId) };
+  return { floor, approve: () => approveTask(page, taskId) };
 }
 
 test.describe('the office look', () => {
@@ -987,24 +989,15 @@ test.describe('the office look', () => {
   test.describe('with motion', () => {
     test.use({ reducedMotion: 'no-preference' });
 
-    test('a waiting floor band pulses', async ({ page }) => {
-      const { storey, approve } = await waitingFloor(page);
-      try {
-        // The pointer stays off the tower (hover raises a band by half), so every reading is within the pulse range.
-        await page.mouse.move(2, 2);
-        await expect(async () => {
-          const a = await bandOf(page, storey);
-          await page.waitForTimeout(500);
-          const b = await bandOf(page, storey);
-          for (const v of [a, b]) {
-            expect(v).toBeGreaterThanOrEqual(1.0);
-            expect(v).toBeLessThanOrEqual(2.2 * 1.5);
-          }
-          expect(a).not.toBeCloseTo(b, 3);
-        }).toPass({ timeout: 10_000 });
-      } finally {
-        await approve();
-      }
+    test("a waiting floor's sign marker turns amber and pulses, then returns to the department colour", async ({ page }) => {
+      const { floor, approve } = await waitingFloor(page);
+      const sign = page.getByTestId(`floor-sign-${floor}`);
+      await expect.poll(async () => (await markerOf(page, floor)).colour).toBe('rgb(245, 158, 11)');
+      expect((await markerOf(page, floor)).animation).toBe('sign-pulse');
+      await approve();
+      await expect(sign).not.toHaveAttribute('data-windows', 'waiting');
+      await expect.poll(async () => (await markerOf(page, floor)).animation).toBe('none');
+      await expect.poll(async () => (await markerOf(page, floor)).colour).not.toBe('rgb(245, 158, 11)');
     });
 
     test('entering a floor fades the street and the other storeys away', async ({ page }) => {
@@ -1044,14 +1037,12 @@ test.describe('the office look', () => {
     });
   });
 
-  test('under Reduce Motion a waiting band holds at 1.6', async ({ page }) => {
-    const { storey, approve } = await waitingFloor(page);
+  test("under Reduce Motion a waiting floor's marker is amber and still", async ({ page }) => {
+    const { floor, approve } = await waitingFloor(page);
     try {
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.mouse.move(2, 2);
-      await expect.poll(() => bandOf(page, storey)).toBeCloseTo(1.6, 5);
-      await page.waitForTimeout(1000);
-      expect(await bandOf(page, storey)).toBeCloseTo(1.6, 5);
+      await expect.poll(async () => (await markerOf(page, floor)).colour).toBe('rgb(245, 158, 11)');
+      expect((await markerOf(page, floor)).animation).toBe('none');
     } finally {
       await approve();
     }
