@@ -1,7 +1,7 @@
 """
 Builds the Garden stack tower modules (spec 2026-12-14) and writes them to the output directory:
 
-- storey.glb: one storey: graphite walls set in from the outline, a ribbon of glass bays, the plain east name panel,
+- storey.glb: one storey: warm slate walls set in from the outline, a ribbon of glass bays, the plain east name panel,
   and on top the cream-edged slab at the full outline with its planter trough and hanging plants;
 - lobby.glb: the ground floor: glass set back under the slab on cream pillars, the doors, planters and a bench;
 - roof.glb: what stands on the top storey's slab: the helipad and helicopter, the bolt sign, a lawn, a planter and
@@ -43,7 +43,7 @@ PLANTER_H = 0.5
 
 
 def wall():
-    return material("wall", "#2b2c45", roughness=0.85)
+    return material("wall", "#6a6584", roughness=0.85)  # warm slate, lit by the sunset
 
 
 def trim():
@@ -51,11 +51,11 @@ def trim():
 
 
 def slab_top():
-    return material("slab_top", "#494b64", roughness=0.9)
+    return material("slab_top", "#9a95a8", roughness=0.9)
 
 
 def trough():
-    return material("trough", "#3a3b52", roughness=0.9)
+    return material("trough", "#7a7590", roughness=0.9)
 
 
 def glass():
