@@ -272,3 +272,44 @@ describe('the interior prop kit', () => {
     expect(names).not.toContain('screen');
   });
 });
+
+describe('Island 5 models (spec 2026-12-14, section 8)', () => {
+  const ISLETS = ['islet-1.glb', 'islet-2.glb', 'islet-3.glb', 'islet-4.glb'];
+  it('the underside stays within 6,000 triangles, hangs under the outline and falls about 21 tiles', () => {
+    const json = readGlb(LOOK('island-under.glb'));
+    expect(triangles(json)).toBeLessThanOrEqual(6000);
+    const b = boundsOf(json);
+    expect(b.max[1]).toBeLessThanOrEqual(0); // its top is just under the painted ground
+    expect(b.min[1]).toBeLessThan(-20);
+    expect(b.min[1]).toBeGreaterThan(-27);
+    expect(b.min[0]).toBeGreaterThan(-16.5); expect(b.max[0]).toBeLessThan(37.5); // the outline's x span (and the strands)
+    expect(materialNames(json)).toEqual(['island_vc']);
+  });
+  it.each(ISLETS)('%s stays within 2,500 triangles, with its grass top at 0', (f) => {
+    const json = readGlb(LOOK(f));
+    expect(triangles(json)).toBeLessThanOrEqual(2500);
+    expect(boundsOf(json).max[1]).toBeCloseTo(0, 3);
+    expect(materialNames(json)).toEqual(['island_vc']); // one material, the colours per vertex: one draw
+  });
+  it.each(['lighthouse.glb', 'sailboat.glb'])('%s stays within 1,500 triangles', (f) => {
+    expect(triangles(readGlb(LOOK(f)))).toBeLessThanOrEqual(1500);
+  });
+  it('the lighthouse is about 4 tall with a glowing lamp room', () => {
+    const json = readGlb(LOOK('lighthouse.glb'));
+    expect(boundsOf(json).max[1]).toBeGreaterThan(3.6);
+    expect(boundsOf(json).max[1]).toBeLessThan(4.3);
+    expect(materialNames(json)).toContain('glow_warm');
+  });
+  it.each(['island-under.glb', ...ISLETS, 'lighthouse.glb', 'sailboat.glb'])('%s has every transform applied', (f) => {
+    for (const n of readGlb(LOOK(f)).nodes ?? []) {
+      expect(n.translation ?? [0, 0, 0], n.name).toEqual([0, 0, 0]);
+      expect(n.scale ?? [1, 1, 1], n.name).toEqual([1, 1, 1]);
+    }
+  });
+  it('the rock and islets carry their colours per vertex (one white material would draw them white without)', () => {
+    for (const f of ['island-under.glb', 'islet-1.glb', 'islet-2.glb', 'islet-3.glb', 'islet-4.glb']) {
+      const json = readGlb(LOOK(f)) as { meshes: { primitives: { attributes: Record<string, number> }[] }[] };
+      for (const m of json.meshes) for (const p of m.primitives) expect(Object.keys(p.attributes), f).toContain('COLOR_0');
+    }
+  });
+});

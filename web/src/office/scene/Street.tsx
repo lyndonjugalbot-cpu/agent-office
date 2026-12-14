@@ -1,7 +1,7 @@
 /**
- * The street around the tower: grass, roads, pavements and their markings, lamp posts, trees and traffic lights, and
- * the cars and people moving through it. The look draws a Blender-made base under it all, with benches, flower beds,
- * hedges, rocks, bollards and crossings on it and its own lamps. Every position comes from street.ts as a function of the clock; staging and
+ * The street around the tower, on the main island (Island.tsx): roads, pavements and their markings cut to the island,
+ * lamp posts, trees and traffic lights, and the cars and people moving through it. The look adds benches, flower beds,
+ * hedges, rocks, bollards and crossings and its own lamps. Every position comes from street.ts as a function of the clock; staging and
  * the clock are read every frame, without re-rendering. The street fades (and sinks) with the tower's other storeys,
  * as the plot it replaces did. Each kind of model loads, and may fail, on its own: a failure drops only that kind.
  */
@@ -9,7 +9,7 @@ import { useGLTF } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
 import {
-  BoxGeometry, Color, Group, MeshStandardMaterial, Object3D, PlaneGeometry, Vector3,
+  BoxGeometry, Color, ExtrudeGeometry, Group, MeshStandardMaterial, Object3D, PlaneGeometry, ShapeGeometry, Vector3,
   type InstancedMesh, type Material,
 } from 'three';
 import { CHARACTERS, LOOK, STREET_PROPS } from '../art';
@@ -17,11 +17,11 @@ import { FALLBACK_COLOUR } from '../colour';
 import { boxOf, cloneCharacter, useOfficeModels, type CharacterRig, type Model } from '../models';
 import type { LookState } from '../lookState';
 import { prefersReducedMotion } from '../motion';
+import { dashCentres, kerbPolys, roadPolys } from '../islandTop';
 import {
-  carsAt, CROSSROADS, FRONT_ROAD, GROUND, lightAt, lookProps, PAVEMENTS, peopleAt, SIDE_ROAD, streetProps, streetTime,
+  carsAt, FRONT_ROAD, lightAt, lookProps, peopleAt, SIDE_ROAD, streetProps, streetTime,
   type LightState, type LookPropKind, type Mover, type Road, type StreetProp,
 } from '../street';
-import type { TileRect } from '../tiles';
 import type { Staging } from '../transition';
 import { KenneyCars, LookCars } from './Cars';
 import { setOpacity } from './Floor';
@@ -30,9 +30,10 @@ import {
   GRASS_Y, Instanced, ownMaterials, PAVEMENT_H, ROAD_Y, spot, standOn, useBakedLook, usePreparedProp,
   type DrawnRef, type Frame, type FrameRef, type LiveRef, type Spot,
 } from './streetModels';
+import { Archipelago, Clouds, IslandUnder, Waterfalls } from './Archipelago';
+import { Island, shapeOf } from './Island';
 import { KenneyTrees, LookTrees } from './Trees';
 
-const GRASS_COLOUR = '#a9c8a0';
 const ASPHALT_COLOUR = '#5b6370';
 const PAVEMENT_COLOUR = '#d9d6d0';
 const MARKING_COLOUR = '#f4f1e8';
@@ -40,7 +41,7 @@ const MARKING_COLOUR = '#f4f1e8';
 /** The lines on the roads. */
 const MARKING_Y = 0;
 /** Centre-line dashes: 1 tile long with 1-tile gaps, this wide. */
-const DASH = 1, DASH_GAP = 1, DASH_W = 0.15;
+const DASH = 1, DASH_W = 0.15;
 
 /** Heights once scaled (a figure is 0.9 tall, a storey 3). */
 const LAMP_H = 2.2;
@@ -97,64 +98,43 @@ function useSlabs(ref: { current: InstancedMesh | null }, slabs: readonly Slab[]
   }, [ref, slabs]);
 }
 
-const rectSlab = (r: TileRect, y: number, h = 1): Slab => ({ x: r.x + r.w / 2, z: r.y + r.h / 2, w: r.w, d: r.h, h, y });
-
-/** Dash centres along [from, to], with half a gap at each end so no dash touches the crossroads or the edge. */
-function dashes(from: number, to: number): number[] {
-  const out: number[] = [];
-  for (let a = from + DASH_GAP / 2; a + DASH <= to - DASH_GAP / 2 + 1e-9; a += DASH + DASH_GAP) out.push(a + DASH / 2);
-  return out;
-}
-
-/** The side road less the crossroads, which the front road already covers. */
-const SIDE_NORTH: TileRect = { x: SIDE_ROAD.x, y: SIDE_ROAD.y, w: SIDE_ROAD.w, h: CROSSROADS.y - SIDE_ROAD.y };
-const SIDE_SOUTH: TileRect = {
-  x: SIDE_ROAD.x, y: CROSSROADS.y + CROSSROADS.h, w: SIDE_ROAD.w, h: SIDE_ROAD.y + SIDE_ROAD.h - CROSSROADS.y - CROSSROADS.h,
-};
-const ASPHALT: readonly Slab[] = [FRONT_ROAD, SIDE_NORTH, SIDE_SOUTH].map((r) => rectSlab(r, ROAD_Y));
-const KERBS: readonly Slab[] = PAVEMENTS.map((r) => rectSlab(r, GRASS_Y, PAVEMENT_H - GRASS_Y));
+/** The centre-line dashes within each road's span on the island (islandTop.ts). */
 const MARKINGS: readonly Slab[] = (() => {
   const frontZ = FRONT_ROAD.y + FRONT_ROAD.h / 2, sideX = SIDE_ROAD.x + SIDE_ROAD.w / 2;
-  const front = [
-    ...dashes(FRONT_ROAD.x, CROSSROADS.x), ...dashes(CROSSROADS.x + CROSSROADS.w, FRONT_ROAD.x + FRONT_ROAD.w),
-  ].map((x): Slab => ({ x, z: frontZ, w: DASH, d: DASH_W, h: 1, y: MARKING_Y }));
-  const side = [
-    ...dashes(SIDE_ROAD.y, CROSSROADS.y), ...dashes(CROSSROADS.y + CROSSROADS.h, SIDE_ROAD.y + SIDE_ROAD.h),
-  ].map((z): Slab => ({ x: sideX, z, w: DASH_W, d: DASH, h: 1, y: MARKING_Y }));
-  return [...front, ...side];
+  const { front, side } = dashCentres();
+  return [
+    ...front.map((x): Slab => ({ x, z: frontZ, w: DASH, d: DASH_W, h: 1, y: MARKING_Y })),
+    ...side.map((z): Slab => ({ x: sideX, z, w: DASH_W, d: DASH, h: 1, y: MARKING_Y })),
+  ];
 })();
 
 /**
- * Grass, asphalt, pavements and centre lines: two shared geometries, one material each. Without `grass` the base's own
- * top stands in for the grass.
+ * Asphalt, pavements and centre lines, cut to the island: the roads and pavements are shapes, the dashes instanced
+ * planes, one material each. The island's own top is the grass, the beach and the sea.
  */
-function Ground({ grass }: { grass: boolean }): JSX.Element {
-  const plane = useMemo(() => new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), []);
-  const box = useMemo(() => new BoxGeometry(1, 1, 1).translate(0, 0.5, 0), []);
+function Ground(): JSX.Element {
+  const geo = useMemo(() => ({
+    plane: new PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    roads: new ShapeGeometry(roadPolys().map(shapeOf)).rotateX(-Math.PI / 2),
+    kerbs: new ExtrudeGeometry(kerbPolys().map(shapeOf), { depth: PAVEMENT_H - GRASS_Y, bevelEnabled: false })
+      .rotateX(-Math.PI / 2),
+  }), []);
   const mats = useMemo(() => ({
-    grass: new MeshStandardMaterial({ color: GRASS_COLOUR }),
     asphalt: new MeshStandardMaterial({ color: ASPHALT_COLOUR }),
     pavement: new MeshStandardMaterial({ color: PAVEMENT_COLOUR }),
     marking: new MeshStandardMaterial({ color: MARKING_COLOUR }),
   }), []);
   useEffect(() => () => {
-    plane.dispose();
-    box.dispose();
+    Object.values(geo).forEach((g) => g.dispose());
     Object.values(mats).forEach((m) => m.dispose());
-  }, [plane, box, mats]);
-  const roads = useRef<InstancedMesh>(null);
-  const kerbs = useRef<InstancedMesh>(null);
+  }, [geo, mats]);
   const lines = useRef<InstancedMesh>(null);
-  useSlabs(roads, ASPHALT);
-  useSlabs(kerbs, KERBS);
   useSlabs(lines, MARKINGS);
-  const g = rectSlab(GROUND, GRASS_Y);
   return (
     <>
-      {grass && <mesh geometry={plane} material={mats.grass} position={[g.x, g.y, g.z]} scale={[g.w, 1, g.d]} receiveShadow />}
-      <instancedMesh ref={roads} args={[plane, mats.asphalt, ASPHALT.length]} receiveShadow />
-      <instancedMesh ref={kerbs} args={[box, mats.pavement, KERBS.length]} receiveShadow />
-      <instancedMesh ref={lines} args={[plane, mats.marking, MARKINGS.length]} receiveShadow />
+      <mesh geometry={geo.roads} material={mats.asphalt} position-y={ROAD_Y} receiveShadow />
+      <mesh geometry={geo.kerbs} material={mats.pavement} position-y={GRASS_Y} receiveShadow />
+      <instancedMesh ref={lines} args={[geo.plane, mats.marking, MARKINGS.length]} receiveShadow />
     </>
   );
 }
@@ -178,14 +158,6 @@ function LampModel({ path }: { path: string }): JSX.Element {
 // ---------------------------------------------------------------------------------------------------------------------
 // The look: the Blender base and props. Their models are in tiles, origin at the centre of the footprint on the ground,
 // front toward +z (heading 0), so they are placed as they are, without the kit models' scaling.
-
-/** The base stands with its top at the grass, under the roads and their markings (its own top is the grass). */
-function Base(): JSX.Element {
-  const model = useGLTF(LOOK.base) as unknown as Model;
-  // The ground under the roads receives shadows but casts none: a 70 x 70 caster just under the road layers risks acne.
-  const base = useBakedLook(model, false);
-  return <group position-y={GRASS_Y}>{base.meshes.map((m) => <primitive key={m.uuid} object={m} />)}</group>;
-}
 
 /** The look's prop kinds: the model's file stem, and the height its spots stand at. */
 const LOOK_FILES: Record<LookPropKind, string> = {
@@ -373,14 +345,15 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   const drawn = useRef<DrawnRef['current']>({ wind: null, wheels: [] });
   const standInTrees = useRef(0);
   const shown = useRef(1);
-  // The base's top is the grass once it has loaded; the look's lamps, trees and cars give way to today's if they fail.
-  const [baseLoaded, setBaseLoaded] = useState(false);
+  // The look's lamps, trees and cars give way to today's if they fail.
   const [lampsFailed, setLampsFailed] = useState(false);
   const [treesFailed, setTreesFailed] = useState(false);
   const [carsFailed, setCarsFailed] = useState(false);
+  // The island's Blender rock replaces the plain slab under it once it has loaded.
+  const [underLoaded, setUnderLoaded] = useState(false);
   const onBase = useCallback((outcome: Outcome) => {
     lookRef.current.settled.base = outcome;
-    setBaseLoaded(outcome === 'loaded');
+    setUnderLoaded(outcome === 'loaded');
   }, [lookRef]);
   const onProps = useCallback((outcome: Outcome) => { lookRef.current.settled.props = outcome; }, [lookRef]);
   const onLamps = useCallback((outcome: Outcome) => {
@@ -438,8 +411,12 @@ export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
   return (
     <group ref={root} visible={false}>
       <group ref={statics}>
-        <Ground grass={!baseLoaded} />
-        <Kind name="base" warning="The street's base failed to load; the plain grass stands in:" onSettle={onBase}><Base /></Kind>
+        <Island slab={!underLoaded} />
+        <Kind name="base" warning="The island's rock failed to load; a plain slab stands in:" onSettle={onBase}><IslandUnder /></Kind>
+        <Ground />
+        <Kind name="islets" warning="The islets, lighthouse and boats failed to load and are left out:"><Archipelago frame={frame} /></Kind>
+        <Waterfalls frame={frame} />
+        <Clouds frame={frame} />
         <Kind name="props" warning="The street's benches, beds, bollards and crossings failed to load and are left out:" onSettle={onProps}>
           <LookProps />
         </Kind>

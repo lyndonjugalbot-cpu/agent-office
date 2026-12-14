@@ -8,7 +8,8 @@ import { WALL_HIGH } from './iso';
 import { emptyFloor, type FloorMap } from './layout';
 import { prefersReducedMotion } from './motion';
 import { FLOOR_D, FLOOR_W } from './tiles';
-import { GROUND, STREET_FRAME } from './street';
+import { ISLAND, ISLAND_BOUNDS } from './island';
+import { STREET_FRAME } from './street';
 import { STAGGER_SPAN, TOWER_RECT, towerHeight } from './tower';
 import { landTurn, MOVE_MS, pressTurn, stagingAt, type Move, type Staging, type TurnQueue } from './transition';
 
@@ -18,7 +19,7 @@ const TOWER_SPAN = {
   x: TOWER_RECT.x - STAGGER_SPAN.x, y: TOWER_RECT.y - STAGGER_SPAN.y,
   w: TOWER_RECT.w + 2 * STAGGER_SPAN.x, h: TOWER_RECT.h + 2 * STAGGER_SPAN.y,
 };
-const towerSize = (count: number): MapSize => ({ ...GROUND, top: towerHeight(count), tower: TOWER_SPAN });
+const towerSize = (count: number): MapSize => ({ ...ISLAND_BOUNDS, land: ISLAND, top: towerHeight(count), tower: TOWER_SPAN });
 const FLOOR_SIZE: MapSize = { w: FLOOR_W, h: FLOOR_D, top: WALL_HIGH };
 
 export const floorIndexOf = (floors: readonly FloorMap[], agentId: number): number =>
