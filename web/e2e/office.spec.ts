@@ -914,7 +914,7 @@ const storeyOf = (page: Page, floor: string): Promise<number> =>
   );
 
 /** One storey's band glow, right now. */
-const bandOf = async (page: Page, storey: number): Promise<number> => (await look(page)).bands[storey];
+const bandOf = async (page: Page, storey: number): Promise<number> => (await look(page)).trims[storey];
 
 /** Hires a designer into an empty Design floor, gives them a task that waits for approval, and returns what the test needs. */
 async function waitingFloor(page: Page): Promise<{ storey: number; approve: () => Promise<void> }> {

@@ -2,6 +2,7 @@ import type { Task } from '@agent-office/shared';
 import type { SeenAlerts } from '../state/seen';
 import { project, type WorldPt } from './iso';
 import { FLOOR_D, FLOOR_W, type TileRect } from './tiles';
+import type { Staging } from './transition';
 import { agentVisual } from './visual';
 
 export const STOREY_H = 3, ROOF_H = 0.4, BAND_H = 0.4;
@@ -26,6 +27,16 @@ export function storeyOffset(i: number): { x: number; y: number } {
   if (i === 0) return { x: 0, y: 0 };
   const s = i % 2 === 1 ? 1 : -1;
   return { x: s * STAGGER_SPAN.x, y: -s * STAGGER_SPAN.y };
+}
+
+/** The lobby's glass stands this far in under the first storey, on its south and east faces. */
+export const LOBBY_SETBACK = 1.5;
+
+/** Where a storey stands this frame: at its stagger, except the storey being entered or left, which eases into line as it fades. */
+export function storeyPlace(index: number, target: number | null, s: Staging): { x: number; y: number } {
+  const o = storeyOffset(index);
+  const k = index === target ? s.target : 1;
+  return { x: o.x * k, y: o.y * k };
 }
 
 /** Where a storey's name is set: its east wall's name panel, 1.5 up, moved with the storey. */

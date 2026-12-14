@@ -2,10 +2,11 @@
  * The outside of the building: a storey per floor and a roof. The ground it stands on is the street (Street.tsx).
  * Staging (drop, lift, opacities) and the hovered storey are read every frame, without re-rendering.
  *
- * The look (LookTower) is built from the Blender modules: the lobby, then a storey per department, then the roof, with a
- * lit-office picture behind each south and east bay and a glowing band in the department's colour (amber or red while
- * the floor waits or alerts). While the modules load, and if they fail, today's drawing (PlainTower) stands in: a
- * closed block per storey with its colour band and lit windows, and a flat roof.
+ * The look (LookTower) is the Garden stack (spec 2026-12-14), built from the Blender modules: the lobby, then a storey
+ * per department, then the roof. Each storey stands at its stagger, with a lit-office picture behind each south and
+ * east bay; its slab's cream trim glows while hovered. The floor's state shows in its windows and in its sign's marker
+ * (Labels.tsx). While the modules load, and if they fail, a plain drawing (PlainTower) stands in: a graphite block per
+ * storey under a cream slab, at the same stagger, with lit windows, and a flat roof.
  */
 import { useGLTF, useTexture } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
@@ -16,24 +17,27 @@ import {
 } from 'three';
 import { LOOK, LOOK_PARTS } from '../art';
 import { ease } from '../camera';
-import { FALLBACK_COLOUR, normaliseColour } from '../colour';
 import type { FloorMap } from '../layout';
 import type { LookState } from '../lookState';
 import { prefersReducedMotion } from '../motion';
 import {
-  BAND_H, BAND_HOVER, bandColour, bandGlow, BAY, bayPicture, EDGE_H, EDGE_T, ROOF_H, STOREY_H, storeyBase, TOWER_RECT,
-  towerBays, towerWindows, WINDOW_COLOURS, WINDOW_H, WINDOW_SILL, WINDOW_W, windowLook,
+  BAY, bayPicture, LOBBY_SETBACK, ROOF_H, SLAB_H, STOREY_H, storeyBase, storeyPlace, TOWER_RECT, towerBays, towerWindows,
+  WALL_INSET, WINDOW_COLOURS, WINDOW_H, WINDOW_SILL, WINDOW_W, windowLook,
   type Bay, type Picture, type TowerWindow, type WindowState,
 } from '../tower';
 import type { Staging } from '../transition';
-import { pristineClone, setOpacity, WALL_COLOUR } from './Floor';
+import { pristineClone, setOpacity } from './Floor';
 import { Kind, type Outcome } from './Kind';
 import { mix } from './parts';
 
 export const WINDOW_FADE_MS = 300;
 const HOVER_LIGHTEN = 0.35;
-/** How far the band and the windows stand out from the storey's faces. */
+/** How far the windows stand out from the storey's faces. */
 const PROUD = 0.01;
+/** Garden stack colours (spec 2026-12-14): graphite walls, the slab's top, its cream trim. */
+const GRAPHITE = '#2b2c45', SLAB_TOP = '#494b64', TRIM = '#eadfc8';
+/** The slab trim's glow: faint at rest, brighter while its storey is hovered. */
+export const TRIM_REST = 0.15, HOVER_TRIM = 1.5;
 
 const R = TOWER_RECT;
 const CX = R.x + R.w / 2, CZ = R.y + R.h / 2;
@@ -49,9 +53,9 @@ interface Shared {
 /** Storeys above the target rise by the staged `lift`. */
 const raised = (index: number, target: number | null, s: Staging): number => (target !== null && index > target ? s.lift : 0);
 
-/** Puts a storey's (or the roof's) group at height `y` and fades it to `alpha`; hidden at 0. */
-function stage(g: Group, y: number, alpha: number, shown: { current: number }): void {
-  g.position.y = y;
+/** Puts a storey's (or the roof's) group at `place` and height `y`, and fades it to `alpha`; hidden at 0. */
+function stage(g: Group, place: { x: number; y: number }, y: number, alpha: number, shown: { current: number }): void {
+  g.position.set(place.x, y, place.y);
   g.visible = alpha > 0;
   if (alpha > 0 && alpha !== shown.current) {
     setOpacity(g, alpha);
@@ -65,7 +69,7 @@ function stage(g: Group, y: number, alpha: number, shown: { current: number }): 
  */
 function stageStorey(g: Group, index: number, target: number | null, s: Staging, shown: { current: number }): number {
   const alpha = index === target ? s.target : s.others;
-  stage(g, storeyBase(index) + raised(index, target, s), alpha, shown);
+  stage(g, storeyPlace(index, target, s), storeyBase(index) + raised(index, target, s), alpha, shown);
   return alpha;
 }
 
@@ -73,8 +77,9 @@ function stageStorey(g: Group, index: number, target: number | null, s: Staging,
 function stageTower(g: Group, roof: Group, count: number, target: number | null, s: Staging, roofShown: { current: number }): void {
   g.visible = s.tower;
   g.position.y = s.drop;
-  // The roof sits on the top storey, so it is above any target and moves and fades with the other storeys.
-  stage(roof, storeyBase(count) + raised(count, target, s), s.others, roofShown);
+  // The roof sits on the top storey, so it is above any target and moves and fades with the other storeys; it stands
+  // where the top storey stands.
+  stage(roof, storeyPlace(count - 1, target, s), storeyBase(count) + raised(count, target, s), s.others, roofShown);
 }
 
 /**
@@ -117,12 +122,12 @@ const PICTURE_TINTS = byState((s) => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Today's drawing: the fallback.
 
-function Storey({ index, colour, state, windows, box, pane, stagingRef, hoveredRef, target, lookRef }: Shared & {
-  index: number; colour: string; state: WindowState; windows: readonly TowerWindow[]; box: BoxGeometry; pane: PlaneGeometry;
+function Storey({ index, state, windows, box, pane, stagingRef, hoveredRef, target, lookRef }: Shared & {
+  index: number; state: WindowState; windows: readonly TowerWindow[]; box: BoxGeometry; pane: PlaneGeometry;
 }): JSX.Element {
   const group = useRef<Group>(null);
-  const band = useRef<MeshStandardMaterial>(null);
-  const bright = useMemo(() => mix(colour, '#ffffff', HOVER_LIGHTEN), [colour]);
+  const slab = useRef<MeshStandardMaterial>(null);
+  const bright = useMemo(() => mix(TRIM, '#ffffff', HOVER_LIGHTEN), []);
   // One material for all of this storey's windows: they always show the same state.
   const glass = useMemo(() => new MeshStandardMaterial({ emissiveIntensity: 1 }), []);
   useEffect(() => () => glass.dispose(), [glass]);
@@ -133,25 +138,28 @@ function Storey({ index, colour, state, windows, box, pane, stagingRef, hoveredR
     const g = group.current;
     if (!g) return;
     lookRef.current.shown[index] = stageStorey(g, index, target, stagingRef.current, shown);
-    band.current?.color.set(hoveredRef.current === index ? bright : colour);
+    const hovered = hoveredRef.current === index;
+    slab.current?.color.set(hovered ? bright : TRIM);
+    lookRef.current.trims[index] = hovered ? HOVER_TRIM : 1;
     const c = follow(fade, state, PANE_COLOURS[state], performance.now());
     glass.color.copy(c);
     glass.emissive.copy(c);
   });
 
   const sill = WINDOW_SILL + WINDOW_H / 2;
+  const inset = index === 0 ? LOBBY_SETBACK : WALL_INSET;
   return (
     <group ref={group}>
-      <mesh geometry={box} position={[CX, 0, CZ]} scale={[R.w, STOREY_H, R.h]} castShadow receiveShadow>
-        <meshStandardMaterial color={WALL_COLOUR} />
+      <mesh geometry={box} position={[CX, 0, CZ]} scale={[R.w - 2 * inset, STOREY_H - SLAB_H, R.h - 2 * inset]} castShadow receiveShadow>
+        <meshStandardMaterial color={GRAPHITE} />
       </mesh>
-      <mesh geometry={box} position={[CX, 0, CZ]} scale={[R.w + 2 * PROUD, BAND_H, R.h + 2 * PROUD]} receiveShadow>
-        <meshStandardMaterial ref={band} color={colour} />
+      <mesh geometry={box} position={[CX, STOREY_H - SLAB_H, CZ]} scale={[R.w, SLAB_H, R.h]} castShadow receiveShadow>
+        <meshStandardMaterial ref={slab} color={TRIM} />
       </mesh>
       {windows.map((w, i) => (
         w.face === 'south'
-          ? <mesh key={i} geometry={pane} material={glass} position={[R.x + w.along, sill, R.y + R.h + PROUD]} />
-          : <mesh key={i} geometry={pane} material={glass} position={[R.x + R.w + PROUD, sill, R.y + w.along]} rotation={[0, Math.PI / 2, 0]} />
+          ? <mesh key={i} geometry={pane} material={glass} position={[R.x + w.along, sill, R.y + R.h - inset + PROUD]} />
+          : <mesh key={i} geometry={pane} material={glass} position={[R.x + R.w - inset + PROUD, sill, R.y + w.along]} rotation={[0, Math.PI / 2, 0]} />
       ))}
     </group>
   );
@@ -183,29 +191,17 @@ function PlainTower({ floors, windows, stagingRef, hoveredRef, target, lookRef }
     stageTower(g, r, count, target, stagingRef.current, roofShown);
   });
 
-  const edges: Array<{ at: [number, number, number]; size: [number, number, number] }> = [
-    { at: [CX, ROOF_H, R.y + EDGE_T / 2], size: [R.w, EDGE_H, EDGE_T] },
-    { at: [CX, ROOF_H, R.y + R.h - EDGE_T / 2], size: [R.w, EDGE_H, EDGE_T] },
-    { at: [R.x + EDGE_T / 2, ROOF_H, CZ], size: [EDGE_T, EDGE_H, R.h - 2 * EDGE_T] },
-    { at: [R.x + R.w - EDGE_T / 2, ROOF_H, CZ], size: [EDGE_T, EDGE_H, R.h - 2 * EDGE_T] },
-  ];
-
   return (
     <group ref={root}>
       {floors.map((f, i) => (
-        <Storey key={f.id} index={i} colour={normaliseColour(f.color, FALLBACK_COLOUR)} state={windows[i] ?? 'idle'}
+        <Storey key={f.id} index={i} state={windows[i] ?? 'idle'}
           windows={byStorey[i]} box={box} pane={pane} stagingRef={stagingRef} hoveredRef={hoveredRef} target={target}
           lookRef={lookRef} />
       ))}
       <group ref={roof}>
         <mesh geometry={box} position={[CX, 0, CZ]} scale={[R.w, ROOF_H, R.h]} castShadow receiveShadow>
-          <meshStandardMaterial color={WALL_COLOUR} />
+          <meshStandardMaterial color={SLAB_TOP} />
         </mesh>
-        {edges.map((e, i) => (
-          <mesh key={i} geometry={box} position={e.at} scale={e.size} castShadow receiveShadow>
-            <meshStandardMaterial color={WALL_COLOUR} />
-          </mesh>
-        ))}
       </group>
     </group>
   );
@@ -220,23 +216,25 @@ const SKYLIGHT = 'skylight_glass';
 /** A module as loaded (the scene of a .glb). */
 interface Module { scene: Object3D }
 
-/** A module's copy: shares its geometry, owns its materials (and its band's, made fresh). */
-interface OwnModule { root: Object3D; band: MeshStandardMaterial | null; materials: Material[] }
+/** A module's copy: shares its geometry, owns its materials (and its trim's, made fresh). */
+interface OwnModule { root: Object3D; trim: MeshStandardMaterial | null; materials: Material[] }
 
 /**
  * A copy of `scene` whose materials are its own copies, from their unfaded state, so it colours and fades alone. The
- * glowing parts skip tone mapping; the band gets a fresh standard material for the department colour.
+ * glowing parts skip tone mapping; the slab's trim gets a fresh standard material, which glows while hovered.
  */
 function ownModule(scene: Object3D): OwnModule {
   const root = scene.clone();
   const copies = new Map<Material, Material>();
-  let band: MeshStandardMaterial | null = null;
+  let trim: MeshStandardMaterial | null = null;
   const own = (m: Material): Material => {
     let c = copies.get(m);
     if (c) return c;
-    if (m.name === LOOK_PARTS.band) {
+    if (m.name === LOOK_PARTS.trim) {
       const src = m as MeshStandardMaterial;
-      c = band = new MeshStandardMaterial({ name: m.name, roughness: src.roughness, metalness: src.metalness, toneMapped: false });
+      c = trim = new MeshStandardMaterial({
+        name: m.name, color: src.color, roughness: src.roughness, metalness: src.metalness, emissive: TRIM, toneMapped: false,
+      });
     } else {
       c = pristineClone(m);
       if (m.name === LOOK_PARTS.glowWarm || m.name === LOOK_PARTS.glowEdge || m.name === SKYLIGHT) c.toneMapped = false;
@@ -251,7 +249,7 @@ function ownModule(scene: Object3D): OwnModule {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
   });
-  return { root, band, materials: [...copies.values()] };
+  return { root, trim, materials: [...copies.values()] };
 }
 
 function useOwnModule(scene: Object3D): OwnModule {
@@ -275,10 +273,12 @@ function baySpots(storey: number): BaySpot[] {
   return FRONT_BAYS.map((b) => {
     const door = storey === 0 && b.face === 'south' && b.index === DOOR_BAY;
     const y = door ? DOOR_H / 2 : BAY.sill + BAY.h / 2;
+    // The walls (the lobby's glass) stand in from the outline; the picture hangs BAY.setback behind them.
+    const inset = (storey === 0 ? LOBBY_SETBACK : WALL_INSET) + BAY.setback;
     return {
       picture: bayPicture(storey, b.face, b.index),
       door,
-      at: b.face === 'south' ? [R.x + b.along, y, R.y + R.h - BAY.setback] : [R.x + R.w - BAY.setback, y, R.y + b.along],
+      at: b.face === 'south' ? [R.x + b.along, y, R.y + R.h - inset] : [R.x + R.w - inset, y, R.y + b.along],
       yaw: b.face === 'south' ? 0 : Math.PI / 2,
     };
   });
@@ -341,30 +341,20 @@ function FlatWindows({ storey, state, panes }: { storey: number; state: WindowSt
   );
 }
 
-function LookStorey({ index, module, colour, state, panes, onWindows, lookRef, stagingRef, hoveredRef, target }: Shared & {
-  index: number; module: Module; colour: string; state: WindowState; panes: Panes; onWindows: (outcome: Outcome) => void;
+function LookStorey({ index, module, state, panes, onWindows, lookRef, stagingRef, hoveredRef, target }: Shared & {
+  index: number; module: Module; state: WindowState; panes: Panes; onWindows: (outcome: Outcome) => void;
 }): JSX.Element {
   const group = useRef<Group>(null);
   const own = useOwnModule(module.scene);
-  // The band's colour and emissive colour: the wash while the floor is waiting or alert, else the department's.
-  const bandKey = bandColour(state, colour);
-  const bandWant = useMemo(() => new Color(bandKey), [bandKey]);
-  const bandFade = useRef<Fade | null>(null);
   const shown = useRef(1);
 
   useFrame(() => {
     const g = group.current;
     if (!g) return;
     lookRef.current.shown[index] = stageStorey(g, index, target, stagingRef.current, shown);
-    const now = performance.now();
-    const glow = bandGlow(state, now, prefersReducedMotion()) * (hoveredRef.current === index ? BAND_HOVER : 1);
-    if (own.band) {
-      const c = follow(bandFade, bandKey, bandWant, now);
-      own.band.color.copy(c);
-      own.band.emissive.copy(c);
-      own.band.emissiveIntensity = glow;
-    }
-    lookRef.current.bands[index] = glow;
+    const hovered = hoveredRef.current === index;
+    if (own.trim) own.trim.emissiveIntensity = hovered ? HOVER_TRIM : TRIM_REST;
+    lookRef.current.trims[index] = hovered ? HOVER_TRIM : 1;
   });
 
   return (
@@ -402,7 +392,7 @@ function LookTower({ floors, windows, stagingRef, hoveredRef, target, lookRef }:
   return (
     <group ref={root}>
       {floors.map((f, i) => (
-        <LookStorey key={f.id} index={i} module={i === 0 ? lobby : storey} colour={normaliseColour(f.color, FALLBACK_COLOUR)}
+        <LookStorey key={f.id} index={i} module={i === 0 ? lobby : storey}
           state={windows[i] ?? 'idle'} panes={panes} onWindows={onWindows} lookRef={lookRef}
           stagingRef={stagingRef} hoveredRef={hoveredRef} target={target} />
       ))}
@@ -418,7 +408,7 @@ export function Tower(props: TowerProps): JSX.Element {
   const { floors, windows, stagingRef, hoveredRef, target, lookRef } = props;
   const look = lookRef.current;
   look.storeys = floors.length;
-  if (look.bands.length > floors.length) look.bands.length = floors.length;
+  if (look.trims.length > floors.length) look.trims.length = floors.length;
   if (look.shown.length > floors.length) look.shown.length = floors.length;
   const onTower = useCallback((outcome: Outcome) => {
     const s = lookRef.current.settled;
