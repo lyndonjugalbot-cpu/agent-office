@@ -1,6 +1,6 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { DEPARTMENT_PLAN, type FloorPlan } from '../src/office/floorPlan';
+import { area, DEPARTMENT_PLAN, type FloorPlan } from '../src/office/floorPlan';
 import { layoutBuilding } from '../src/office/layout';
 import { checkPlan, planFor, PLANS } from '../src/office/plans';
 
@@ -234,4 +234,45 @@ describe('the Game Development floor (floors/game-development.md)', () => {
   });
   it('is sound', () => expect(checkPlan(plan)).toEqual([]));
   it('is the plan the game development floor takes', () => expect(planFor('game-development')).toBe(plan));
+});
+
+describe('the Healthcare floor (floors/healthcare.md)', () => {
+  const plan = PLANS.healthcare;
+  const cd = 'clinic-desk', lb = 'lab-bench';
+  it('seats four in the consult bays, four at the nurses\' station and four at the lab bench, as section 1', () => {
+    expect(stationRows(plan)).toEqual([
+      [1.64, 2.79, 1.92, 0.92, 'up', 2, 4, 2.6, 3.97, cd, 1],
+      [4.64, 2.79, 1.92, 0.92, 'up', 5, 4, 5.6, 3.97, cd, 1],
+      [7.64, 2.79, 1.92, 0.92, 'up', 8, 4, 8.6, 3.97, cd, 1],
+      [10.64, 2.79, 1.92, 0.92, 'up', 11, 4, 11.6, 3.97, cd, 1],
+      [4.64, 7.04, 1.92, 0.92, 'down', 5, 6, 5.6, 6.78, cd, 1],
+      [6.64, 7.04, 1.92, 0.92, 'down', 7, 6, 7.6, 6.78, cd, 1],
+      [8.64, 7.04, 1.92, 0.92, 'down', 9, 6, 9.6, 6.78, cd, 1],
+      [10.64, 7.04, 1.92, 0.92, 'down', 11, 6, 11.6, 6.78, cd, 1],
+      [1.19, 5.94, 0.92, 1.92, 'left', 2, 6, 2.37, 6.9, lb, 1],
+      [1.19, 7.94, 0.92, 1.92, 'left', 2, 8, 2.37, 8.9, lb, 1],
+      [1.19, 9.94, 0.92, 1.92, 'left', 2, 10, 2.37, 10.9, lb, 1],
+      [1.19, 11.94, 0.92, 1.92, 'left', 2, 12, 2.37, 12.9, lb, 1],
+    ]);
+  });
+  it('has the wander spots of section 6 and the staff room\'s floor lamp', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual([
+      'coffee', 'water', 'scrub-sink', 'pharmacy', 'staff-sofa', 'waiting-coral', 'waiting-teal', 'recovery-1', 'recovery-2',
+      'nurses-station',
+    ]);
+    expect(plan.lights).toHaveLength(1);
+  });
+  it('splits the nurses\' counter into its front run and west ledge (PR B Ruling 3)', () => {
+    expect(plan.pieces.filter((p) => p.kind === 'nurses-counter').map((p) => p.area)).toEqual([area(4.2, 7.96, 8.8, 0.54)]);
+    expect(plan.pieces.filter((p) => p.kind === 'counter-ledge').map((p) => p.area)).toEqual([area(4.2, 6.9, 0.44, 1.06)]);
+  });
+  it('hangs six curtains that block, and puts four desk lamps that don\'t', () => {
+    expect(plan.pieces.filter((p) => p.kind === 'curtain').map((p) => p.blocks)).toEqual(Array(6).fill('furniture'));
+    expect(plan.pieces.filter((p) => p.kind === 'desk-lamp').map((p) => p.blocks)).toEqual([null, null, null, null]);
+  });
+  it('seats the waiting room in coral and teal rows', () => {
+    expect(plan.pieces.filter((p) => p.kind === 'waiting-bench').map((p) => p.tint)).toEqual(['accent2', 'accent2', undefined, undefined]);
+  });
+  it('is sound', () => expect(checkPlan(plan)).toEqual([]));
+  it('is the plan the healthcare floor takes', () => expect(planFor('healthcare')).toBe(plan));
 });
