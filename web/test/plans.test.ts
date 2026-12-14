@@ -1,0 +1,158 @@
+import type { Department, HiredAgent } from '@agent-office/shared';
+import { describe, expect, it } from 'vitest';
+import { DEPARTMENT_PLAN, type FloorPlan } from '../src/office/floorPlan';
+import { layoutBuilding } from '../src/office/layout';
+import { checkPlan, planFor, PLANS } from '../src/office/plans';
+
+const agent = (id: number): HiredAgent => ({
+  id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', model: 'claude-haiku-5-5',
+  personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: '2026-01-01T00:00:00Z', firedAt: null,
+  personaUpdateAvailable: false,
+});
+const dept = (division: string, ids: number[]): Department => ({ division, label: division, color: '#123456', order: 0, agentIds: ids });
+
+describe('planFor', () => {
+  it('a division without a board, or none, takes the shared plan', () => {
+    expect(planFor('product')).toBe(DEPARTMENT_PLAN);
+    expect(planFor(null)).toBe(DEPARTMENT_PLAN);
+  });
+  it("an overflow floor takes its division's plan too", () => {
+    const ids = Array.from({ length: 13 }, (_, i) => i + 1);
+    const floors = layoutBuilding([dept('engineering', ids)], ids.map(agent));
+    expect(floors.map((f) => f.id)).toEqual(['lobby', 'engineering', 'engineering:2']);
+    expect(floors[1].plan).toBe(planFor('engineering'));
+    expect(floors[2].plan).toBe(planFor('engineering'));
+    expect(floors[2].stations).toHaveLength(12);
+  });
+});
+
+describe('checkPlan', () => {
+  it('the shared plan is sound', () => expect(checkPlan(DEPARTMENT_PLAN)).toEqual([]));
+  it('a chair moved onto a shelf is one problem, naming its station', () => {
+    const shelf = DEPARTMENT_PLAN.pieces.find((p) => p.kind === 'bookshelf')!;
+    const broken: FloorPlan = {
+      ...DEPARTMENT_PLAN,
+      stations: DEPARTMENT_PLAN.stations.map((s) => s.number === 5 ? { ...s, chair: { x: Math.floor(shelf.area.x), y: Math.floor(shelf.area.y + 1) } } : s),
+    };
+    const problems = checkPlan(broken);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/station 5/);
+  });
+  it('a wall piece on a near wall is a problem', () => {
+    const broken: FloorPlan = { ...DEPARTMENT_PLAN, wall: [...DEPARTMENT_PLAN.wall, { kind: 'art', side: 'south', from: 2, to: 3, bottom: 1, top: 2 }] };
+    expect(checkPlan(broken)).toEqual([expect.stringMatching(/south/)]);
+  });
+  it.each(Object.entries(PLANS))('the %s plan is sound', (_, plan) => expect(checkPlan(plan)).toEqual([]));
+});
+
+/** A floor file's section 1 row: desk area, facing, chair tile, seat, model, screens. */
+type Row = [number, number, number, number, string, number, number, number, number, string, number];
+const stationRows = (plan: FloorPlan): Row[] => plan.stations.map((s) => [
+  s.deskArea.x, s.deskArea.y, s.deskArea.w, s.deskArea.h, s.facing, s.chair.x, s.chair.y, s.seat.x, s.seat.y, s.model, s.screens,
+]);
+
+describe('the Academic floor (floors/academic.md)', () => {
+  const plan = PLANS.academic;
+  const rd = 'reading-desk';
+  it('seats twelve at two reading tables of six, as section 1', () => {
+    expect(plan.stations.map((s) => s.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(stationRows(plan)).toEqual([
+      [2.64, 3.44, 1.92, 0.92, 'down', 3, 2, 3.6, 3.18, rd, 1],
+      [4.64, 3.44, 1.92, 0.92, 'down', 5, 2, 5.6, 3.18, rd, 1],
+      [6.64, 3.44, 1.92, 0.92, 'down', 7, 2, 7.6, 3.18, rd, 1],
+      [2.64, 4.44, 1.92, 0.92, 'up', 3, 6, 3.6, 5.62, rd, 1],
+      [4.64, 4.44, 1.92, 0.92, 'up', 5, 6, 5.6, 5.62, rd, 1],
+      [6.64, 4.44, 1.92, 0.92, 'up', 7, 6, 7.6, 5.62, rd, 1],
+      [2.64, 8.44, 1.92, 0.92, 'down', 3, 7, 3.6, 8.18, rd, 1],
+      [4.64, 8.44, 1.92, 0.92, 'down', 5, 7, 5.6, 8.18, rd, 1],
+      [6.64, 8.44, 1.92, 0.92, 'down', 7, 7, 7.6, 8.18, rd, 1],
+      [2.64, 9.44, 1.92, 0.92, 'up', 3, 11, 3.6, 10.62, rd, 1],
+      [4.64, 9.44, 1.92, 0.92, 'up', 5, 11, 5.6, 10.62, rd, 1],
+      [6.64, 9.44, 1.92, 0.92, 'up', 7, 11, 7.6, 10.62, rd, 1],
+    ]);
+  });
+  it('has the wander spots of section 6 and the six lights of section 4', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual(['coffee', 'water', 'stacks', 'lecture-nook', 'tutorial-table', 'chess']);
+    expect(plan.lights).toHaveLength(6);
+  });
+  it('hangs the blackboard over the lecture nook', () => {
+    expect(plan.wall.find((w) => w.kind === 'blackboard')).toMatchObject({ side: 'north', from: 10.3, to: 14.6 });
+  });
+  it('is the plan the academic floor takes', () => expect(planFor('academic')).toBe(plan));
+});
+
+describe('the Design floor (floors/design.md)', () => {
+  const plan = PLANS.design;
+  it('seats twelve in three pods of four, as section 1', () => {
+    expect(stationRows(plan)).toEqual([
+      [2.04, 3.04, 1.92, 0.92, 'down', 3, 2, 3, 2.78, 'desk', 1],
+      [4.04, 3.04, 1.92, 0.92, 'down', 5, 2, 5, 2.78, 'desk', 1],
+      [2.04, 4.04, 1.92, 0.92, 'up', 3, 5, 3, 5.22, 'desk', 1],
+      [4.04, 4.04, 1.92, 0.92, 'up', 5, 5, 5, 5.22, 'desk', 1],
+      [8.04, 3.04, 1.92, 0.92, 'down', 9, 2, 9, 2.78, 'desk', 1],
+      [10.04, 3.04, 1.92, 0.92, 'down', 11, 2, 11, 2.78, 'desk', 1],
+      [8.04, 4.04, 1.92, 0.92, 'up', 9, 5, 9, 5.22, 'desk', 1],
+      [10.04, 4.04, 1.92, 0.92, 'up', 11, 5, 11, 5.22, 'desk', 1],
+      [2.04, 9.04, 1.92, 0.92, 'down', 3, 8, 3, 8.78, 'desk', 1],
+      [4.04, 9.04, 1.92, 0.92, 'down', 5, 8, 5, 8.78, 'desk', 1],
+      [2.04, 10.04, 1.92, 0.92, 'up', 3, 11, 3, 11.22, 'desk', 1],
+      [4.04, 10.04, 1.92, 0.92, 'up', 5, 11, 5, 11.22, 'desk', 1],
+    ]);
+  });
+  it('has the wander spots of section 6 and the four lights of section 4', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual(['coffee', 'water', 'print-bay', 'crit-corner', 'pin-up', 'window-seat', 'lounge']);
+    expect(plan.lights).toHaveLength(4);
+  });
+  it('puts a divider on the seam of each of the six tables', () => {
+    expect(plan.pieces.filter((p) => p.kind === 'desk-divider')).toHaveLength(6);
+  });
+  it('is the plan the design floor takes', () => expect(planFor('design')).toBe(plan));
+});
+
+describe('the Engineering floor (floors/engineering.md)', () => {
+  const plan = PLANS.engineering;
+  const bd = 'bench-desk';
+  it('seats twelve at two long benches, two screens a seat, as section 1', () => {
+    expect(stationRows(plan)).toEqual([
+      [3.04, 2.44, 0.92, 1.92, 'right', 2, 3, 2.78, 3.4, bd, 2],
+      [3.04, 4.44, 0.92, 1.92, 'right', 2, 5, 2.78, 5.4, bd, 2],
+      [3.04, 6.44, 0.92, 1.92, 'right', 2, 7, 2.78, 7.4, bd, 2],
+      [4.04, 2.44, 0.92, 1.92, 'left', 5, 3, 5.22, 3.4, bd, 2],
+      [4.04, 4.44, 0.92, 1.92, 'left', 5, 5, 5.22, 5.4, bd, 2],
+      [4.04, 6.44, 0.92, 1.92, 'left', 5, 7, 5.22, 7.4, bd, 2],
+      [8.04, 2.44, 0.92, 1.92, 'right', 7, 3, 7.78, 3.4, bd, 2],
+      [8.04, 4.44, 0.92, 1.92, 'right', 7, 5, 7.78, 5.4, bd, 2],
+      [8.04, 6.44, 0.92, 1.92, 'right', 7, 7, 7.78, 7.4, bd, 2],
+      [9.04, 2.44, 0.92, 1.92, 'left', 10, 3, 10.22, 3.4, bd, 2],
+      [9.04, 4.44, 0.92, 1.92, 'left', 10, 5, 10.22, 5.4, bd, 2],
+      [9.04, 6.44, 0.92, 1.92, 'left', 10, 7, 10.22, 7.4, bd, 2],
+    ]);
+  });
+  it('has the wander spots of section 6 and the six lights of section 4', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual([
+      'coffee', 'water', 'arcade', 'table-tennis', 'server-room', 'stand-up', 'maker-bench', 'lounge-sofa', 'lounge-beanbag',
+    ]);
+    expect(plan.lights).toHaveLength(6);
+  });
+  it('closes the server room with glass on its east side, leaving the door walkable', () => {
+    const glass = plan.pieces.filter((p) => p.kind === 'glass-wall');
+    expect(glass.map((g) => g.blocks)).toEqual(['furniture', null, 'furniture']);
+  });
+  it('is the plan the engineering floor takes', () => expect(planFor('engineering')).toBe(plan));
+});
+
+describe('visitors beside a desk', () => {
+  const ids = Array.from({ length: 12 }, (_, i) => i + 1);
+  it.each([...Object.keys(PLANS), 'ops'])('on %s, a visitor stands at least 0.8 from every other seated agent', (division) => {
+    const floor = layoutBuilding([dept(division, ids)], ids.map(agent))[1];
+    const beside = floor.spots.filter((s) => s.kind === 'beside');
+    expect(beside.length).toBeGreaterThan(0);
+    for (const b of beside) {
+      for (const d of floor.desks) {
+        if (d.agentId === b.besideAgentId) continue;
+        const gap = Math.hypot(b.seat!.x - d.seat.x, b.seat!.y - d.seat.y);
+        expect(gap, `${b.id} to desk of ${d.agentId}`).toBeGreaterThanOrEqual(0.8);
+      }
+    }
+  });
+});

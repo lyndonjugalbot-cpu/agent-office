@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { FALLBACK_COLOUR } from '../src/office/colour';
 import { facingYaw, nearSides, WALL_HIGH, type Side } from '../src/office/iso';
 import { layoutBuilding, type FloorMap } from '../src/office/layout';
-import { DEPARTMENT_PLAN } from '../src/office/floorPlan';
-import { floorParts, tintsFor, type FloorParts, type PlacedPiece } from '../src/office/scene/parts';
+import { DEPARTMENT_PLAN, station } from '../src/office/floorPlan';
+import { floorParts, tintsFor, TUCK, type FloorParts, type PlacedPiece } from '../src/office/scene/parts';
 import { themeFor, type FeatureProp } from '../src/office/theme';
 
 const agent = (id: number): HiredAgent => ({
@@ -14,12 +14,12 @@ const agent = (id: number): HiredAgent => ({
 });
 const ids = [1, 2, 3, 4, 5];
 const [lobby, floor] = layoutBuilding(
-  [{ division: 'engineering', label: 'Engineering', color: '#123456', order: 0, agentIds: ids }],
+  [{ division: 'platform', label: 'Engineering', color: '#123456', order: 0, agentIds: ids }],
   ids.map(agent),
 ) as [FloorMap, FloorMap];
 /** A Design floor with three owners. */
 const design = layoutBuilding(
-  [{ division: 'design', label: 'Design', color: '#123456', order: 0, agentIds: [1, 2, 3] }], [1, 2, 3].map(agent),
+  [{ division: 'creative', label: 'Design', color: '#123456', order: 0, agentIds: [1, 2, 3] }], [1, 2, 3].map(agent),
 )[1];
 const named = (p: FloorParts, name: string): PlacedPiece[] => p.pieces.filter((x) => x.name === name);
 
@@ -189,5 +189,63 @@ describe('floorParts', () => {
   it('takes the accent from the floor colour', () => {
     expect(floorParts(floor, { turn: 0 }).accent).toBe('#123456');
     expect(floorParts({ ...floor, color: 'not a colour' }, { turn: 0 }).accent).toBe(FALLBACK_COLOUR);
+  });
+});
+
+describe('four-way stations', () => {
+  const withStations = (stations: FloorMap['stations']): FloorMap => ({ ...design, stations });
+  const sideways = (facing: 'left' | 'right', agentId: number | null, screens: 1 | 2 = 1) => ({
+    ...station(1, { x: 4, y: 4, w: 1, h: 2 }, facing, { x: facing === 'right' ? 3 : 5, y: 4 },
+      { x: facing === 'right' ? 3.55 : 5.45, y: 5 }, 'desk', screens),
+    agentId,
+  });
+
+  it('a right-facing station draws its desk model at the desk area centre, turned to face the chair', () => {
+    const p = floorParts(withStations([sideways('right', 7)]), { turn: 0 });
+    const desk = named(p, 'desk')[0];
+    expect([desk.x, desk.y]).toEqual([4.5, 5]);
+    expect(desk.yaw).toBeCloseTo(facingYaw('left'));
+    const chair = named(p, 'chair')[0];
+    expect([chair.x, chair.y]).toEqual([3.55, 5]);
+  });
+  it("an unowned left-facing station's chair is tucked toward its desk", () => {
+    const p = floorParts(withStations([sideways('left', null)]), { turn: 0 });
+    expect(named(p, 'chair')[0].x).toBeCloseTo(5.45 - TUCK);
+  });
+  it('a two-screen desk lights two screens 0.8 apart along its long side; an unowned one none', () => {
+    const p = floorParts(withStations([sideways('right', 7, 2)]), { turn: 0 });
+    expect(p.screens.map((s) => s.key)).toEqual(['7:0', '7:1']);
+    expect(p.screens[0].x).toBeCloseTo(p.screens[1].x);
+    expect(Math.abs(p.screens[0].y - p.screens[1].y)).toBeCloseTo(0.8);
+    expect(floorParts(withStations([sideways('right', null, 2)]), { turn: 0 }).screens).toEqual([]);
+  });
+  it.each(['reading-desk', 'bench-desk'] as const)('a %s station draws its own model', (model) => {
+    const p = floorParts(withStations([{ ...sideways('right', 7), model }]), { turn: 0 });
+    expect(named(p, model)).toHaveLength(1);
+    expect(named(p, 'desk')).toHaveLength(0);
+  });
+  it('the shared plan keeps one screen per owned desk, keyed by owner', () => {
+    expect(floorParts(design, { turn: 0 }).screens.map((s) => s.key)).toEqual(['1:0', '2:0', '3:0']);
+  });
+});
+
+describe('the new piece and wall kinds', () => {
+  const withPlan = (plan: Partial<FloorMap['plan']>): FloorMap => ({ ...design, plan: { ...design.plan, ...plan } });
+  it('a blackboard on the north wall hangs the wall-blackboard model', () => {
+    const p = floorParts(withPlan({ wall: [{ kind: 'blackboard', side: 'north', from: 10.3, to: 14.6, bottom: 0.8, top: 1.9 }] }), { turn: 0 });
+    expect(p.wallPieces.map((w) => [w.name, w.along])).toEqual([['wall-blackboard', expect.closeTo(4.3, 5)]]);
+  });
+  it('a lectern places the lectern model', () => {
+    const p = floorParts(withPlan({ pieces: [{ kind: 'lectern', area: { x: 11.9, y: 2, w: 0.8, h: 0.5 }, facing: 'down', blocks: 'furniture' }] }), { turn: 0 });
+    expect(named(p, 'lectern')).toHaveLength(1);
+  });
+  it('a glass wall is stretched along its run; other pieces keep their own size', () => {
+    const p = floorParts(withPlan({ pieces: [
+      { kind: 'glass-wall', area: { x: 6, y: 2, w: 0.14, h: 3 }, facing: 'right', blocks: 'furniture' },
+      { kind: 'glass-wall', area: { x: 6, y: 2, w: 2.5, h: 0.14 }, facing: 'down', blocks: 'furniture' },
+      { kind: 'globe', area: { x: 14.1, y: 8.3, w: 0.6, h: 0.6 }, facing: 'down', blocks: 'furniture' },
+    ] }), { turn: 0 });
+    expect(named(p, 'glass-wall').map((g) => g.size)).toEqual([{ w: 3, d: 0.14 }, { w: 2.5, d: 0.14 }]);
+    expect(named(p, 'globe')[0].size).toBeNull();
   });
 });

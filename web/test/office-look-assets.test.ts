@@ -148,7 +148,8 @@ describe('the interior prop kit', () => {
   const NAMES = Object.keys(INTERIOR) as InteriorName[];
   /** Pieces that hang on a wall or from the ceiling, or rest on another piece. */
   const HUNG: InteriorName[] = ['pendant', 'chandelier', 'clock', 'neon-sign', 'art-frame', 'key-board', 'big-tv',
-    'window-wide', 'feature-wall', 'project-board', 'fruit-bowl', 'rope'];
+    'window-wide', 'feature-wall', 'project-board', 'fruit-bowl', 'rope', 'desk-divider', 'wall-blackboard', 'wall-swatch-wall',
+    'wall-pin-board', 'wall-build-wall', 'wall-sprint-board', 'wall-screen'];
 
   it('lists the kit the redesigned floors use', () => {
     expect(NAMES).toEqual(expect.arrayContaining(['low-shelf', 'round-rug', 'island', 'tv-unit', 'arcade-cabinet', 'pinball-table',
@@ -184,6 +185,25 @@ describe('the interior prop kit', () => {
     'interior-%s.glb has no untinted main material', (n) => {
       expect(materialNames(readGlb(file(n)))).not.toContain('main');
     });
+
+  // Floors redesign 2: each desk model fills its floor file's desk area (w x d, before the station turns it).
+  it.each([['reading-desk', 1.92, 0.92], ['bench-desk', 1.92, 0.92]] as Array<[InteriorName, number, number]>)(
+    'interior-%s.glb fills a %s x %s desk area', (n, w, d) => {
+      const b = boundsOf(readGlb(file(n)));
+      expect(Math.abs(b.max[0] - b.min[0] - w)).toBeLessThan(0.08);
+      expect(Math.abs(b.max[2] - b.min[2] - d)).toBeLessThan(0.08);
+    });
+
+  it('the glass wall is one tile long, for the app to stretch along its run', () => {
+    const b = boundsOf(readGlb(file('glass-wall')));
+    expect(b.max[0] - b.min[0]).toBeCloseTo(1, 2);
+  });
+
+  it.each(['reading-desk', 'bench-desk'] as InteriorName[])('draws the %s monitors dark (the app lights an owned one)', (n) => {
+    const names = materialNames(readGlb(file(n)));
+    expect(names).toContain('screen_off');
+    expect(names).not.toContain('main');
+  });
 
   it('builds the fridge in steel, not a theme colour', () => {
     const names = materialNames(readGlb(file('fridge')));

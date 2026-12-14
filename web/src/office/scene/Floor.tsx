@@ -16,7 +16,7 @@ import { boxOf, LiftDoor, usePrepared, useInteriorModels, type Model, type Prepa
 import { FLOOR_D, FLOOR_W } from '../tiles';
 import type { Staging } from '../transition';
 import { Kind } from './Kind';
-import { lightModel, type FloorParts, type Lintel as LintelPiece, type Placed, type PlacedPiece, type PlacedWall } from './parts';
+import { isDeskModel, lightModel, type FloorParts, type Lintel as LintelPiece, type Placed, type PlacedPiece, type PlacedWall } from './parts';
 
 export const WALL_COLOUR = '#ece8e1';
 
@@ -216,8 +216,8 @@ function KitGroup({ model, at, tints, lift = 0 }: {
   return <Repeated model={prepared} at={at} lift={lift} />;
 }
 
-/** A rug stretched to its footprint. */
-function Rug({ model, rug }: { model: Model; rug: PlacedPiece }): JSX.Element {
+/** A rug, or a stretched piece (a glass wall), stretched to its footprint. */
+function Stretched({ model, rug }: { model: Model; rug: PlacedPiece }): JSX.Element {
   const prepared = usePrepared(model, 1, undefined, rug.tints);
   const sx = rug.size ? rug.size.w / prepared.size.x : 1, sz = rug.size ? rug.size.d / prepared.size.z : 1;
   return (
@@ -266,12 +266,14 @@ function LightModels({ kit, lights }: { kit: Record<InteriorName, Model>; lights
 /** The kit pieces of a floor: rugs, furniture, wall pieces and lights. Suspends while the kit loads. */
 function Furniture({ parts }: { parts: FloorParts }): JSX.Element {
   const kit = useInteriorModels();
-  const pieces = useMemo(() => groupBy(parts.pieces), [parts.pieces]);
+  const pieces = useMemo(() => groupBy(parts.pieces.filter((p) => p.size === null)), [parts.pieces]);
+  const stretched = useMemo(() => parts.pieces.filter((p) => p.size !== null), [parts.pieces]);
   const wallPieces = useMemo(() => groupBy(parts.wallPieces, (w) => String(w.along)), [parts.wallPieces]);
   return (
     <>
       {wallPieces.map((g) => <WallGroup key={`${g[0].name}|${g[0].along}|${g[0].side}${g.length}`} model={kit[g[0].name]} at={g} />)}
-      {parts.rugs.map((r, i) => <Rug key={i} model={kit[r.name]} rug={r} />)}
+      {parts.rugs.map((r, i) => <Stretched key={i} model={kit[r.name]} rug={r} />)}
+      {stretched.map((p, i) => <Stretched key={`s${i}`} model={kit[p.name]} rug={p} />)}
       {pieces.map((g) => <KitGroup key={`${g[0].name}|${JSON.stringify(g[0].tints)}`} model={kit[g[0].name]} at={g} tints={g[0].tints} />)}
       <LightModels kit={kit} lights={parts.lights} />
     </>
@@ -281,7 +283,7 @@ function Furniture({ parts }: { parts: FloorParts }): JSX.Element {
 const PLAIN_DESK = '#b9a58c';
 /** While the kit loads, and for good if it fails: a plain box for each desk, so the office still reads. */
 function PlainDesks({ parts }: { parts: FloorParts }): JSX.Element {
-  const desks = parts.pieces.filter((p) => p.name === 'desk');
+  const desks = parts.pieces.filter((p) => isDeskModel(p.name));
   return (
     <>
       {desks.map((d, i) => (

@@ -1,7 +1,7 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { DEPARTMENT_PLAN } from '../src/office/floorPlan';
-import { emptyFloor, layoutBuilding, LOBBY_COLOUR, tileAt, walkable } from '../src/office/layout';
+import { besideTile, emptyFloor, layoutBuilding, LOBBY_COLOUR, tileAt, walkable } from '../src/office/layout';
 import { findPath } from '../src/office/path';
 
 const agent = (id: number, firedAt: string | null = null): HiredAgent => ({
@@ -173,5 +173,25 @@ describe('layoutBuilding', () => {
     expect(e.stations.every((s) => s.agentId === null)).toBe(true);
     expect(tileAt(e, f.desks[0].chair)).toBe('chair');
     expect(tileAt(e, { x: f.desks[0].desk.x, y: f.desks[0].desk.y })).toBe('desk');
+  });
+});
+
+describe('besideTile', () => {
+  const floor = layoutBuilding([dept('ops', 0, [1])], [agent(1)])[1];
+  it('beside an up or down desk: east of the chair, else west', () => {
+    expect(besideTile(floor, { chair: { x: 2, y: 2 }, facing: 'down' })).toEqual({ x: 3, y: 2 });
+  });
+  it('beside a sideways desk: south of the chair, else north when that is blocked', () => {
+    const f = { ...floor, tiles: [...floor.tiles] };
+    const at = (x: number, y: number) => y * f.width + x;
+    f.tiles[at(16, 10)] = 'floor'; f.tiles[at(16, 11)] = 'furniture'; f.tiles[at(16, 9)] = 'floor';
+    expect(besideTile(f, { chair: { x: 16, y: 10 }, facing: 'left' })).toEqual({ x: 16, y: 9 });
+    f.tiles[at(16, 9)] = 'furniture';
+    expect(besideTile(f, { chair: { x: 16, y: 10 }, facing: 'left' })).toBeNull();
+  });
+  it('the shared plan floor keeps its twelve stations as before', () => {
+    expect(floor.stations).toHaveLength(12);
+    expect(floor.stations[0]).toMatchObject({ number: 1, desk: { x: 2, y: 3, w: 2, h: 1 }, chair: { x: 2, y: 2 }, facing: 'down', model: 'desk', screens: 1 });
+    expect(floor.stations[11]).toMatchObject({ number: 12, desk: { x: 4, y: 10, w: 2, h: 1 }, chair: { x: 4, y: 11 }, facing: 'up' });
   });
 });

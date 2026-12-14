@@ -16,7 +16,12 @@ export type PieceKind =
   | 'water-cooler' | 'fridge' | 'snack-shelf' | 'arcade' | 'pinball' | 'island' | 'tv-unit' | 'sofa'
   | 'armchair' | 'coffee-table' | 'ottoman'
   | 'reception' | 'hiring-desk' | 'office-chair' | 'coffee-bar' | 'credenza' | 'standing-table'
-  | 'stanchion' | 'rope' | 'planter-box' | 'luggage-cart' | 'side-cabinet';
+  | 'stanchion' | 'rope' | 'planter-box' | 'luggage-cart' | 'side-cabinet'
+  // Floors redesign 2: the shared kit, then Academic, Design and Engineering (each draws the model of its name).
+  | 'glass-wall' | 'beanbag'
+  | 'banker-lamp' | 'lectern' | 'lecture-bench' | 'globe' | 'library-ladder'
+  | 'plotter' | 'paper-roll-rack' | 'easel' | 'cutting-table' | 'desk-divider'
+  | 'server-rack' | 'ping-pong-table' | 'whiteboard' | 'maker-bench' | 'drinks-cooler';
 
 /** A standing piece. `blocks`: the tile kind it leaves under it ('chair' is walkable), or null for none. */
 export interface Piece {
@@ -25,7 +30,9 @@ export interface Piece {
   tint?: 'accent' | 'accent2';
 }
 
-export type WallKind = 'window' | 'art' | 'clock' | 'neon' | 'feature-wall' | 'key-board' | 'project-board';
+export type WallKind = 'window' | 'art' | 'clock' | 'neon' | 'feature-wall' | 'key-board' | 'project-board'
+  // Floors redesign 2 (PR A's six; each hangs the `wall-<kind>` model).
+  | 'blackboard' | 'swatch-wall' | 'pin-board' | 'build-wall' | 'sprint-board' | 'screen';
 /** Hung on the inner face of a wall, from `from` to `to` along it, between heights `bottom` and `top`. */
 export interface WallPiece { kind: WallKind; side: Side; from: number; to: number; bottom: number; top: number }
 
@@ -34,10 +41,31 @@ export interface Zone { role: 'floorWork' | 'corridor' | 'floorBreak'; area: Are
 export interface Rug { shape: 'rect' | 'round'; area: Area }
 export interface Light { kind: 'pendant' | 'floor-lamp' | 'chandelier'; x: number; y: number }
 
-/** One of the twelve desks: the chair tile the agent walks to, and the point it sits at. */
-export interface StationPlan { number: number; desk: TileRect; chair: Pt; seat: { x: number; y: number }; facing: 'up' | 'down' }
+export type DeskModel = 'desk' | 'reading-desk' | 'bench-desk' | 'trading-desk' | 'battle-desk' | 'clinic-desk' | 'lab-bench' | 'console-desk';
 
-export type SpotKind = 'coffee' | 'water' | 'window' | 'beside' | 'tv' | 'arcade' | 'pinball' | 'lounge';
+/**
+ * One of the twelve desks: where its model stands (`deskArea`, maybe fractional) and the whole tiles it blocks
+ * (`desk`), the chair tile the agent walks to, the point it sits at, the way it faces when seated, its model and its
+ * number of screens.
+ */
+export interface StationPlan {
+  number: number; deskArea: Area; desk: TileRect; chair: Pt; seat: { x: number; y: number }; facing: Facing;
+  model: DeskModel; screens: 1 | 2;
+}
+
+/** A station; `desk` is the bounding rect of the tiles `deskArea` covers. */
+export function station(number: number, deskArea: Area, facing: Facing, chair: Pt, seat: { x: number; y: number },
+  model: DeskModel = 'desk', screens: 1 | 2 = 1): StationPlan {
+  const tiles = coveredTiles(deskArea);
+  const xs = tiles.map((t) => t.x), ys = tiles.map((t) => t.y);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return {
+    number, deskArea, desk: { x, y, w: Math.max(...xs) - x + 1, h: Math.max(...ys) - y + 1 }, chair, seat, facing, model, screens,
+  };
+}
+
+/** `stand` and `sit` are generic: the spot's id names the place (`gong`, `server-room`, `vr-pad:0`, ...). */
+export type SpotKind = 'coffee' | 'water' | 'window' | 'beside' | 'tv' | 'arcade' | 'pinball' | 'lounge' | 'stand' | 'sit';
 export interface SpotPlan { id: string; kind: SpotKind; at: Pt; facing: Facing; sit: boolean; seat: { x: number; y: number } | null }
 
 export interface FloorPlan {
@@ -59,29 +87,30 @@ export function coveredTiles(a: Area): Pt[] {
   return xs.flatMap((x) => ys.map((y) => ({ x, y })));
 }
 
-const area = (x: number, y: number, w: number, h: number): Area => ({ x, y, w, h });
+/** Helpers the plan files share. */
+export const area = (x: number, y: number, w: number, h: number): Area => ({ x, y, w, h });
 /** In the theme's `accent2` where the board draws it so, not its kind's usual colour. */
-const inAccent2 = (p: Piece): Piece => ({ ...p, tint: 'accent2' });
-const piece = (kind: PieceKind, a: Area, facing: Facing = 'down', blocks: Piece['blocks'] = 'furniture'): Piece =>
+export const inAccent2 = (p: Piece): Piece => ({ ...p, tint: 'accent2' });
+export const piece = (kind: PieceKind, a: Area, facing: Facing = 'down', blocks: Piece['blocks'] = 'furniture'): Piece =>
   ({ kind, area: a, facing, blocks });
 /** A small piece centred on a point. */
 const at = (kind: PieceKind, x: number, y: number, size: number, facing: Facing = 'down', blocks: Piece['blocks'] = 'furniture'): Piece =>
   piece(kind, area(x - size / 2, y - size / 2, size, size), facing, blocks);
 const plant = (x: number, y: number): Piece => at('plant', x, y, 0.6);
 const stool = (x: number, y: number, facing: Facing): Piece => at('stool', x, y, 0.34, facing, null);
-const wall = (kind: WallKind, side: Side, from: number, to: number, bottom: number, top: number): WallPiece =>
+export const wall = (kind: WallKind, side: Side, from: number, to: number, bottom: number, top: number): WallPiece =>
   ({ kind, side, from, to, bottom, top });
 
 // Spec "Pods and desks": pod origins A (2, 3), B (8, 3), C (2, 9); desks two by two, back to back.
 const POD_ORIGINS: Pt[] = [{ x: 2, y: 3 }, { x: 8, y: 3 }, { x: 2, y: 9 }];
 const STATIONS: StationPlan[] = POD_ORIGINS.flatMap(({ x: px, y: py }, pod) => [
-  { desk: { x: px, y: py, w: 2, h: 1 }, chair: { x: px, y: py - 1 }, seat: { x: px + 1, y: py - 0.45 }, facing: 'down' as const },
-  { desk: { x: px + 2, y: py, w: 2, h: 1 }, chair: { x: px + 2, y: py - 1 }, seat: { x: px + 3, y: py - 0.45 }, facing: 'down' as const },
-  { desk: { x: px, y: py + 1, w: 2, h: 1 }, chair: { x: px, y: py + 2 }, seat: { x: px + 1, y: py + 2.45 }, facing: 'up' as const },
-  { desk: { x: px + 2, y: py + 1, w: 2, h: 1 }, chair: { x: px + 2, y: py + 2 }, seat: { x: px + 3, y: py + 2.45 }, facing: 'up' as const },
-].map((s, i) => ({ number: pod * 4 + i + 1, ...s })));
+  station(pod * 4 + 1, area(px, py, 2, 1), 'down', { x: px, y: py - 1 }, { x: px + 1, y: py - 0.45 }),
+  station(pod * 4 + 2, area(px + 2, py, 2, 1), 'down', { x: px + 2, y: py - 1 }, { x: px + 3, y: py - 0.45 }),
+  station(pod * 4 + 3, area(px, py + 1, 2, 1), 'up', { x: px, y: py + 2 }, { x: px + 1, y: py + 2.45 }),
+  station(pod * 4 + 4, area(px + 2, py + 1, 2, 1), 'up', { x: px + 2, y: py + 2 }, { x: px + 3, y: py + 2.45 }),
+]);
 
-const spot = (id: string, kind: SpotKind, x: number, y: number, facing: Facing, seat: { x: number; y: number } | null = null): SpotPlan =>
+export const spot = (id: string, kind: SpotKind, x: number, y: number, facing: Facing, seat: { x: number; y: number } | null = null): SpotPlan =>
   ({ id, kind, at: { x, y }, facing, sit: seat !== null, seat });
 
 export const DEPARTMENT_PLAN: FloorPlan = {
