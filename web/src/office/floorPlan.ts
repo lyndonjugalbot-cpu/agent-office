@@ -16,7 +16,12 @@ export type PieceKind =
   | 'water-cooler' | 'fridge' | 'snack-shelf' | 'arcade' | 'pinball' | 'island' | 'tv-unit' | 'sofa'
   | 'armchair' | 'coffee-table' | 'ottoman'
   | 'reception' | 'hiring-desk' | 'office-chair' | 'coffee-bar' | 'credenza' | 'standing-table'
-  | 'stanchion' | 'rope' | 'planter-box' | 'luggage-cart' | 'side-cabinet';
+  | 'stanchion' | 'rope' | 'planter-box' | 'luggage-cart' | 'side-cabinet'
+  // Floors redesign 2: the shared kit, then Academic, Design and Engineering (each draws the model of its name).
+  | 'glass-wall' | 'beanbag'
+  | 'banker-lamp' | 'lectern' | 'lecture-bench' | 'globe' | 'library-ladder'
+  | 'plotter' | 'paper-roll-rack' | 'easel' | 'cutting-table' | 'desk-divider'
+  | 'server-rack' | 'ping-pong-table' | 'whiteboard' | 'maker-bench' | 'drinks-cooler';
 
 /** A standing piece. `blocks`: the tile kind it leaves under it ('chair' is walkable), or null for none. */
 export interface Piece {
@@ -25,7 +30,9 @@ export interface Piece {
   tint?: 'accent' | 'accent2';
 }
 
-export type WallKind = 'window' | 'art' | 'clock' | 'neon' | 'feature-wall' | 'key-board' | 'project-board';
+export type WallKind = 'window' | 'art' | 'clock' | 'neon' | 'feature-wall' | 'key-board' | 'project-board'
+  // Floors redesign 2 (PR A's six; each hangs the `wall-<kind>` model).
+  | 'blackboard' | 'swatch-wall' | 'pin-board' | 'build-wall' | 'sprint-board' | 'screen';
 /** Hung on the inner face of a wall, from `from` to `to` along it, between heights `bottom` and `top`. */
 export interface WallPiece { kind: WallKind; side: Side; from: number; to: number; bottom: number; top: number }
 
@@ -57,7 +64,8 @@ export function station(number: number, deskArea: Area, facing: Facing, chair: P
   };
 }
 
-export type SpotKind = 'coffee' | 'water' | 'window' | 'beside' | 'tv' | 'arcade' | 'pinball' | 'lounge';
+/** `stand` and `sit` are generic: the spot's id names the place (`gong`, `server-room`, `vr-pad:0`, ...). */
+export type SpotKind = 'coffee' | 'water' | 'window' | 'beside' | 'tv' | 'arcade' | 'pinball' | 'lounge' | 'stand' | 'sit';
 export interface SpotPlan { id: string; kind: SpotKind; at: Pt; facing: Facing; sit: boolean; seat: { x: number; y: number } | null }
 
 export interface FloorPlan {

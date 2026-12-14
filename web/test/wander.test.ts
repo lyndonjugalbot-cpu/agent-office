@@ -364,3 +364,14 @@ describe('Wander', () => {
   });
 });
 
+
+describe('generic wander spots', () => {
+  it('a walker goes to a stand spot named for its place', () => {
+    const base = mapOf([1]);
+    const gong = { id: 'gong', kind: 'stand' as const, at: { x: 16, y: 4 }, facing: 'up' as const, sit: false, seat: null, division: base.division, besideAgentId: null };
+    const only: FloorMap = { ...base, spots: [gong] };
+    const w = new Wander(only, { rng: () => 0.5, timing: FAST_TIMING });
+    for (let t = 0; t < 60_000 && find(w, 1).mode !== 'staying'; t += 50) w.step(50);
+    expect([find(w, 1).spotId, find(w, 1).x, find(w, 1).y]).toEqual(['gong', 16, 4]);
+  });
+});

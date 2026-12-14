@@ -15,7 +15,7 @@ export interface Placed { x: number; y: number; yaw: number }
 
 export interface PlacedPiece {
   name: InteriorName; x: number; y: number; yaw: number; tints: Record<string, string>;
-  /** Rugs only: the footprint the model is stretched to (x by w, z by d); null keeps the model's own size. */
+  /** Rugs and stretched pieces (glass walls): the footprint the model is stretched to (x by w, z by d); null keeps the model's own size. */
   size: { w: number; d: number } | null;
 }
 /** A piece hung on the inner face of a wall: centred at (x, y), `along` wide, its bottom at height `bottom`. */
@@ -74,7 +74,11 @@ const MODEL: Partial<Record<PieceKind, InteriorName>> = {
 const WALL_MODEL: Record<WallKind, InteriorName> = {
   window: 'window-wide', art: 'art-frame', clock: 'clock', neon: 'neon-sign', 'feature-wall': 'feature-wall',
   'key-board': 'key-board', 'project-board': 'project-board',
+  blackboard: 'wall-blackboard', 'swatch-wall': 'wall-swatch-wall', 'pin-board': 'wall-pin-board',
+  'build-wall': 'wall-build-wall', 'sprint-board': 'wall-sprint-board', screen: 'wall-screen',
 };
+/** Pieces whose model is one unit long and is stretched along the piece's run (its area's long side). */
+const STRETCHED: ReadonlySet<PieceKind> = new Set(['glass-wall']);
 const LIGHT_MODEL: Record<Light['kind'], InteriorName> = { pendant: 'pendant', 'floor-lamp': 'floor-lamp', chandelier: 'chandelier' };
 /** The theme feature's models and their offsets along the feature's length. */
 const FEATURE: Record<FeatureProp, Array<[InteriorName, number]>> = {
@@ -106,6 +110,9 @@ const DESK_MODEL: Record<DeskModel, InteriorName> = {
   desk: 'desk', 'reading-desk': 'desk', 'bench-desk': 'desk', 'trading-desk': 'desk', 'battle-desk': 'desk',
   'clinic-desk': 'desk', 'lab-bench': 'desk', 'console-desk': 'desk',
 };
+const DESK_NAMES: ReadonlySet<InteriorName> = new Set(Object.values(DESK_MODEL));
+/** Whether a placed model is a station's desk. */
+export const isDeskModel = (name: InteriorName): boolean => DESK_NAMES.has(name);
 /** How far apart a two-screen desk's screens stand, along the desk's long side. */
 const SCREEN_GAP = 0.8;
 const centre = (a: { x: number; y: number; w: number; h: number }): { x: number; y: number } => ({ x: a.x + a.w / 2, y: a.y + a.h / 2 });
@@ -154,7 +161,12 @@ function piecesOf(p: Piece, theme: FloorTheme): PlacedPiece[] {
       ({ name, x: c.x + (alongX ? off : 0), y: c.y + (alongX ? 0 : off), yaw, tints, size: null }));
   }
   const name = MODEL[p.kind] ?? (p.kind as InteriorName);
-  return [{ name, ...c, yaw, tints, size: null }];
+  const size = STRETCHED.has(p.kind)
+    ? { w: Math.max(p.area.w, p.area.h), d: Math.min(p.area.w, p.area.h) }
+    : null;
+  // A stretched piece runs along its area's long side, whatever its facing.
+  const runYaw = size === null ? yaw : (p.area.w >= p.area.h ? 0 : Math.PI / 2);
+  return [{ name, ...c, yaw: runYaw, tints, size }];
 }
 
 /** Where a wall piece hangs: on the wall's inner face, facing into the room. */

@@ -223,3 +223,24 @@ describe('four-way stations', () => {
     expect(floorParts(design, { turn: 0 }).screens.map((s) => s.key)).toEqual(['1:0', '2:0', '3:0']);
   });
 });
+
+describe('the new piece and wall kinds', () => {
+  const withPlan = (plan: Partial<FloorMap['plan']>): FloorMap => ({ ...design, plan: { ...design.plan, ...plan } });
+  it('a blackboard on the north wall hangs the wall-blackboard model', () => {
+    const p = floorParts(withPlan({ wall: [{ kind: 'blackboard', side: 'north', from: 10.3, to: 14.6, bottom: 0.8, top: 1.9 }] }), { turn: 0 });
+    expect(p.wallPieces.map((w) => [w.name, w.along])).toEqual([['wall-blackboard', expect.closeTo(4.3, 5)]]);
+  });
+  it('a lectern places the lectern model', () => {
+    const p = floorParts(withPlan({ pieces: [{ kind: 'lectern', area: { x: 11.9, y: 2, w: 0.8, h: 0.5 }, facing: 'down', blocks: 'furniture' }] }), { turn: 0 });
+    expect(named(p, 'lectern')).toHaveLength(1);
+  });
+  it('a glass wall is stretched along its run; other pieces keep their own size', () => {
+    const p = floorParts(withPlan({ pieces: [
+      { kind: 'glass-wall', area: { x: 6, y: 2, w: 0.14, h: 3 }, facing: 'right', blocks: 'furniture' },
+      { kind: 'glass-wall', area: { x: 6, y: 2, w: 2.5, h: 0.14 }, facing: 'down', blocks: 'furniture' },
+      { kind: 'globe', area: { x: 14.1, y: 8.3, w: 0.6, h: 0.6 }, facing: 'down', blocks: 'furniture' },
+    ] }), { turn: 0 });
+    expect(named(p, 'glass-wall').map((g) => g.size)).toEqual([{ w: 3, d: 0.14 }, { w: 2.5, d: 0.14 }]);
+    expect(named(p, 'globe')[0].size).toBeNull();
+  });
+});
