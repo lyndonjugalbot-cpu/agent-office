@@ -4,8 +4,8 @@ import { api } from '../api';
 import { useOffice } from '../state/store';
 import { ApprovalCard } from './ApprovalCard';
 import { eventLine, isSandboxed, mergeApprovals } from './activity';
-import { BUDGET_HINT, parseBudget, usageText } from './budget';
-import { taskControls } from './controls';
+import { BUDGET_HINT, parseBudget } from './budget';
+import { sizeText, taskControls } from './controls';
 import { ALERT_STATUSES, statusText } from './status';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
@@ -25,6 +25,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
   const limitedUntil = useOffice((s) => s.snapshot!.planUsage.limitedUntil);
   const pending = useOffice((s) => s.snapshot!.approvals);
   const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
+  const team = useOffice((s) => s.snapshot!.team);
   const events = useOffice((s) => s.events[taskId]) ?? NO_EVENTS;
   const addEvents = useOffice((s) => s.addEvents);
   const markAlertSeen = useOffice((s) => s.markAlertSeen);
@@ -118,14 +119,15 @@ function TaskActivity({ taskId }: { taskId: number }) {
 
   const cards = mergeApprovals(fetched, pending.filter((a) => a.taskId === taskId));
 
-  const c = taskControls(task.status);
+  const provider = team.find((a) => a.id === task.agentId)?.provider ?? 'claude';
+  const c = taskControls(task.status, provider);
   const extraUsd = parseBudget(extra);
   const btn = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1 text-sm hover:border-accent disabled:opacity-50';
   return (
     <div className="space-y-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span data-testid="task-status" className="rounded-full border border-line bg-surface px-2 py-0.5 font-medium">{statusText(task.status, limitedUntil, new Date())}</span>
-        <span className="text-xs text-muted">{`${usageText(task.costUsd)} of $${task.budgetUsd.toFixed(2)} cap`}</span>
+        <span data-testid="task-size" className="text-xs text-muted">{sizeText(task.costUsd, task.budgetUsd, provider)}</span>
         <span className="flex-1" />
         {c.stop && <button data-testid="task-stop" disabled={busy} className={btn} onClick={() => void run(() => api.stop(taskId), 'Could not stop the task')}>Stop</button>}
         {c.resume && <button data-testid="task-resume" disabled={busy} className={btn} onClick={() => void run(() => api.resume(taskId), 'Could not resume the task')}>{c.resume}</button>}

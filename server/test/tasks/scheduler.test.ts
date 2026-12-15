@@ -1050,6 +1050,12 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
     expect(gptEngine.calls[0]!.prompt).toBe(`${buildFirstPrompt('the brief', 'Build the page')}\n\nUse blue`);
   });
 
+  it('a ChatGPT task at its step cap resumes with no extra budget, even with its dollar figure spent', () => {
+    wireBoth([], [HOLD]);
+    const t = row({ agentId: agents[1]!, status: 'budget_reached', budgetUsd: 1, costUsd: 1, sessionId: 'th_1', sessionProvider: 'chatgpt' });
+    expect(sched.resume(t.id).budgetUsd).toBe(1);
+  });
+
   it('with ChatGPT signed out its work stays queued while Claude work runs', async () => {
     gptSignedIn = false;
     wireBoth([COST(0.01)], [COST(0)]);

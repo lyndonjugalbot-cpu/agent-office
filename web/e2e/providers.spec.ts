@@ -25,8 +25,11 @@ test('a ChatGPT agent works in its sandbox: no approval, a sandboxed tag, no cos
   const panel = page.getByTestId('agent-panel');
   await panel.getByTestId('task-project').selectOption(String(projectId));
   await panel.getByTestId('task-instructions').fill('Write notes E2E-CHATGPT');
+  await expect(panel.getByTestId('task-budget')).toHaveCount(0);
+  await expect(panel.getByTestId('task-step-cap')).toHaveText('ChatGPT reports no cost: each run stops after 60 steps.');
   await panel.getByTestId('task-submit').click();
   await expect(panel.getByTestId('task-status')).toHaveText('Done');
+  await expect(panel.getByTestId('task-size')).toHaveText('Up to 60 steps per run');
   await expect(panel.getByTestId('activity-sandboxed')).toHaveCount(1);
   await expect(panel.locator('[data-testid^="approval-"]')).toHaveCount(0);
   await expect(panel.getByTestId('activity-line').last()).toHaveText('Done · 1 turn');
