@@ -83,7 +83,7 @@ function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: stri
  * `home` is the app-data base (its `.agent-office` folder; AGENT_OFFICE_HOME, else the home folder).
  * `realHome` is the owner's real home, used by the gate, Projects and the folder browser (R31).
  */
-export function createApp(o: { home?: string; realHome?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth } = {}): AppDeps {
+export function createApp(o: { home?: string; realHome?: string; bundledRosterDir?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth } = {}): AppDeps {
   const paths = appPaths(o.home);
   const realHome = o.realHome ?? homedir();
   ensureAppDirs(paths); // before openStore: the store's folder must exist, owner-only
@@ -91,7 +91,13 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   if (removeStoredApiKey(paths)) console.log(REMOVED_KEY_LOG);
   const store = openStore(paths.db);
   const events = new EventBus();
-  const roster = new Roster({ dir: paths.rosterDir, url: process.env.AGENT_OFFICE_ROSTER_URL ?? DEFAULT_ROSTER_URL, git: execGit });
+  const bundledDir = o.bundledRosterDir ?? process.env.AGENT_OFFICE_BUNDLED_ROSTER;
+  const roster = new Roster({
+    dir: paths.rosterDir,
+    url: process.env.AGENT_OFFICE_ROSTER_URL ?? DEFAULT_ROSTER_URL,
+    git: execGit,
+    ...(bundledDir ? { bundledDir } : {}),
+  });
   const team = new Team({ store, roster, events });
   const projects = new Projects({ store, events, git: execGit, blockedRoots: blockedRoots(paths, realHome), home: realHome });
 

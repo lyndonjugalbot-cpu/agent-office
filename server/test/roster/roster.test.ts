@@ -203,6 +203,17 @@ describe('Roster', () => {
     await Promise.all([first, second]);
     expect(gitCalls).toEqual([['clone', '--depth', '1', URL, dir], ['pull', '--ff-only']]);
   });
+  it('falls back to bundledDir when git is unavailable or clone fails', async () => {
+    const noGit: GitRunner = async () => {
+      throw new Error('spawn git ENOENT');
+    };
+    const r = new Roster({ dir, url: URL, git: noGit, bundledDir: FIX });
+    const st = await r.ensureCloned();
+    expect(st.available).toBe(true);
+    expect(st.error).toBeNull();
+    expect(r.list().length).toBeGreaterThan(0);
+    expect(existsSync(join(dir, 'divisions.json'))).toBe(true);
+  });
 });
 
 describe('execGit', () => {

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { Division, RosterAgent, RosterCard, RosterStatus } from '@agent-office/shared';
 import type { GitRunner } from '../git.js';
@@ -24,13 +24,15 @@ export class Roster {
   private readonly dir: string;
   private readonly url: string;
   private readonly git: GitRunner;
+  private readonly bundledDir: string | undefined;
   private readonly now: () => Date;
   private inflight: { mode: SyncMode; p: Promise<RosterStatus> } | undefined;
 
-  constructor(o: { dir: string; url: string; git: GitRunner; now?: () => Date }) {
+  constructor(o: { dir: string; url: string; git: GitRunner; bundledDir?: string; now?: () => Date }) {
     this.dir = o.dir;
     this.url = o.url;
     this.git = o.git;
+    this.bundledDir = o.bundledDir;
     this.now = o.now ?? (() => new Date());
   }
 
@@ -67,11 +69,22 @@ export class Roster {
     try {
       if (!existsSync(join(this.dir, '.git'))) {
         // A trailing slash would make rmSync follow a symlinked roster folder and empty its target.
-        if (!isAbsolute(this.dir) || this.dir.endsWith('/') || dirname(this.dir) === this.dir) throw new Error(`Bad roster folder: ${this.dir}`);
+        if (!isAbsolute(this.dir) || this.dir.endsWith('/') || this.dir.endsWith('\\') || dirname(this.dir) === this.dir) {
+          throw new Error(`Bad roster folder: ${this.dir}`);
+        }
         // Only ever the roster folder itself; rmSync unlinks a symlink rather than emptying its target.
         if (exists(this.dir)) rmSync(this.dir, { recursive: true, force: true });
         mkdirSync(dirname(this.dir), { recursive: true });
-        await this.git(['clone', '--depth', '1', this.url, this.dir]);
+        try {
+          await this.git(['clone', '--depth', '1', this.url, this.dir]);
+        } catch (cloneErr) {
+          if (this.bundledDir && existsSync(this.bundledDir)) {
+            if (exists(this.dir)) rmSync(this.dir, { recursive: true, force: true });
+            cpSync(this.bundledDir, this.dir, { recursive: true });
+          } else {
+            throw cloneErr;
+          }
+        }
       } else if (mode === 'update') {
         await this.git(['pull', '--ff-only'], this.dir);
       }
