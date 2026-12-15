@@ -7,7 +7,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useCallback, useEffect, useMemo, useRef, type JSX } from 'react';
 import {
   Box3, DoubleSide, Frustum, Matrix4, Sphere, Vector3,
-  type BufferGeometry, type InstancedMesh, type Mesh, type MeshDepthMaterial, type MeshStandardMaterial, type OrthographicCamera,
+  type BufferGeometry, type InstancedMesh, type Mesh, type MeshDepthMaterial, type MeshStandardMaterial, type OrthographicCamera, type WebGLRenderer,
 } from 'three';
 import { LOOK_PARTS, lookTree, STREET_PROPS } from '../art';
 import { BREEZE_PERIOD } from '../breeze';
@@ -20,6 +20,9 @@ import { FAR_TREE_STRIDE, shouldUseFarTreeLod, thinLeafCards } from './treeLod';
 import {
   bakeLook, decoderFailsLoad, freeBaked, GRASS_Y, Instanced, standOn, usePreparedProp, type DrawnRef, type FrameRef, type Spot,
 } from './streetModels';
+
+// Dev only. RenderInfo consumes the flag at the next frame boundary, separately for each canvas.
+export const leafDraws = import.meta.env.DEV ? new WeakSet<WebGLRenderer>() : null;
 
 /** The ten look models, each species' two variants, with the spots each stands at. */
 const LOOK_TREES: readonly { path: string; at: readonly Spot[] }[] = (Object.keys(TREE_SPECIES) as TreeSpecies[]).flatMap((s) =>
@@ -121,13 +124,16 @@ function TreeModel({ parts, at, frame }: { parts: readonly TreePart[]; at: reado
   const mount = useCallback((k: number, mesh: InstancedMesh | null): void => {
     meshes.current[k] = mesh;
     if (!mesh) return;
+    if (import.meta.env.DEV && parts[k].farGeometry) {
+      mesh.onAfterRender = (renderer) => { leafDraws?.add(renderer); };
+    }
     placed.matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
     mesh.count = placed.matrices.length;
     mesh.visible = true;
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
     cull.drawn = null;
-  }, [placed, cull]);
+  }, [placed, cull, parts]);
 
   useFrame(() => {
     const first = meshes.current[0];
