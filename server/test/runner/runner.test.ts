@@ -813,3 +813,99 @@ describe("Runner: the plan's limit (spec §6.2, P16)", () => {
     expect(await runner.run(req)).toEqual({ status: 'failed', costUsd: 0, error: SUBSCRIPTION_ONLY_MESSAGE });
   });
 });
+
+describe('Runner: each agent on its own provider', () => {
+  let claudeEngine: FakeEngine;
+  let chatgptEngine: FakeEngine;
+  function buildBoth(claudeSteps: FakeStep[], chatgptSteps: FakeStep[]) {
+    claudeEngine = new FakeEngine([claudeSteps]);
+    chatgptEngine = new FakeEngine([chatgptSteps]);
+    runner = new Runner({
+      engineFor: (p) => (p === 'chatgpt' ? chatgptEngine : claudeEngine),
+      store, events: bus, approvals, paths: appPaths(home), home, findings: SPIKE_FINDINGS,
+      onTaskChanged: (id) => onChanged(id), onRateLimit: (m) => onRateLimit(m), now: () => new Date(T),
+    });
+  }
+  const onChatGPT = (): RunRequest => {
+    const a = store.agents.update(agent.id, { provider: 'chatgpt', model: 'default' });
+    return { ...req, agent: a, task: store.tasks.get(task.id)! };
+  };
+
+  it('a ChatGPT agent runs on the ChatGPT engine with its model', async () => {
+    buildBoth([], [{ say: 'hi' }, { result: { costUsd: 0 } }]);
+    expect(await runner.run(onChatGPT())).toMatchObject({ status: 'done' });
+    expect(claudeEngine.calls).toHaveLength(0);
+    expect(chatgptEngine.calls[0]!.model).toBe('default');
+  });
+
+  it('never resumes a Claude session on ChatGPT, and records whose session it now is', async () => {
+    buildBoth([], [{ result: { costUsd: 0 } }]);
+    await runner.run(onChatGPT());
+    expect(chatgptEngine.calls[0]!.resumeSessionId).toBeUndefined();
+    expect(store.tasks.get(task.id)).toMatchObject({ sessionId: 'fake-session-1', sessionProvider: 'chatgpt' });
+  });
+
+  it('resumes a session on the provider that made it', async () => {
+    store.tasks.update(task.id, { sessionId: 'th_9', sessionProvider: 'chatgpt' });
+    buildBoth([], [{ result: { costUsd: 0 } }]);
+    await runner.run(onChatGPT());
+    expect(chatgptEngine.calls[0]!.resumeSessionId).toBe('th_9');
+  });
+
+  it('never resumes a ChatGPT session on Claude', async () => {
+    store.tasks.update(task.id, { sessionId: 'th_9', sessionProvider: 'chatgpt' });
+    buildBoth([{ result: { costUsd: 0.1 } }], []);
+    await runner.run({ ...req, task: store.tasks.get(task.id)! });
+    expect(claudeEngine.calls[0]!.resumeSessionId).toBeUndefined();
+    expect(store.tasks.get(task.id)!.sessionProvider).toBe('claude');
+  });
+
+  it('a ChatGPT run off its plan fails with the ChatGPT message', async () => {
+    buildBoth([], [{ init: { apiKeySource: 'chatgpt-signed_out' } }, { say: 'never' }]);
+    expect(await runner.run(onChatGPT())).toEqual({
+      status: 'failed', costUsd: 0, error: 'Agent Office runs only on your ChatGPT plan. Run codex login.',
+    });
+  });
+
+  it('ChatGPT usage events never reach Claude\'s usage', async () => {
+    buildBoth([], [{ rateLimit: { status: 'allowed', utilization: 0.5 } }, { result: { costUsd: 0 } }]);
+    await runner.run(onChatGPT());
+    expect(rateLimits).toEqual([]);
+  });
+
+  it('a ChatGPT error keeps its own words, never a Claude sign-in message', async () => {
+    buildBoth([], [{ result: { subtype: 'error_during_execution', costUsd: 0, isError: true, apiErrorStatus: 401, errorText: 'unauthorized: please log in' } }]);
+    const o = await runner.run(onChatGPT());
+    expect(o).toEqual({ status: 'failed', costUsd: 0, error: 'ChatGPT: unauthorized: please log in' });
+  });
+
+  it('a ChatGPT turn that fails on its usage limit waits for the plan', async () => {
+    buildBoth([], [{ result: { subtype: 'error_during_execution', costUsd: 0, isError: true, errorText: "You've hit your usage limit. Try again in 2 hours." } }]);
+    expect(await runner.run(onChatGPT())).toMatchObject({ status: 'waiting_for_plan' });
+  });
+
+  it('the step cap ends as budget_reached', async () => {
+    buildBoth([], [{ result: { subtype: 'error_max_turns', costUsd: 0 } }]);
+    expect(await runner.run(onChatGPT())).toEqual({ status: 'budget_reached', costUsd: 0, error: null });
+  });
+
+  it('a ChatGPT task runs even when the dollar budget is spent: its cap is steps', async () => {
+    store.tasks.update(task.id, { costUsd: 5 });
+    buildBoth([], [{ result: { costUsd: 0 } }]);
+    expect(await runner.run(onChatGPT())).toMatchObject({ status: 'done' });
+  });
+
+  it('marks ChatGPT actions as sandboxed, and Claude\'s not', async () => {
+    const write = { tool: 'Write', input: { file_path: 'a.txt', content: 'x' } };
+    buildBoth([write, { result: { costUsd: 0 } }], [write, { result: { costUsd: 0 } }]);
+    await runner.run(onChatGPT());
+    const gpt = store.events.list(task.id).find((e) => e.kind === 'action')!;
+    expect(gpt.detail).toMatchObject({ sandboxed: true });
+    expect(store.events.list(task.id).find((e) => e.kind === 'finished')!.detail).toMatchObject({ provider: 'chatgpt' });
+    store.agents.update(agent.id, { provider: 'claude', model: 'claude-opus-5-5' });
+    store.tasks.update(task.id, { sessionId: null, sessionProvider: null });
+    await runner.run({ ...req, agent: store.agents.get(agent.id)!, task: store.tasks.get(task.id)! });
+    const actions = store.events.list(task.id).filter((e) => e.kind === 'action');
+    expect(actions[1]!.detail).not.toHaveProperty('sandboxed');
+  });
+});

@@ -934,3 +934,11 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     expect(status(a.id)).toBe('done');
   });
 });
+
+describe('the task view', () => {
+  it('never shows which provider owns the saved session (internal)', () => {
+    const t = sched.create(body());
+    store.tasks.update(t.id, { sessionProvider: 'chatgpt' });
+    expect(sched.view(t.id)).not.toHaveProperty('sessionProvider');
+  });
+});

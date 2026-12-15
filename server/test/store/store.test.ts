@@ -43,7 +43,7 @@ describe('migrations', () => {
     const db = new Database(file);
     const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
     expect(names).toEqual(['approvals', 'hired_agents', 'projects', 'settings', 'task_events', 'tasks']);
-    expect(db.pragma('user_version', { simple: true })).toBe(3);
+    expect(db.pragma('user_version', { simple: true })).toBe(4);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     db.close();
   });
@@ -73,6 +73,22 @@ describe('migrations', () => {
     v2.close();
     const up = openStore(file);
     expect(up.agents.get(1)!.provider).toBe('claude');
+    up.close();
+  });
+  it('004 adds tasks.session_provider; older tasks read as null (their sessions are Claude\'s)', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ao-db-')), 'o.db');
+    const { default: Database } = await import('better-sqlite3');
+    const { readFileSync } = await import('node:fs');
+    const v3 = new Database(file);
+    for (const m of ['001_init.sql', '002_session_cost.sql', '003_agent_provider.sql']) v3.exec(readFileSync(new URL(`../../migrations/${m}`, import.meta.url), 'utf8'));
+    v3.pragma('user_version = 3');
+    v3.exec("INSERT INTO hired_agents (roster_slug, division, nickname, emoji, color, model, persona_snapshot, persona_hash, desk_index, hired_at) VALUES ('a','d','n','e','c','claude-opus-5-5','p','h',0,'t')");
+    v3.exec("INSERT INTO projects (name, folder_path, created_at) VALUES ('p','/p','t')");
+    v3.exec("INSERT INTO tasks (project_id, agent_id, instructions, status, budget_usd, session_id, created_at) VALUES (1,1,'i','done',1,'s1','t')");
+    v3.close();
+    const up = openStore(file);
+    expect(up.tasks.get(1)!.sessionProvider).toBeNull();
+    expect(up.tasks.update(1, { sessionProvider: 'chatgpt' }).sessionProvider).toBe('chatgpt');
     up.close();
   });
   it('enforces foreign keys', () => {

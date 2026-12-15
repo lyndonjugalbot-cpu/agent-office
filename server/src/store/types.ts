@@ -3,9 +3,12 @@ import type { Approval, HiredAgent, Project, Task, TaskEvent, TaskEventKind, Tas
 /** `provider` is stored as text: a value the app doesn't know reads as Claude (`asProvider`). */
 export type AgentRow = Omit<HiredAgent, 'personaUpdateAvailable' | 'provider'> & { personaSnapshot: string; provider: string };
 export type ProjectRow = Omit<Project, 'folderExists' | 'hasGit'>;
-/** `sessionCostUsd`: the last cumulative cost the SDK reported for the task's session (Ruling R42). */
-export type TaskRow = Omit<Task, 'currentAction'> & { nextPrompt: string | null; sessionCostUsd: number };
-export type TaskInsert = Omit<TaskRow, 'id' | 'sessionCostUsd'> & { sessionCostUsd?: number };
+/**
+ * `sessionCostUsd`: the last cumulative cost the SDK reported for the task's session (Ruling R42). `sessionProvider`:
+ * whose session `sessionId` is (null: Claude's, from before providers).
+ */
+export type TaskRow = Omit<Task, 'currentAction'> & { nextPrompt: string | null; sessionCostUsd: number; sessionProvider: string | null };
+export type TaskInsert = Omit<TaskRow, 'id' | 'sessionCostUsd' | 'sessionProvider'> & { sessionCostUsd?: number; sessionProvider?: string | null };
 
 export interface Store {
   settings: { get(key: string): string | null; set(key: string, value: string): void };
