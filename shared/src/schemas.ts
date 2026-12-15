@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, PROVIDERS, TASK_STATUSES, isModelOf, isProviderOrder } from './constants.js';
+import { BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, PROVIDERS, TASK_STATUSES, isModelOf, isProviderOrder } from './constants.js';
 
 const ProviderSchema = z.enum(PROVIDERS);
 const TaskStatusSchema = z.enum(TASK_STATUSES);
@@ -50,6 +50,7 @@ export const Department = z.object({
   division: z.string(),
   label: z.string(),
   color: z.string(),
+  template: z.string().optional(),
   order: z.number(),
   agentIds: z.array(z.number()),
 });
@@ -181,12 +182,31 @@ const money = z.number().min(BUDGET_MIN_USD).max(BUDGET_MAX_USD);
 export const HireBody = z.object({
   slug: z.string(),
   nickname: z.string().min(1).optional(),
+  department: z.string().trim().min(1).max(60).optional(),
   provider: ProviderSchema.default('claude'),
   /** Left out, the server takes the provider's default model. */
   model: z.string().optional(),
   extraInstructions: z.string().default(''),
 }).refine((b) => b.model === undefined || isModelOf(b.provider, b.model), { message: "That model isn't one of the provider's", path: ['model'] });
 export type HireBody = z.infer<typeof HireBody>;
+
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Color must be a 6-digit hex code');
+const DepartmentTemplateSchema = z.enum(DEPARTMENT_TEMPLATES);
+
+export const CreateDepartmentBody = z.object({
+  label: z.string().trim().min(1).max(40),
+  template: DepartmentTemplateSchema.default('default'),
+  color: hexColor.optional(),
+});
+export type CreateDepartmentBody = z.infer<typeof CreateDepartmentBody>;
+
+export const EditDepartmentBody = z.object({
+  label: z.string().trim().min(1).max(40).optional(),
+  template: DepartmentTemplateSchema.optional(),
+  color: hexColor.optional(),
+  order: z.number().int().min(0).optional(),
+});
+export type EditDepartmentBody = z.infer<typeof EditDepartmentBody>;
 
 export const EditAgentBody = z.object({
   nickname: z.string().min(1).optional(),
