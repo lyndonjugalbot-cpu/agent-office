@@ -10,12 +10,6 @@ importers:
 
   desktop:
     dependencies:
-      '@agent-office/server':
-        specifier: workspace:*
-        version: link:../server
-      '@agent-office/shared':
-        specifier: workspace:*
-        version: link:../shared
       '@anthropic-ai/claude-agent-sdk':
         specifier: ^0.3.332
         version: 0.3.332(@anthropic-ai/sdk@1.14.0(zod@3.25.76))(@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@3.25.76))(zod@3.25.76)
@@ -47,6 +41,12 @@ importers:
         specifier: ^3.23.8
         version: 3.25.76
     devDependencies:
+      '@agent-office/server':
+        specifier: workspace:*
+        version: link:../server
+      '@agent-office/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@types/node':
         specifier: ^22.9.0
         version: 22.20.7

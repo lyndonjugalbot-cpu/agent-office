@@ -78,7 +78,7 @@ export class Roster {
         try {
           await this.git(['clone', '--depth', '1', this.url, this.dir]);
         } catch (cloneErr) {
-          if (this.bundledDir && existsSync(this.bundledDir)) {
+          if (this.bundledDir && existsSync(join(this.bundledDir, 'divisions.json'))) {
             if (exists(this.dir)) rmSync(this.dir, { recursive: true, force: true });
             cpSync(this.bundledDir, this.dir, { recursive: true });
           } else {

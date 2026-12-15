@@ -3,6 +3,7 @@
  * Claude setup (§13 items 6 and 9). Locked until the owner has run the verification spike.
  */
 import { query, type HookCallback, type HookJSONOutput, type Options, type PermissionResult, type SandboxSettings, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { resolveClaudeBinary } from '../claude/binary.js';
 import { AbortError } from '../errors.js';
 import type { SpikeFindings, ToolNames } from '../gate/findings.js';
 import { assertPreToolUseTimeout, CHECK_FAILED_MESSAGE, TIMED_OUT_MESSAGE } from '../gate/handlers.js';
@@ -195,6 +196,10 @@ export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Optio
     },
   };
   if (p.resumeSessionId) options.resume = p.resumeSessionId;
+  const unpackedBin = resolveClaudeBinary();
+  if (unpackedBin && unpackedBin.includes('app.asar.unpacked')) {
+    options.pathToClaudeCodeExecutable = unpackedBin;
+  }
   if (findings.sandboxEnforcesWrites) {
     if (d.blockedRoots.length === 0) throw new Error(NO_BLOCKED_ROOTS_MESSAGE);
     options.sandbox = enforcedSandbox(findings.sandboxOption, d.blockedRoots);

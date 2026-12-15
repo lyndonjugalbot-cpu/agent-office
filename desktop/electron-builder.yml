@@ -16,18 +16,17 @@ extraResources:
 asarUnpack:
   - '**/better-sqlite3/**'
   - '**/@anthropic-ai/claude-agent-sdk*/**'
-  - '**/@openai/codex-sdk/**'
+  - '**/@openai/codex*/**'
 mac:
   category: public.app-category.developer-tools
   hardenedRuntime: true
   gatekeeperAssess: false
-  entitlements: build/entitlements.mac.plist
-  entitlementsInherit: build/entitlements.mac.plist
+  entitlements: entitlements.mac.plist
+  entitlementsInherit: entitlements.mac.plist
   target:
     - target: dmg
       arch:
         - arm64
-        - x64
 dmg:
   title: Agent Office
 win:

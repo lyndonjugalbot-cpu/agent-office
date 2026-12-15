@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import matter from 'gray-matter';
 import { FALLBACK_EMOJI, type Division, type RosterAgent } from '@agent-office/shared';
 
@@ -97,7 +97,7 @@ export function parseRoster(repoDir: string): { agents: RosterAgent[]; divisions
       continue;
     }
     for (const file of walk(root)) {
-      const base = file.slice(file.lastIndexOf('/') + 1, -'.md'.length);
+      const base = basename(file, '.md');
       const a = parseFile(file, base, division);
       if (a) parsed.push(a);
     }

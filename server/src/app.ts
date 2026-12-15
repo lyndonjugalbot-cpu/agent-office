@@ -11,7 +11,7 @@ import { SignInHold } from './claude/sign-in-hold.js';
 import { createSettings, type SettingsService } from './config/settings.js';
 import { CodexEngine, realCodexClient } from './providers/codex-engine.js';
 import { ProviderAuthRunner, fakeProviderAuthRunner, type ProviderAuth } from './providers/auth.js';
-import { ProviderStatuses, fakeProviderProbes, onPath, realProviderProbes, type ProviderProbes } from './providers/status.js';
+import { ProviderStatuses, fakeProviderProbes, realProviderProbes, resolveCodexBinary, type ProviderProbes } from './providers/status.js';
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS } from './gate/findings.js';
 import { execGit } from './git.js';
@@ -149,10 +149,10 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
   const claudeEngine = pickEngine(o, paths, realHome);
   // With a fake engine every provider runs on it (tests, e2e: no tool is ever started). Otherwise ChatGPT runs through
   // the `codex` on PATH, on the owner's ChatGPT sign-in only (spec §5).
-  const codexBin = isFake(o) ? null : onPath('codex');
+  const codexBin = isFake(o) ? null : resolveCodexBinary();
   const providerAuth: ProviderAuth = o.providerAuth ?? (isFake(o)
     ? fakeProviderAuthRunner()
-    : new ProviderAuthRunner({ claudeConfigDir: paths.claudeConfigDir, claudeBin: resolveClaudeBinary, codexBin: () => onPath('codex') }));
+    : new ProviderAuthRunner({ claudeConfigDir: paths.claudeConfigDir, claudeBin: resolveClaudeBinary, codexBin: resolveCodexBinary }));
   const chatgptEngine = isFake(o) ? claudeEngine : new CodexEngine({
     client: () => realCodexClient(codexBin),
     credential: () => (providerStatuses.signedIn('chatgpt') ? 'none' : `chatgpt-${providerStatuses.state('chatgpt')}`),

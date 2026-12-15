@@ -16,9 +16,9 @@ function resolveWebDist(): string {
 
 function resolveBundledRoster(): string | undefined {
   const packaged = join(process.resourcesPath, 'roster');
-  if (app.isPackaged && existsSync(packaged)) return packaged;
+  if (app.isPackaged && existsSync(join(packaged, 'divisions.json'))) return packaged;
   const local = join(HERE, '..', 'resources', 'roster');
-  return existsSync(local) ? local : undefined;
+  return existsSync(join(local, 'divisions.json')) ? local : undefined;
 }
 
 let server: RunningOfficeServer | null = null;
@@ -109,4 +109,10 @@ if (!app.requestSingleInstanceLock()) {
       app.quit();
     });
   });
+
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(sig, () => {
+      app.quit();
+    });
+  }
 }

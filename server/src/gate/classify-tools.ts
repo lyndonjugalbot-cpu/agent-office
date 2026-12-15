@@ -71,7 +71,7 @@ function findBlocked(raws: string[], ctx: GateContext): string | undefined {
 function pathLikeValues(input: Record<string, unknown>): string[] {
   return Object.entries(input)
     .filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== '')
-    .filter(([k, v]) => /path|file|dir/i.test(k) || /^[/~]/.test(v))
+    .filter(([k, v]) => /path|file|dir/i.test(k) || /^(?:[/~]|[A-Za-z]:[\\/])/.test(v))
     .map(([, v]) => v);
 }
 
@@ -100,7 +100,7 @@ export function classifyTool(call: ToolCall, ctx: GateContext): Classification {
     if (toolName === n.glob && typeof input.pattern === 'string') {
       dotdotPattern = /(^|[/{,])\.\.([/},]|$)/.test(input.pattern) || mayReachUp(input.pattern);
       const prefix = staticPrefix(input.pattern);
-      if (prefix !== '') raws.push(/^[/~]/.test(prefix) ? prefix : `${searchPath}/${prefix}`);
+      if (prefix !== '') raws.push(/^(?:[/~]|[A-Za-z]:[\\/])/.test(prefix) ? prefix : `${searchPath}/${prefix}`);
     }
   } else {
     // Unknown tool (MCP, subagent, Bash passed here): path-like string inputs still hit rule 1.

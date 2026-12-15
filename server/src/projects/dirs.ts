@@ -1,5 +1,5 @@
 import { readdirSync, statSync } from 'node:fs';
-import { dirname, isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { ValidationError } from '../errors.js';
 import { isInside, resolvePath } from '../gate/paths.js';
 
@@ -28,7 +28,7 @@ export function listDirs(
         if (e.isDirectory()) return true;
         if (!e.isSymbolicLink()) return false;
         try {
-          return statSync(`${resolved === '/' ? '' : resolved}/${e.name}`).isDirectory();
+          return statSync(join(resolved, e.name)).isDirectory();
         } catch {
           return false;
         }
@@ -40,8 +40,8 @@ export function listDirs(
   names.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()) || a.localeCompare(b));
   return {
     path: resolved,
-    parent: resolved === '/' ? null : dirname(resolved),
+    parent: dirname(resolved) === resolved ? null : dirname(resolved),
     dirs: names,
-    shortcuts: [home, '/Volumes'],
+    shortcuts: process.platform === 'darwin' ? [home, '/Volumes'] : [home],
   };
 }

@@ -23,6 +23,11 @@ export function claudeBinaryCandidates(platform: string, arch: string, preferMus
   return [`${PREFIX}${platform}-${arch}/claude`];
 }
 
+/** Rewrites an Electron `app.asar` path to `app.asar.unpacked` so `child_process.spawn` can execute unpacked binaries. */
+export function asUnpackedPath(p: string): string {
+  return p.replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2');
+}
+
 /**
  * Finds the Claude Code binary bundled with the Agent SDK, or null. The SDK exports no resolver, so this copies its
  * lookup with `createRequire` from the SDK's own entry. Nothing is imported or run, and the engine keeps the SDK default.
@@ -47,7 +52,7 @@ export function resolveClaudeBinary(
   );
   for (const id of candidates) {
     try {
-      const path = resolve(id);
+      const path = asUnpackedPath(resolve(id));
       if (exists(path)) return path;
     } catch {
       // Not installed for this platform: try the next candidate.
