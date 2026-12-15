@@ -1,0 +1,57 @@
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import type { ClaudeView } from '@agent-office/shared';
+import { ProviderStatuses, agyProbe, codexProbe, fakeProviderProbes, parseCodexLoginStatus, type ProviderReading } from '../../src/providers/status.js';
+
+const claude: ClaudeView = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null, checkedAt: '2026-12-15T00:00:00.000Z', held: null };
+
+describe('parseCodexLoginStatus', () => {
+  it('reads a ChatGPT sign-in', () => expect(parseCodexLoginStatus(0, 'Logged in using ChatGPT\n')).toEqual({ installed: true, state: 'signed_in', detail: 'ChatGPT plan' }));
+  it('reads an API-key sign-in as the wrong method', () => expect(parseCodexLoginStatus(0, 'Logged in using an API key').state).toBe('wrong_method'));
+  it('reads a failed status as signed out', () => expect(parseCodexLoginStatus(1, 'Not logged in').state).toBe('signed_out'));
+  it('reads a timeout as unavailable', () => expect(parseCodexLoginStatus(null, '').state).toBe('unavailable'));
+});
+
+describe('the probes', () => {
+  it('Gemini without agy is not installed', async () => expect((await agyProbe(null)()).installed).toBe(false));
+  it('Gemini with agy is installed but has no sign-in check', async () =>
+    expect(await agyProbe('/bin/echo')()).toEqual({ installed: true, state: 'unavailable', detail: 'Antigravity has no sign-in check yet' }));
+  it('a hanging codex times out as unavailable', async () => {
+    const hang = join(mkdtempSync(join(tmpdir(), 'ao-codex-')), 'codex');
+    writeFileSync(hang, '#!/bin/sh\nsleep 30\n');
+    chmodSync(hang, 0o755);
+    const start = Date.now();
+    expect((await codexProbe(hang, 300)()).state).toBe('unavailable');
+    expect(Date.now() - start).toBeLessThan(2000);
+  });
+});
+
+describe('ProviderStatuses', () => {
+  it('lists all three in order, with only Claude runnable', async () => {
+    const s = new ProviderStatuses({ probes: fakeProviderProbes() });
+    await s.check('chatgpt');
+    await s.check('gemini');
+    const all = s.statuses(claude);
+    expect(all.map((x) => x.provider)).toEqual(['claude', 'chatgpt', 'gemini']);
+    expect(all.map((x) => x.runnable)).toEqual([true, false, false]);
+    expect(all[0]).toMatchObject({ installed: true, state: 'signed_in', detail: 'you@example.com · Max plan' });
+    expect(all[1]).toMatchObject({ installed: true, state: 'signed_in' });
+    expect(all[1].checkedAt).not.toBeNull();
+  });
+  it('shows a provider as not checked until its first check', () => {
+    const s = new ProviderStatuses({ probes: fakeProviderProbes() });
+    expect(s.statuses(claude)[1].checkedAt).toBeNull();
+  });
+  it('calls onChange only when a reading changes', async () => {
+    let reading: ProviderReading = { installed: true, state: 'signed_out', detail: null };
+    const onChange = vi.fn();
+    const s = new ProviderStatuses({ probes: { chatgpt: async () => reading, gemini: async () => reading }, onChange });
+    await s.check('chatgpt');
+    await s.check('chatgpt');
+    reading = { installed: true, state: 'signed_in', detail: 'ChatGPT plan' };
+    await s.check('chatgpt');
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+});

@@ -1,0 +1,133 @@
+/**
+ * ChatGPT and Gemini sign-in status for Settings (providers spec §5 "Provider status", findings items 2 and 7).
+ * Checking never starts a run and never uses an API key. Claude's card is built from the existing Claude check.
+ */
+import { execFile, spawnSync } from 'node:child_process';
+import {
+  PROVIDERS, RUNNABLE_PROVIDERS,
+  type ClaudeState, type ClaudeView, type Provider, type ProviderStatus,
+} from '@agent-office/shared';
+import { AUTH_CHECK_TIMEOUT_MS, AUTH_RECHECK_MS } from '../claude/auth-status.js';
+
+export type ProviderReading = { installed: boolean; state: ClaudeState; detail: string | null };
+export type ProviderProbe = () => Promise<ProviderReading>;
+export type OtherProvider = Exclude<Provider, 'claude'>;
+export type ProviderProbes = Record<OtherProvider, ProviderProbe>;
+
+const OTHERS: readonly OtherProvider[] = ['chatgpt', 'gemini'];
+/** Keys that would bill per use: never passed to a status check. */
+const API_KEY_VARS = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_API_KEY'];
+
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+function cleanEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const k of API_KEY_VARS) delete env[k];
+  return env;
+}
+
+/** `codex login status`: its exit code (null when it timed out) and output, read into a status. */
+export function parseCodexLoginStatus(code: number | null, text: string): ProviderReading {
+  if (code === null) return { installed: true, state: 'unavailable', detail: null };
+  if (/api key/i.test(text)) return { installed: true, state: 'wrong_method', detail: null };
+  if (code === 0 && /Logged in using ChatGPT/i.test(text)) return { installed: true, state: 'signed_in', detail: 'ChatGPT plan' };
+  return { installed: true, state: 'signed_out', detail: null };
+}
+
+/** Runs `codex login status`; a hang (a browser sign-in waiting) reads as unavailable after the timeout. */
+export function codexProbe(bin: string | null, timeoutMs = AUTH_CHECK_TIMEOUT_MS): ProviderProbe {
+  return () =>
+    new Promise((resolve) => {
+      if (!bin) return resolve({ installed: false, state: 'unavailable', detail: null });
+      execFile(bin, ['login', 'status'], { env: cleanEnv(), timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 65536 }, (err, stdout, stderr) => {
+        const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
+        const code = e === null ? 0 : e.killed || typeof e.code !== 'number' ? null : e.code;
+        resolve(parseCodexLoginStatus(code, `${stdout}\n${stderr}`));
+      });
+    });
+}
+
+/** Antigravity has no status command (findings item 7): installed or not is all that can be told. */
+export function agyProbe(bin: string | null): ProviderProbe {
+  return async () =>
+    bin ? { installed: true, state: 'unavailable', detail: 'Antigravity has no sign-in check yet' } : { installed: false, state: 'unavailable', detail: null };
+}
+
+/** Stand-ins for tests and the e2e run: no process is started. */
+export function fakeProviderProbes(): ProviderProbes {
+  return {
+    chatgpt: async () => ({ installed: true, state: 'signed_in', detail: 'ChatGPT plan' }),
+    gemini: agyProbe('agy'),
+  };
+}
+
+/** The path of a command on PATH, or null. Looked up once, at start. */
+export function onPath(cmd: string): string | null {
+  const r = spawnSync('/usr/bin/which', [cmd], { encoding: 'utf8', env: cleanEnv() });
+  return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+}
+
+export function realProviderProbes(): ProviderProbes {
+  return { chatgpt: codexProbe(onPath('codex')), gemini: agyProbe(onPath('agy')) };
+}
+
+type Entry = ProviderReading & { checkedAt: string };
+
+/** The last reading per provider, rechecked every AUTH_RECHECK_MS while started. */
+export class ProviderStatuses {
+  private readonly readings = new Map<OtherProvider, Entry>();
+  private timer: NodeJS.Timeout | null = null;
+
+  constructor(private readonly d: { probes: ProviderProbes; onChange?: () => void; now?: () => Date; recheckMs?: number }) {}
+
+  async check(p: OtherProvider): Promise<ProviderStatus> {
+    const r = await this.d.probes[p]();
+    const before = this.readings.get(p);
+    this.readings.set(p, { ...r, checkedAt: (this.d.now?.() ?? new Date()).toISOString() });
+    const changed = !before || before.installed !== r.installed || before.state !== r.state || before.detail !== r.detail;
+    if (changed) this.d.onChange?.();
+    return this.entry(p);
+  }
+
+  private entry(p: OtherProvider): ProviderStatus {
+    const r = this.readings.get(p);
+    return {
+      provider: p,
+      installed: r?.installed ?? false,
+      state: r?.state ?? 'unavailable',
+      detail: r?.detail ?? null,
+      checkedAt: r?.checkedAt ?? null,
+      runnable: RUNNABLE_PROVIDERS.includes(p),
+    };
+  }
+
+  /** All three cards, in PROVIDERS order; Claude's comes from the Claude sign-in view. */
+  statuses(claude: ClaudeView): ProviderStatus[] {
+    return PROVIDERS.map((p) => {
+      if (p !== 'claude') return this.entry(p);
+      const who = [claude.email, claude.plan ? `${cap(claude.plan)} plan` : null].filter(Boolean).join(' · ');
+      return {
+        provider: p,
+        installed: claude.state !== 'unavailable',
+        state: claude.state,
+        detail: who || null,
+        checkedAt: claude.checkedAt,
+        runnable: RUNNABLE_PROVIDERS.includes(p),
+      };
+    });
+  }
+
+  start(): void {
+    const all = (): void => {
+      for (const p of OTHERS) void this.check(p).catch((err) => console.error(`${p} status check failed:`, err));
+    };
+    all();
+    this.timer = setInterval(all, this.d.recheckMs ?? AUTH_RECHECK_MS);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}

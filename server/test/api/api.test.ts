@@ -382,6 +382,16 @@ describe('decisions', () => {
     await waitStatus(t, 'done');
   });
 
+  it('POST /api/providers/:p/status checks one provider; an unknown one is a 404', async () => {
+    const r = await post('/api/providers/chatgpt/status', {});
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ provider: 'chatgpt', installed: true, state: 'signed_in', runnable: false });
+    expect((await post('/api/providers/claude/status', {})).json()).toMatchObject({ provider: 'claude', runnable: true });
+    expect((await post('/api/providers/llama/status', {})).statusCode).toBe(404);
+    const settings = (await get('/api/settings')).json();
+    expect(settings.providers.map((p: { provider: string }) => p.provider)).toEqual(['claude', 'chatgpt', 'gemini']);
+  });
+
   it('a bad key (sign-in failure) fails the task and checks the sign-in again', async () => {
     const t = await createTask(await hire(), await createProject(), 'BADKEY');
     await waitStatus(t, 'failed');
