@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 import { claudeStatusView, type Segment } from './claudeStatus';
+import { ProvidersSection } from './ProvidersSection';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 
@@ -68,8 +69,9 @@ export function SettingsPanel() {
           <h1 className="text-lg font-semibold">Settings</h1>
           <button className="ml-auto text-muted hover:text-ink" onClick={() => setScreen('office')}>Close</button>
         </div>
+        <h2 className="text-base font-semibold">Providers</h2>
         <section className="space-y-2" aria-labelledby="claude-heading">
-          <h2 id="claude-heading" className="font-semibold">Claude</h2>
+          <h3 id="claude-heading" className="font-semibold">Claude</h3>
           <p data-testid="claude-status" data-state={snapshot.settings.claude.state}>
             {claude.line.map((part: Segment, i) => (typeof part === 'string' ? part : <code key={i}>{part.code}</code>))}
           </p>
@@ -82,6 +84,7 @@ export function SettingsPanel() {
           </button>
           {checkError && <p role="alert" className="text-danger">{checkError}</p>}
         </section>
+        <ProvidersSection providers={snapshot.settings.providers} order={snapshot.settings.providerOrder} />
         <form onSubmit={save} className="space-y-3">
           <label className="block">Task size cap (API-price estimate)
             <input data-testid="settings-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" value={budget}

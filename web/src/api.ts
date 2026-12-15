@@ -1,6 +1,6 @@
 import type {
   Approval, ApprovalDecisionBody, ClaudeStatus, CreateProjectBody, CreateTaskBody, EditAgentBody, EditProjectBody, HireBody, HiredAgent,
-  Project, RosterAgent, RosterCard, RosterStatus, SettingsPutBody, SettingsView, StateSnapshot, Task, TaskEvent,
+  Project, Provider, ProviderStatus, RosterAgent, RosterCard, RosterStatus, SettingsPutBody, SettingsView, StateSnapshot, Task, TaskEvent,
 } from '@agent-office/shared';
 
 export class ApiError extends Error {
@@ -41,6 +41,7 @@ export const api = {
   roster: (q?: string, division?: string) => get<RosterCard[]>(`/api/roster${qs({ q, division })}`),
   rosterAgent: (slug: string) => get<RosterAgent>(`/api/roster/${encodeURIComponent(slug)}`),
   checkClaude: () => post<ClaudeStatus>('/api/claude/status'),
+  checkProvider: (p: Provider) => post<ProviderStatus>(`/api/providers/${p}/status`),
   updateRoster: () => post<RosterStatus>('/api/roster/update'),
   hire: (b: HireBody) => post<HiredAgent>('/api/team', b),
   editAgent: (id: number, b: EditAgentBody) => request<HiredAgent>('PATCH', `/api/team/${id}`, b),
