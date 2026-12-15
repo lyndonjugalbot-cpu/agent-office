@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClaudeView } from '@agent-office/shared';
-import { ProviderStatuses, agyProbe, codexProbe, fakeProviderProbes, parseCodexLoginStatus, type ProviderReading } from '../../src/providers/status.js';
+import { ProviderStatuses, agyProbe, codexProbe, fakeProviderProbes, parseCodexLoginStatus, pathLookupCommand, type ProviderReading } from '../../src/providers/status.js';
 
 const claude: ClaudeView = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null, checkedAt: '2026-12-15T00:00:00.000Z', held: null };
 
@@ -35,6 +35,10 @@ describe('the probes', () => {
     chmodSync(ok, 0o755);
     bin = ok;
     expect(await probe()).toEqual({ installed: true, state: 'signed_in', detail: 'ChatGPT plan' });
+  });
+  it('picks where.exe on win32 and which on POSIX for path lookup', () => {
+    expect(pathLookupCommand('codex', 'win32')).toEqual({ file: 'where.exe', args: ['codex'] });
+    expect(pathLookupCommand('codex', 'darwin')).toEqual({ file: 'which', args: ['codex'] });
   });
 });
 

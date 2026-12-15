@@ -34,10 +34,10 @@ export function blockedRoots(p: AppPaths, realHome: string = homedir()): string[
   return [p.root, join(realHome, '.claude'), join(realHome, '.claude.json')];
 }
 
-/** Creates the app folders (owner-only). Only directories under `root` are ever chmod-ed. */
-export function ensureAppDirs(p: AppPaths): void {
+/** Creates the app folders (owner-only on POSIX). Only directories under `root` are ever chmod-ed. */
+export function ensureAppDirs(p: AppPaths, platform: NodeJS.Platform = process.platform): void {
   for (const dir of [p.root, dirname(p.rosterDir), p.claudeConfigDir]) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    chmodSync(dir, 0o700);
+    if (platform !== 'win32') chmodSync(dir, 0o700);
   }
 }

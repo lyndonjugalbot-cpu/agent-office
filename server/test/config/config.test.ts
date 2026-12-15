@@ -40,6 +40,12 @@ describe('paths', () => {
     }
     expect(existsSync(p.rosterDir)).toBe(false);
   });
+  it('ensureAppDirs succeeds on win32 without throwing on POSIX chmod', () => {
+    const p = appPaths(tmp);
+    expect(() => ensureAppDirs(p, 'win32')).not.toThrow();
+    expect(existsSync(p.root)).toBe(true);
+    expect(existsSync(p.claudeConfigDir)).toBe(true);
+  });
 });
 
 describe('blockedRoots (R31)', () => {

@@ -77,10 +77,21 @@ export function fakeProviderProbes(chatgptOverride?: string): ProviderProbes {
   };
 }
 
-/** The path of a command on PATH, or null. Looked up once, at start. */
-export function onPath(cmd: string): string | null {
-  const r = spawnSync('/usr/bin/which', [cmd], { encoding: 'utf8', env: cleanEnv() });
-  return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+/** Platform-appropriate PATH lookup command (`where.exe` on Windows, `which` on POSIX). */
+export function pathLookupCommand(cmd: string, platform: NodeJS.Platform = process.platform): { file: string; args: string[] } {
+  return platform === 'win32' ? { file: 'where.exe', args: [cmd] } : { file: 'which', args: [cmd] };
+}
+
+/** The path of a command on PATH, or null. */
+export function onPath(cmd: string, platform: NodeJS.Platform = process.platform): string | null {
+  const { file, args } = pathLookupCommand(cmd, platform);
+  const r = spawnSync(file, args, { encoding: 'utf8', env: cleanEnv() });
+  if (r.status !== 0 || !r.stdout) return null;
+  const first = r.stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean);
+  return first ?? null;
 }
 
 export function realProviderProbes(): ProviderProbes {
