@@ -50,3 +50,16 @@ export function reorder<T>(order: readonly T[], from: number, to: number): T[] {
   next.splice(to, 0, item);
   return next;
 }
+
+/** Whether a provider card in Settings offers Sign in / Sign out buttons, plus an explanation when disabled. */
+export function providerActions(s: ProviderStatus): { canLogin: boolean; canLogout: boolean; note: string | null } {
+  if (!s.runnable) {
+    return { canLogin: false, canLogout: false, note: 'Sign-in is disabled until Gemini can run inside a sandbox.' };
+  }
+  if (s.checkedAt === null || !s.installed) return { canLogin: false, canLogout: false, note: null };
+  return {
+    canLogin: s.state === 'signed_out' || s.state === 'wrong_method',
+    canLogout: s.state === 'signed_in' || s.state === 'wrong_method',
+    note: null,
+  };
+}

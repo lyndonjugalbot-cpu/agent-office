@@ -10,6 +10,7 @@ import { PlanUsageStore } from './claude/plan-usage.js';
 import { SignInHold } from './claude/sign-in-hold.js';
 import { createSettings, type SettingsService } from './config/settings.js';
 import { CodexEngine, realCodexClient } from './providers/codex-engine.js';
+import { ProviderAuthRunner, fakeProviderAuthRunner, type ProviderAuth } from './providers/auth.js';
 import { ProviderStatuses, fakeProviderProbes, onPath, realProviderProbes, type ProviderProbes } from './providers/status.js';
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS } from './gate/findings.js';
@@ -46,6 +47,8 @@ export interface AppDeps {
   claude: ClaudeAuth;
   /** ChatGPT's and Gemini's sign-in status, and all three cards for Settings. */
   providerStatuses: ProviderStatuses;
+  /** Launches a provider's subscription login or logout CLI from Settings. */
+  providerAuth: ProviderAuth;
   /** Holds the queue after a sign-in failure; only the owner's Check again opens a latched one (R13, R22). */
   signInHold: SignInHold;
 }
@@ -80,7 +83,7 @@ function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: stri
  * `home` is the app-data base (its `.agent-office` folder; AGENT_OFFICE_HOME, else the home folder).
  * `realHome` is the owner's real home, used by the gate, Projects and the folder browser (R31).
  */
-export function createApp(o: { home?: string; realHome?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes } = {}): AppDeps {
+export function createApp(o: { home?: string; realHome?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth } = {}): AppDeps {
   const paths = appPaths(o.home);
   const realHome = o.realHome ?? homedir();
   ensureAppDirs(paths); // before openStore: the store's folder must exist, owner-only
@@ -141,6 +144,9 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   // With a fake engine every provider runs on it (tests, e2e: no tool is ever started). Otherwise ChatGPT runs through
   // the `codex` on PATH, on the owner's ChatGPT sign-in only (spec §5).
   const codexBin = isFake(o) ? null : onPath('codex');
+  const providerAuth: ProviderAuth = o.providerAuth ?? (isFake(o)
+    ? fakeProviderAuthRunner()
+    : new ProviderAuthRunner({ claudeConfigDir: paths.claudeConfigDir, claudeBin: resolveClaudeBinary, codexBin: () => onPath('codex') }));
   const chatgptEngine = isFake(o) ? claudeEngine : new CodexEngine({
     client: () => realCodexClient(codexBin),
     credential: () => (providerStatuses.signedIn('chatgpt') ? 'none' : `chatgpt-${providerStatuses.state('chatgpt')}`),
@@ -178,7 +184,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     onSignInFailed: (message) => signInHold.failed(message),
   });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, plan, claude, providerStatuses, signInHold };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, plan, claude, providerStatuses, providerAuth, signInHold };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */

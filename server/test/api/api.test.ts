@@ -694,3 +694,22 @@ describe('WebSocket', () => {
     expect(closed.sent).toEqual([]);
   });
 });
+
+describe('provider login and logout routes', () => {
+  it('POST /api/providers/:provider/login and logout handle runnable, coming-soon, and unknown providers', async () => {
+    const loginClaude = await post('/api/providers/claude/login');
+    expect(loginClaude.statusCode).toBe(200);
+    expect(loginClaude.json().provider).toBe('claude');
+
+    const logoutChatgpt = await post('/api/providers/chatgpt/logout');
+    expect(logoutChatgpt.statusCode).toBe(200);
+    expect(logoutChatgpt.json().provider).toBe('chatgpt');
+
+    const loginGemini = await post('/api/providers/gemini/login');
+    expect(loginGemini.statusCode).toBe(400);
+    expect(loginGemini.json().error).toMatch(/coming soon/i);
+
+    const unknown = await post('/api/providers/unknown/login');
+    expect(unknown.statusCode).toBe(404);
+  });
+});

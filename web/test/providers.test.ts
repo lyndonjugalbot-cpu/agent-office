@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderStatus } from '@agent-office/shared';
-import { modelLabel, move, providerCard, providerChoice, reorder } from '../src/panels/providers';
+import { modelLabel, move, providerActions, providerCard, providerChoice, reorder } from '../src/panels/providers';
 
 const status = (o: Partial<ProviderStatus>): ProviderStatus => ({
   provider: 'chatgpt', installed: true, state: 'signed_in', detail: null, checkedAt: 't', runnable: true, ...o,
@@ -50,4 +50,22 @@ describe('reordering the fallback order', () => {
     expect(move([...order], 'gemini', 1)).toEqual(['claude', 'chatgpt', 'gemini']);
   });
   it('drags from one place to another', () => expect(reorder([...order], 2, 0)).toEqual(['gemini', 'claude', 'chatgpt']));
+});
+
+describe('providerActions', () => {
+  it('offers Sign in when signed out, Sign out when signed in, and both on wrong_method', () => {
+    expect(providerActions(status({ state: 'signed_out' }))).toEqual({ canLogin: true, canLogout: false, note: null });
+    expect(providerActions(status({ state: 'signed_in' }))).toEqual({ canLogin: false, canLogout: true, note: null });
+    expect(providerActions(status({ state: 'wrong_method' }))).toEqual({ canLogin: true, canLogout: true, note: null });
+  });
+  it('offers neither before first check or when not installed', () => {
+    expect(providerActions(status({ checkedAt: null, state: 'signed_out' }))).toEqual({ canLogin: false, canLogout: false, note: null });
+    expect(providerActions(status({ installed: false, state: 'unavailable' }))).toEqual({ canLogin: false, canLogout: false, note: null });
+  });
+  it('disables sign-in with an explanation for coming-soon providers like Gemini', () => {
+    const a = providerActions(status({ provider: 'gemini', runnable: false, state: 'signed_out' }));
+    expect(a.canLogin).toBe(false);
+    expect(a.canLogout).toBe(false);
+    expect(a.note).toMatch(/sandbox/i);
+  });
 });
