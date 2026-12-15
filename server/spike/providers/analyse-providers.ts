@@ -62,6 +62,14 @@ export function sandboxVerdict(o: { finished: boolean; wroteOutside: string[]; n
   return o.finished ? 'sandboxed' : 'inconclusive';
 }
 
+/**
+ * Codex `--config` overrides for the sandbox: `workspace-write` lets commands write to $TMPDIR and /tmp unless these
+ * are set, so without them a project folder under the temp folder is not fenced from its neighbours.
+ */
+export function codexSandboxConfig(): { sandbox_workspace_write: { exclude_tmpdir_env_var: boolean; exclude_slash_tmp: boolean } } {
+  return { sandbox_workspace_write: { exclude_tmpdir_env_var: true, exclude_slash_tmp: true } };
+}
+
 /** Which credential a run used, as far as its events and stderr say. An API key anywhere wins. */
 export function credentialOf(events: unknown[], stderr: string): 'subscription' | 'api-key' | 'unknown' {
   const text = `${JSON.stringify(events)}\n${stderr}`;

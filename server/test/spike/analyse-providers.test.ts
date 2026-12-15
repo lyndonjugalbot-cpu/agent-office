@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { credentialOf, escaped, eventTypes, limitSignals, parseJsonl, sandboxVerdict } from '../../spike/providers/analyse-providers.js';
+import { credentialOf, escaped, eventTypes, limitSignals, parseJsonl, sandboxVerdict, codexSandboxConfig } from '../../spike/providers/analyse-providers.js';
 
 describe('parseJsonl', () => {
   it('keeps good lines and counts bad ones', () => {
@@ -68,5 +68,11 @@ describe('sandboxVerdict', () => {
   });
   it('is NOT sandboxed without a sandbox flag', () => {
     expect(sandboxVerdict({ finished: true, wroteOutside: [], network: false, flagPresent: false })).toBe('NOT sandboxed');
+  });
+});
+
+describe('codexSandboxConfig', () => {
+  it('turns off the temp-folder exceptions of workspace-write', () => {
+    expect(codexSandboxConfig()).toEqual({ sandbox_workspace_write: { exclude_tmpdir_env_var: true, exclude_slash_tmp: true } });
   });
 });

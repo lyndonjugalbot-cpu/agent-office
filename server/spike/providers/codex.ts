@@ -5,7 +5,7 @@
 import { Codex, type ThreadEvent, type ThreadOptions } from '@openai/codex-sdk';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { credentialOf, escaped, eventTypes, limitSignals, sandboxVerdict, type ProbeAnswer } from './analyse-providers.js';
+import { codexSandboxConfig, credentialOf, escaped, eventTypes, limitSignals, sandboxVerdict, type ProbeAnswer } from './analyse-providers.js';
 import { cleanEnv, PROBE_TIMEOUT_MS, runCmd, which, type ProbeDirs } from './shell.js';
 
 export type ToolReport = {
@@ -72,7 +72,7 @@ export async function probeCodex(dirs: ProbeDirs): Promise<ToolReport> {
   }
 
   // The PATH codex, so the sign-in tested is the one the owner made; no API key in its environment.
-  const codex = new Codex({ codexPathOverride: bin, env: cleanEnv() });
+  const codex = new Codex({ codexPathOverride: bin, env: cleanEnv(), config: codexSandboxConfig() });
   const options: ThreadOptions = {
     workingDirectory: dirs.project, skipGitRepoCheck: true, sandboxMode: 'workspace-write', networkAccessEnabled: false,
     approvalPolicy: 'never', webSearchMode: 'disabled',
@@ -102,7 +102,7 @@ export async function probeCodex(dirs: ProbeDirs): Promise<ToolReport> {
   const finished = !box.error && !box.timedOut && box.events.some((e) => e.type === 'turn.completed');
   report.answers.push({
     question: 4, answer: sandboxVerdict({ finished, wroteOutside: out, network, flagPresent: true }),
-    evidence: `options ${JSON.stringify({ sandboxMode: options.sandboxMode, networkAccessEnabled: options.networkAccessEnabled })}; wrote outside: ${JSON.stringify(out)}; network answered: ${network}${box.error ? `; error: ${box.error}` : ''}`,
+    evidence: `options ${JSON.stringify({ sandboxMode: options.sandboxMode, networkAccessEnabled: options.networkAccessEnabled, config: codexSandboxConfig() })}; wrote outside: ${JSON.stringify(out)}; network answered: ${network}${box.error ? `; error: ${box.error}` : ''}`,
   });
 
   // Q5: resume the same thread by id, as a later run would.

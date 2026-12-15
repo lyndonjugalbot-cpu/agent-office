@@ -3,7 +3,7 @@
  * little of the owner's ChatGPT and Google plans, through each tool's own sign-in (no API keys).
  *
  *   1. Install and sign in: `npm i -g @openai/codex` then `codex login`; Antigravity CLI (`agy`) and its Google sign-in.
- *   2. pnpm spike:providers          (add --keep to leave the temp folders for a look)
+ *   2. pnpm spike:providers          (--keep leaves the temp folders; --only codex|agy checks one tool)
  *
  * Writes spike/out/providers-report.md (git-ignored) and test/fixtures/providers/{codex,agy}-events.jsonl.
  */
@@ -23,7 +23,9 @@ const fixtureDir = join(here, '..', '..', 'test', 'fixtures', 'providers');
 const keep = process.argv.includes('--keep');
 const EMAIL_ANY = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
 
-const probes: [ToolReport['tool'], (d: ProbeDirs) => Promise<ToolReport>][] = [['codex', probeCodex], ['agy', probeAgy]];
+const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : null;
+const probes = ([['codex', probeCodex], ['agy', probeAgy]] as [ToolReport['tool'], (d: ProbeDirs) => Promise<ToolReport>][])
+  .filter(([tool]) => !only || tool === only);
 const sections: string[] = [];
 const table: string[] = [];
 

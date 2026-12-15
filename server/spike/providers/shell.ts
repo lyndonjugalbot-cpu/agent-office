@@ -70,5 +70,8 @@ export function makeDirs(tool: string): ProbeDirs {
   return { root, project, outside };
 }
 
+/** A command's help: stdout and stderr together, since some tools (agy) print their help to stderr. */
+export const helpText = (r: CmdResult): string => [r.stdout, r.stderr].filter(Boolean).join('\n');
+
 /** The flag `name` is offered by a tool's `--help` text. */
 export const hasFlag = (help: string, name: string): boolean => new RegExp(`(^|\\s)${name.replace(/[-]/g, '\\-')}(\\s|=|,|$)`, 'm').test(help);

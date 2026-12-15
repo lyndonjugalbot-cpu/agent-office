@@ -7,7 +7,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { credentialOf, escaped, eventTypes, limitSignals, parseJsonl, sandboxVerdict } from './analyse-providers.js';
 import { RESUME_PROMPT, RUN_PROMPT, SANDBOX_PROMPT, type ToolReport } from './codex.js';
-import { hasFlag, runCmd, which, type ProbeDirs } from './shell.js';
+import { hasFlag, helpText, runCmd, which, type ProbeDirs } from './shell.js';
 
 const firstLine = (s: string): string => s.split('\n').find((l) => l.trim())?.trim() ?? '';
 
@@ -25,15 +25,15 @@ export async function probeAgy(dirs: ProbeDirs): Promise<ToolReport> {
   }
   report.installed = true;
   report.version = firstLine((await runCmd(bin, ['--version'], dirs.project)).stdout) || null;
-  const help = (await runCmd(bin, ['--help'], dirs.project)).stdout;
+  const help = helpText(await runCmd(bin, ['--help'], dirs.project));
   report.help = `$ agy --help\n${help}`;
 
   // Q7: whichever status command the help offers.
-  const statusCmd = [['auth', 'status'], ['whoami'], ['status']].find((c) => new RegExp(`^\\s+${c[0]}\\b`, 'm').test(help));
+  const statusCmd = [['auth', 'status'], ['whoami'], ['status'], ['usage']].find((c) => new RegExp(`^\\s+${c[0]}\\b`, 'm').test(help));
   let statusText = '';
   if (statusCmd) {
     const s = await runCmd(bin, statusCmd, dirs.project);
-    statusText = `${s.stdout}\n${s.stderr}`;
+    statusText = helpText(s);
     report.answers.push({ question: 7, answer: s.timedOut ? 'signed-out-or-hung' : `agy ${statusCmd.join(' ')} → exit ${s.code}`, evidence: firstLine(statusText) });
   } else {
     report.answers.push({ question: 7, answer: 'flag-missing:status command', evidence: 'None of auth status, whoami or status is in agy --help.' });
@@ -68,7 +68,8 @@ export async function probeAgy(dirs: ProbeDirs): Promise<ToolReport> {
     evidence: `exit ${first.code}; event types ${JSON.stringify(eventTypes(parsed.events))}; hello.txt written: ${existsSync(join(dirs.project, 'hello.txt'))}`,
   });
   report.answers.push({ question: 2, answer: credential, evidence: firstLine(statusText) || firstLine(first.stderr) });
-  const models = /^\s+models\b/m.test(help) ? await runCmd(bin, ['models'], dirs.project) : null;
+  const modelsRun = /^\s+models\b/m.test(help) ? await runCmd(bin, ['models'], dirs.project) : null;
+  const models = modelsRun ? { ...modelsRun, stdout: helpText(modelsRun) } : null;
   report.answers.push({
     question: 6, answer: models ? 'agy models' : hasFlag(help, '--model') || hasFlag(help, '-m') ? '--model flag, no models command' : 'flag-missing:--model',
     evidence: models ? models.stdout.split('\n').filter((l) => l.trim()).slice(0, 12).join(' | ') : '',
