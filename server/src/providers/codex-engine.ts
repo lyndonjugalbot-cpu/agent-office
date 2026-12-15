@@ -12,9 +12,12 @@ export interface CodexClient {
 
 /**
  * Findings item 4: workspace-write lets Codex write to $TMPDIR and /tmp unless both are excluded. With them excluded,
- * the owner's run showed writes outside the project folder refused. Never run without them (spec §8).
+ * the owner's run showed writes outside the project folder refused. `writable_roots: []` overrides any extra folders
+ * the owner's own Codex config allows. Never run without them (spec §8).
  */
-export const CODEX_SANDBOX_CONFIG = { sandbox_workspace_write: { exclude_tmpdir_env_var: true, exclude_slash_tmp: true } };
+export const CODEX_SANDBOX_CONFIG = {
+  sandbox_workspace_write: { exclude_tmpdir_env_var: true, exclude_slash_tmp: true, writable_roots: [] as string[] },
+};
 
 /** The sandbox every ChatGPT run gets: the project folder only, no network, nothing to approve. */
 export function codexThreadOptions(cwd: string, model: string): ThreadOptions {

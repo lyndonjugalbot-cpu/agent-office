@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ThreadOptions } from '@openai/codex-sdk';
-import { CodexEngine, codexThreadOptions, type CodexClient } from '../../src/providers/codex-engine.js';
+import { CODEX_SANDBOX_CONFIG, CodexEngine, codexThreadOptions, type CodexClient } from '../../src/providers/codex-engine.js';
 import type { EngineMessage, EngineRunParams } from '../../src/runner/engine.js';
 
 const never = { canUseTool: async () => { throw new Error('not consulted'); }, preToolUse: async () => { throw new Error('not consulted'); } };
@@ -45,6 +45,12 @@ const collect = async (it: AsyncIterable<EngineMessage>): Promise<EngineMessage[
 
 const started = { type: 'thread.started', thread_id: 'th_1' };
 const cmd = (id: string) => ({ type: 'item.started', item: { id, type: 'command_execution', command: 'ls', aggregated_output: '', status: 'in_progress' } });
+
+describe('CODEX_SANDBOX_CONFIG', () => {
+  it('excludes the temp folders and pins the writable folders to none, whatever the owner\'s Codex config says', () => {
+    expect(CODEX_SANDBOX_CONFIG).toEqual({ sandbox_workspace_write: { exclude_tmpdir_env_var: true, exclude_slash_tmp: true, writable_roots: [] } });
+  });
+});
 
 describe('codexThreadOptions', () => {
   it('fences every run into the project folder with no network and no approvals', () => {

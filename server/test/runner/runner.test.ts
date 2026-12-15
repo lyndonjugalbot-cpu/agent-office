@@ -881,7 +881,7 @@ describe('Runner: each agent on its own provider', () => {
 
   it('a ChatGPT turn that fails on its usage limit waits for the plan', async () => {
     buildBoth([], [{ result: { subtype: 'error_during_execution', costUsd: 0, isError: true, errorText: "You've hit your usage limit. Try again in 2 hours." } }]);
-    expect(await runner.run(onChatGPT())).toMatchObject({ status: 'waiting_for_plan' });
+    expect(await runner.run(onChatGPT())).toMatchObject({ status: 'waiting_for_plan', resetsAt: new Date(new Date(T).getTime() + 2 * 3_600_000) });
   });
 
   it('the step cap ends as budget_reached', async () => {

@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { PROVIDER_LABELS, type Provider, type TaskEventKind } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
-import { isLimitText, limitResetAt } from '../claude/limits.js';
+import { isLimitText, limitResetAt, otherResetAt } from '../claude/limits.js';
 import { blockedRoots, type AppPaths } from '../config/paths.js';
 import type { EventBus } from '../events/bus.js';
 import type { SpikeFindings } from '../gate/findings.js';
@@ -173,6 +173,8 @@ export class Runner {
       ? explainResultError({ code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype })
       : `${PROVIDER_LABELS[provider]}: ${resultError?.text ?? apiError?.text ?? subtype ?? 'ended with an error.'}`;
     const isLimit = (text: string): boolean => (claude ? isLimitText(text, apiError?.code) : LIMIT_RE.test(text));
+    // Another provider names its reset in its own words ("try again at 3:00 PM", "in 2 hours").
+    const resetFrom = (text: string): Date => (!claude && otherResetAt(text, this.now())) || limitResetAt({ text }, this.now());
     const waiting = (resetsAt: Date): RunOutcome => ({
       status: 'waiting_for_plan', costUsd, error: null, resetsAt, ...(overage ? { overage: true as const } : {}),
     });
@@ -180,7 +182,7 @@ export class Runner {
     // The run's error code counts too: a generic "usage limit" is a limit with a rate_limit code (R16).
     const failed = (text: string | undefined, error: string): RunOutcome =>
       text !== undefined && isLimit(text)
-        ? waiting(limitResetAt({ text }, this.now()))
+        ? waiting(resetFrom(text))
         : { status: 'failed', costUsd, error: redactSecrets(error) };
     try {
       const ctx = makeGateContext({
@@ -240,7 +242,7 @@ export class Runner {
             apiError = { code: m.code, text: m.text };
             // P16: with a good sign-in, an assistant rate_limit error is the plan's limit, and the run stops at once.
             if (m.code === 'rate_limit' && (d.signedIn?.(provider) ?? true)) {
-              limitAt = limitResetAt({ text: m.text }, this.now());
+              limitAt = resetFrom(m.text);
               controller.abort();
               break read;
             }

@@ -1033,6 +1033,23 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
     expect(status(a.id)).toBe('working');
   });
 
+  it('a task whose session is another provider\'s starts over with its brief, not a bare "continue"', async () => {
+    wireBoth([], [COST(0)]);
+    const t = row({ agentId: agents[1]!, status: 'queued', sessionId: 's1', nextPrompt: RESUME_PROMPT, startedAt: null, finishedAt: null, instructions: 'Build the page' });
+    sched.kick();
+    await until(() => status(t.id) === 'done');
+    expect(gptEngine.calls[0]!.prompt).toBe(buildFirstPrompt('the brief', 'Build the page'));
+    expect(gptEngine.calls[0]!.resumeSessionId).toBeUndefined();
+  });
+
+  it('a reply to such a task keeps the reply after the brief', async () => {
+    wireBoth([], [COST(0)]);
+    const t = row({ agentId: agents[1]!, status: 'queued', sessionId: 's1', nextPrompt: 'Use blue', startedAt: null, finishedAt: null, instructions: 'Build the page' });
+    sched.kick();
+    await until(() => status(t.id) === 'done');
+    expect(gptEngine.calls[0]!.prompt).toBe(`${buildFirstPrompt('the brief', 'Build the page')}\n\nUse blue`);
+  });
+
   it('with ChatGPT signed out its work stays queued while Claude work runs', async () => {
     gptSignedIn = false;
     wireBoth([COST(0.01)], [COST(0)]);

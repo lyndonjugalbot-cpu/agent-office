@@ -84,9 +84,12 @@ export class TaskScheduler {
     return row.id;
   }
 
-  /** The prompt for a task: continues its session when it has one, otherwise starts over with the first prompt. */
+  /**
+   * The prompt for a task: continues its session when it has one its agent's provider can resume, otherwise starts
+   * over with the first prompt (and the reply after it, if there is one).
+   */
   private promptFor(row: TaskRow, text?: string): string {
-    if (row.sessionId) return text ?? RESUME_PROMPT;
+    if (row.sessionId && !this.sessionElsewhere(row)) return text ?? RESUME_PROMPT;
     const brief = this.d.store.projects.get(row.projectId)?.brief ?? '';
     const first = buildFirstPrompt(brief, row.instructions);
     return text === undefined ? first : `${first}\n\n${text}`;
@@ -253,6 +256,11 @@ export class TaskScheduler {
     this.resetTimer.unref(); // the timer alone never keeps the process alive
   }
 
+  /** The task's saved session is another provider's than its agent's now: the runner starts it fresh (Review Focus 1). */
+  private sessionElsewhere(t: TaskRow): boolean {
+    return t.sessionId !== null && (t.sessionProvider ?? 'claude') !== this.providerOf(t);
+  }
+
   private providerOf(t: TaskRow): Provider {
     return asProvider(this.d.store.agents.get(t.agentId)?.provider ?? 'claude');
   }
@@ -293,7 +301,10 @@ export class TaskScheduler {
       this.active.set(next.id, next.agentId);
       this.activeProvider.set(next.id, asProvider(agent.provider));
       this.changed(next.id);
-      this.start(started, next.nextPrompt ?? this.promptFor(next));
+      // A prompt saved to continue a session the agent's provider can't resume would reach it with no brief: start over.
+      const saved = next.nextPrompt === RESUME_PROMPT ? undefined : (next.nextPrompt ?? undefined);
+      const prompt = this.sessionElsewhere(next) ? this.promptFor(next, saved) : (next.nextPrompt ?? this.promptFor(next));
+      this.start(started, prompt);
     }
   }
 
