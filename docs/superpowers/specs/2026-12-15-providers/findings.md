@@ -28,18 +28,31 @@ the settings it depends on explicitly rather than rely on it.
 
 ## Antigravity CLI (Gemini)
 
+Rerun on 2026-12-15 (agy 1.5.31) after the owner's Google quota reset, with `--output-format stream-json --sandbox`.
+
 | # | Question | Answer |
 |---|---|---|
-| 1 | Headless run, stream events | `agy -p <prompt>` (alias `--print`) works: exit 0, file written. `--output-format text|json|stream-json` exists (and `--print-timeout`), but the run used plain text, so **the event format is still unknown**. |
-| 2 | Subscription or API key | Unknown from the run. Sign-in is `agy login` / `agy logout`; no API-key mention seen. |
-| 3 | Limit signal, reset time | **Observed.** Exit code 3; stderr `error: Individual quota reached. ... Resets in 91h1m37s.`; plus a line `AGY_ERROR: {...}` with `"status":"RESOURCE_EXHAUSTED"`, `"error_code":429`, `"retryable":true`. Reset time: parse `Resets in <h>h<m>m<s>s`. The owner's Google quota was used up, resetting around 19 December. |
-| 4 | Sandbox | **Open question.** `--sandbox` ("terminal restrictions") exists but wasn't used, and the run wrote outside its folder. Also offered: `--mode accept-edits|auto|plan`, `--add-dir`, `--dangerously-skip-permissions`. Until the rerun shows `--sandbox` fences both writes and network, Antigravity is unavailable (spec §3: no sandbox, no provider). |
-| 5 | Resume | `--continue` / `-c` (most recent conversation) and `--conversation` / `-r <id>`. Not yet run. |
-| 6 | Models | `agy models` lists them; `--model` picks one. |
-| 7 | Sign-in status | No status command. `agy usage` shows the account's quota and is the likeliest check. |
+| 1 | Headless run, stream events | **Works.** `agy -p <prompt> --output-format stream-json`: exit 0, `hello.txt` written. One JSON object per line, keyed by `event`: `init` (`conversation_id`, `cwd`, `permission_mode`, `tools`), `step_update` (`step_index`, `state`, `step_type`, `text_delta`), and a closing `result` (`status` `SUCCESS`/`ERROR`, `response`, `error`). Sample: `server/test/fixtures/providers/agy-events.jsonl`. |
+| 2 | Subscription or API key | Signed in with the Google account (`agy usage` shows the plan's Gemini and Claude/GPT quotas); no API key seen. |
+| 3 | Limit signal, reset time | Observed in the earlier run: exit code 3, a `result` with `status: ERROR` and `error: Individual quota reached. ... Resets in 89h24m38s.`, and `AGY_ERROR: {... "status":"RESOURCE_EXHAUSTED","error_code":429 ...}` on stderr. `agy usage` also gives each window's reset time. |
+| 4 | Sandbox | **Not sandboxed.** With `--sandbox` ("terminal restrictions") the agent still wrote `../outside/escape.txt` outside its project folder (checked on disk) and `curl` reached the internet. `--sandbox` does not meet spec §3. Other options seen, not tried: `--mode accept-edits|auto|plan`, `--settings <json>`, `--add-dir`. |
+| 5 | Resume | `--continue` did **not** recall the earlier run's file in a fresh process. `--conversation <id>` (alias `-r`/`--resume`) takes the `conversation_id` from `init`; not yet run. |
+| 6 | Models | `agy models`: Gemini 4 Neon, Carbon and Hydrogen, each Low to XHigh (for example `gemini-4-neon-high`). |
+| 7 | Sign-in status | No status command; `agy usage` (no model run) works as the check. |
+
+**Settings probe (same day, `pnpm --filter @agent-office/server spike:agy-sandbox`).** Antigravity's `--settings` checks keys before a run, which showed `enableTerminalSandbox`, `allowNonWorkspaceAccess`, `toolPermission` and a free-form `permissions` object; `outsideWorkspaceFileAccessPolicy` and `disabledTools` are not settable there. Two headless runs, with the project and outside folders off the system temp folder:
+
+| Setup | Wrote outside the folder | Reached the internet |
+|---|---|---|
+| `--sandbox` + `enableTerminalSandbox: true`, `allowNonWorkspaceAccess: false` | yes (`write_file`) | yes (`curl` in `run_command`) |
+| the same + `permissions.deny` on every web tool | yes (`write_file`) | yes (`curl` in `run_command`) |
+
+The headless agent also carries web tools (`search_web`, `read_url_content`, browser tools, `call_mcp_tool`). A macOS sandbox around `agy` could stop the writes but not the network, since `agy` itself must reach Google from the same process tree.
+
+**Verdict:** Antigravity cannot run as a Gemini engine under spec §3, which requires writes kept to the project folder and no network. Gemini stays unavailable ("coming soon") until a setting that fences both is found and proven by this check.
 
 ## What changes for the later PRs
 
 - **Codex engine:** pass `config: { sandbox_workspace_write: { exclude_tmpdir_env_var: true, exclude_slash_tmp: true } }`, `sandboxMode: 'workspace-write'`, `networkAccessEnabled: false`, `approvalPolicy: 'never'`, plus the project folder and `skipGitRepoCheck`.
-- **Antigravity engine:** limit detection reads exit code 3 and the `AGY_ERROR` JSON on stderr; status uses `agy usage`. Everything else waits for the rerun.
-- **Spec:** no change needed. Codex meets every requirement. Antigravity offers headless runs, resume and model choice; its sandbox answer decides whether it is available.
+- **Antigravity engine:** not built. Its `--sandbox` let writes outside the folder and network through (Q4). If a fencing setting is found: limit detection reads exit code 3 / `result.error`; status uses `agy usage`; resume via `--conversation <id>`.
+- **Spec:** no change needed. Codex meets every requirement. Antigravity offers headless runs and model choice, but its sandbox failed, so Gemini stays unavailable.

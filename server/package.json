@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "spike": "tsx spike/sdk-permissions.spike.ts",
     "spike:providers": "tsx spike/providers/run.ts",
+    "spike:agy-sandbox": "tsx spike/providers/agy-sandbox.ts",
     "claude-login": "tsx src/claude/auth-cli.ts login",
     "claude-logout": "tsx src/claude/auth-cli.ts logout"
   },
