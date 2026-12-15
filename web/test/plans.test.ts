@@ -276,3 +276,121 @@ describe('the Healthcare floor (floors/healthcare.md)', () => {
   it('is sound', () => expect(checkPlan(plan)).toEqual([]));
   it('is the plan the healthcare floor takes', () => expect(planFor('healthcare')).toBe(plan));
 });
+
+describe('the Marketing floor (floors/marketing.md)', () => {
+  const plan = PLANS.marketing;
+  it('seats twelve in three clockwise pinwheels of four, one screen each, as section 1', () => {
+    expect(stationRows(plan)).toEqual([
+      [2.44, 2.44, 1.92, 0.92, 'down', 3, 1, 3.4, 2.22, 'desk', 1],
+      [4.44, 2.44, 0.92, 1.92, 'left', 5, 3, 5.58, 3.4, 'desk', 1],
+      [3.44, 4.44, 1.92, 0.92, 'up', 4, 5, 4.4, 5.58, 'desk', 1],
+      [2.44, 3.44, 0.92, 1.92, 'right', 1, 4, 2.22, 4.4, 'desk', 1],
+      [7.64, 5.74, 1.92, 0.92, 'down', 8, 5, 8.6, 5.52, 'desk', 1],
+      [9.64, 5.74, 0.92, 1.92, 'left', 11, 6, 10.78, 6.7, 'desk', 1],
+      [8.64, 7.74, 1.92, 0.92, 'up', 9, 9, 9.6, 8.88, 'desk', 1],
+      [7.64, 6.74, 0.92, 1.92, 'right', 7, 7, 7.42, 7.7, 'desk', 1],
+      [2.44, 9.24, 1.92, 0.92, 'down', 3, 8, 3.4, 9.02, 'desk', 1],
+      [4.44, 9.24, 0.92, 1.92, 'left', 5, 10, 5.58, 10.2, 'desk', 1],
+      [3.44, 11.24, 1.92, 0.92, 'up', 4, 12, 4.4, 12.38, 'desk', 1],
+      [2.44, 10.24, 0.92, 1.92, 'right', 1, 11, 2.22, 11.2, 'desk', 1],
+    ]);
+  });
+  it('has the wander spots of section 6 and the six lights of section 4', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual([
+      'water', 'coffee', 'island-stool', 'pitch-stage', 'stage-stool', 'brainstorm', 'pouf-pink',
+      'photo-set', 'lounge-sofa', 'lounge-armchair', 'tv', 'window',
+    ]);
+    expect(plan.lights).toHaveLength(6);
+  });
+  it('sets up the pitch stage, photo set, brainstorm poufs, and neon arrow + heart', () => {
+    expect(plan.pieces.filter((p) => p.kind === 'stage').map((p) => p.blocks)).toEqual([null]);
+    expect(plan.pieces.filter((p) => p.kind === 'photo-sweep').map((p) => p.blocks)).toEqual([null]);
+    expect(plan.pieces.filter((p) => p.kind === 'pouf').map((p) => p.tint)).toEqual(['accent2', undefined, '#38c4e8']);
+    expect(plan.wall.filter((w) => w.kind === 'neon').map((w) => w.shape)).toEqual(['arrow', 'heart']);
+    expect(plan.wall.filter((w) => w.kind === 'backdrop')).toHaveLength(1);
+  });
+  it('is sound', () => expect(checkPlan(plan)).toEqual([]));
+  it('is the plan the marketing floor takes', () => expect(planFor('marketing')).toBe(plan));
+});
+
+describe('the Paid Media floor (floors/paid-media.md)', () => {
+  const plan = PLANS['paid-media'];
+  const cd = 'console-desk';
+  it('seats twelve in three console rows of four facing north, two screens each, as section 1', () => {
+    expect(stationRows(plan)).toEqual([
+      [2.64, 3.34, 1.92, 0.92, 'up', 3, 4, 3.6, 4.48, cd, 2],
+      [4.64, 3.34, 1.92, 0.92, 'up', 5, 4, 5.6, 4.48, cd, 2],
+      [6.64, 3.34, 1.92, 0.92, 'up', 7, 4, 7.6, 4.48, cd, 2],
+      [8.64, 3.34, 1.92, 0.92, 'up', 9, 4, 9.6, 4.48, cd, 2],
+      [2.64, 6.14, 1.92, 0.92, 'up', 3, 7, 3.6, 7.28, cd, 2],
+      [4.64, 6.14, 1.92, 0.92, 'up', 5, 7, 5.6, 7.28, cd, 2],
+      [6.64, 6.14, 1.92, 0.92, 'up', 7, 7, 7.6, 7.28, cd, 2],
+      [8.64, 6.14, 1.92, 0.92, 'up', 9, 7, 9.6, 7.28, cd, 2],
+      [2.64, 8.94, 1.92, 0.92, 'up', 3, 10, 3.6, 10.08, cd, 2],
+      [4.64, 8.94, 1.92, 0.92, 'up', 5, 10, 5.6, 10.08, cd, 2],
+      [6.64, 8.94, 1.92, 0.92, 'up', 7, 10, 7.6, 10.08, cd, 2],
+      [8.64, 8.94, 1.92, 0.92, 'up', 9, 10, 9.6, 10.08, cd, 2],
+    ]);
+  });
+  it('has the wander spots of section 6 and two lights (pendant + floor lamp)', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual([
+      'water', 'coffee', 'wall-of-screens', 'supervisor-rail', 'rail-stool', 'on-air', 'on-air-guest',
+      'light-boxes', 'pacing-table', 'pacing-table-south', 'review-sofa', 'review-armchair', 'tv',
+    ]);
+    expect(plan.lights).toHaveLength(2);
+  });
+  it('hangs ten north wall dashboards plus two west dashboards, foam panel and on-air sign', () => {
+    expect(plan.wall.filter((w) => w.kind === 'screen' && w.side === 'north')).toHaveLength(10);
+    expect(plan.wall.filter((w) => w.kind === 'screen' && w.side === 'west')).toHaveLength(2);
+    expect(plan.wall.filter((w) => w.kind === 'foam-panel')).toHaveLength(1);
+    expect(plan.wall.filter((w) => w.kind === 'on-air-sign')).toHaveLength(1);
+  });
+  it('builds the supervisor rail, six console ends, two light boxes and the on-air booth', () => {
+    expect(plan.pieces.filter((p) => p.kind === 'supervisor-rail')).toHaveLength(1);
+    expect(plan.pieces.filter((p) => p.kind === 'console-end')).toHaveLength(6);
+    expect(plan.pieces.filter((p) => p.kind === 'light-box')).toHaveLength(2);
+    expect(plan.pieces.filter((p) => p.kind === 'broadcast-desk')).toHaveLength(1);
+  });
+  it('is sound', () => expect(checkPlan(plan)).toEqual([]));
+  it('is the plan the paid-media floor takes', () => expect(planFor('paid-media')).toBe(plan));
+});
+
+describe('the Support floor (floors/support.md)', () => {
+  const plan = PLANS.support;
+  it('seats twelve in four cubicle columns of three facing west, one screen each, as section 1', () => {
+    expect(stationRows(plan)).toEqual([
+      [2.04, 2.64, 0.92, 1.92, 'left', 3, 3, 3.18, 3.6, 'desk', 1],
+      [2.04, 4.74, 0.92, 1.92, 'left', 3, 5, 3.18, 5.7, 'desk', 1],
+      [2.04, 6.84, 0.92, 1.92, 'left', 3, 7, 3.18, 7.8, 'desk', 1],
+      [4.74, 2.64, 0.92, 1.92, 'left', 6, 3, 5.88, 3.6, 'desk', 1],
+      [4.74, 4.74, 0.92, 1.92, 'left', 6, 5, 5.88, 5.7, 'desk', 1],
+      [4.74, 6.84, 0.92, 1.92, 'left', 6, 7, 5.88, 7.8, 'desk', 1],
+      [7.44, 2.64, 0.92, 1.92, 'left', 8, 3, 8.58, 3.6, 'desk', 1],
+      [7.44, 4.74, 0.92, 1.92, 'left', 8, 5, 8.58, 5.7, 'desk', 1],
+      [7.44, 6.84, 0.92, 1.92, 'left', 8, 7, 8.58, 7.8, 'desk', 1],
+      [10.14, 2.64, 0.92, 1.92, 'left', 11, 3, 11.28, 3.6, 'desk', 1],
+      [10.14, 4.74, 0.92, 1.92, 'left', 11, 5, 11.28, 5.7, 'desk', 1],
+      [10.14, 6.84, 0.92, 1.92, 'left', 11, 7, 11.28, 7.8, 'desk', 1],
+    ]);
+  });
+  it('has the wander spots of section 6 and the eight lights of section 4', () => {
+    expect(plan.spots.map((s) => s.id)).toEqual([
+      'water', 'coffee', 'help-bar', 'help-bar-stool', 'quiet-booth', 'quiet-booth-2',
+      'recharge-teal', 'recharge-pink', 'recharge-gold', 'gong', 'huddle-north', 'huddle-south',
+      'lounge-sofa', 'tv', 'window',
+    ]);
+    expect(plan.lights).toHaveLength(8);
+  });
+  it('builds twelve cubicles with non-blocking panels, status lights and desk lamps, plus booths, gong and help bar', () => {
+    expect(plan.pieces.filter((p) => p.kind === 'cubicle-panel')).toHaveLength(36);
+    expect(plan.pieces.filter((p) => p.kind === 'cubicle-panel').every((p) => p.blocks === null)).toBe(true);
+    expect(plan.pieces.filter((p) => p.kind === 'status-light')).toHaveLength(12);
+    expect(plan.pieces.filter((p) => p.kind === 'desk-lamp')).toHaveLength(12);
+    expect(plan.pieces.filter((p) => p.kind === 'quiet-booth')).toHaveLength(2);
+    expect(plan.pieces.filter((p) => p.kind === 'gong')).toHaveLength(1);
+    expect(plan.pieces.filter((p) => p.kind === 'help-bar')).toHaveLength(1);
+    expect(plan.pieces.filter((p) => p.kind === 'beanbag').map((p) => p.tint)).toEqual([undefined, '#e07a9a', 'accent']);
+  });
+  it('is sound', () => expect(checkPlan(plan)).toEqual([]));
+  it('is the plan the support floor takes', () => expect(planFor('support')).toBe(plan));
+});

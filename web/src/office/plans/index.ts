@@ -10,6 +10,9 @@ import { ENGINEERING_PLAN } from './engineering';
 import { FINANCE_PLAN } from './finance';
 import { GAME_DEVELOPMENT_PLAN } from './game-development';
 import { HEALTHCARE_PLAN } from './healthcare';
+import { MARKETING_PLAN } from './marketing';
+import { PAID_MEDIA_PLAN } from './paid-media';
+import { SUPPORT_PLAN } from './support';
 
 export const PLANS: Readonly<Record<string, FloorPlan>> = {
   academic: ACADEMIC_PLAN,
@@ -18,6 +21,9 @@ export const PLANS: Readonly<Record<string, FloorPlan>> = {
   finance: FINANCE_PLAN,
   'game-development': GAME_DEVELOPMENT_PLAN,
   healthcare: HEALTHCARE_PLAN,
+  marketing: MARKETING_PLAN,
+  'paid-media': PAID_MEDIA_PLAN,
+  support: SUPPORT_PLAN,
 };
 
 /** The plan a department floor of `division` uses. */
