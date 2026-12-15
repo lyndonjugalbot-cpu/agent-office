@@ -150,7 +150,8 @@ export class TaskScheduler {
     if (!RESUMABLE_STATUSES.includes(row.status)) throw new ConflictError('Task cannot be resumed from its current state');
     this.activeAgent(row.agentId);
     const budgetUsd = row.budgetUsd + (extraBudgetUsd ?? 0);
-    if (!hasBudgetLeft(budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
+    // Only Claude's tasks have a dollar cap; another provider's continue with a fresh step cap (spec §5).
+    if (this.providerOf(row) === 'claude' && !hasBudgetLeft(budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
     return this.requeue(row, this.promptFor(row), extraBudgetUsd ? { budgetUsd } : {});
   }
 
