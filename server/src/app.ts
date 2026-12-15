@@ -11,7 +11,7 @@ import { SignInHold } from './claude/sign-in-hold.js';
 import { createSettings, type SettingsService } from './config/settings.js';
 import { CodexEngine, realCodexClient } from './providers/codex-engine.js';
 import { ProviderAuthRunner, fakeProviderAuthRunner, type ProviderAuth } from './providers/auth.js';
-import { ProviderStatuses, fakeProviderProbes, onPath, realProviderProbes, type ProviderProbes } from './providers/status.js';
+import { ProviderStatuses, fakeProviderProbes, realProviderProbes, resolveCodexBinary, type ProviderProbes } from './providers/status.js';
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS } from './gate/findings.js';
 import { execGit } from './git.js';
@@ -83,7 +83,7 @@ function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: stri
  * `home` is the app-data base (its `.agent-office` folder; AGENT_OFFICE_HOME, else the home folder).
  * `realHome` is the owner's real home, used by the gate, Projects and the folder browser (R31).
  */
-export function createApp(o: { home?: string; realHome?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth } = {}): AppDeps {
+export function createApp(o: { home?: string; realHome?: string; bundledRosterDir?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth } = {}): AppDeps {
   const paths = appPaths(o.home);
   const realHome = o.realHome ?? homedir();
   ensureAppDirs(paths); // before openStore: the store's folder must exist, owner-only
@@ -91,7 +91,13 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   if (removeStoredApiKey(paths)) console.log(REMOVED_KEY_LOG);
   const store = openStore(paths.db);
   const events = new EventBus();
-  const roster = new Roster({ dir: paths.rosterDir, url: process.env.AGENT_OFFICE_ROSTER_URL ?? DEFAULT_ROSTER_URL, git: execGit });
+  const bundledDir = o.bundledRosterDir ?? process.env.AGENT_OFFICE_BUNDLED_ROSTER;
+  const roster = new Roster({
+    dir: paths.rosterDir,
+    url: process.env.AGENT_OFFICE_ROSTER_URL ?? DEFAULT_ROSTER_URL,
+    git: execGit,
+    ...(bundledDir ? { bundledDir } : {}),
+  });
   const team = new Team({ store, roster, events });
   const projects = new Projects({ store, events, git: execGit, blockedRoots: blockedRoots(paths, realHome), home: realHome });
 
@@ -143,10 +149,10 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   const claudeEngine = pickEngine(o, paths, realHome);
   // With a fake engine every provider runs on it (tests, e2e: no tool is ever started). Otherwise ChatGPT runs through
   // the `codex` on PATH, on the owner's ChatGPT sign-in only (spec §5).
-  const codexBin = isFake(o) ? null : onPath('codex');
+  const codexBin = isFake(o) ? null : resolveCodexBinary();
   const providerAuth: ProviderAuth = o.providerAuth ?? (isFake(o)
     ? fakeProviderAuthRunner()
-    : new ProviderAuthRunner({ claudeConfigDir: paths.claudeConfigDir, claudeBin: resolveClaudeBinary, codexBin: () => onPath('codex') }));
+    : new ProviderAuthRunner({ claudeConfigDir: paths.claudeConfigDir, claudeBin: resolveClaudeBinary, codexBin: resolveCodexBinary }));
   const chatgptEngine = isFake(o) ? claudeEngine : new CodexEngine({
     client: () => realCodexClient(codexBin),
     credential: () => (providerStatuses.signedIn('chatgpt') ? 'none' : `chatgpt-${providerStatuses.state('chatgpt')}`),

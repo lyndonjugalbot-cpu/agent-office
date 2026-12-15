@@ -36,7 +36,7 @@ export function providerAuthCommand(
     }
   }
   if (!o.codexBin) {
-    throw new ValidationError('Codex CLI is not installed on this Mac. Install it to sign in with ChatGPT.');
+    throw new ValidationError('Codex CLI is not installed. Install it to sign in with ChatGPT.');
   }
   return { file: o.codexBin, args: [action], env: cleanEnv() };
 }

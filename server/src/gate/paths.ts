@@ -14,7 +14,7 @@ const MAX_HOPS = 40;
  */
 function expand(raw: string, ctx: PathCtx): string {
   if (raw === '~') return ctx.home;
-  if (raw.startsWith('~/')) return ctx.home + '/' + raw.slice(2);
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(ctx.home, raw.slice(2));
   return raw;
 }
 
@@ -24,8 +24,10 @@ function expand(raw: string, ctx: PathCtx): string {
  * parent. Missing segments are appended as-is.
  */
 function walk(abs: string): string {
-  const queue = abs.split('/').filter((s) => s !== '');
-  let cur = '/';
+  const root = path.parse(abs).root || '/';
+  const rel = abs.slice(root.length);
+  const queue = rel.split(/[\\/]+/).filter((s) => s !== '');
+  let cur = root;
   let hops = 0;
   while (queue.length) {
     const seg = queue.shift() as string;
@@ -57,8 +59,13 @@ function walk(abs: string): string {
     } catch {
       return UNRESOLVABLE;
     }
-    if (path.isAbsolute(target)) cur = '/';
-    queue.unshift(...target.split('/').filter((s) => s !== ''));
+    if (path.isAbsolute(target)) {
+      const tRoot = path.parse(target).root || '/';
+      cur = tRoot;
+      queue.unshift(...target.slice(tRoot.length).split(/[\\/]+/).filter((s) => s !== ''));
+    } else {
+      queue.unshift(...target.split(/[\\/]+/).filter((s) => s !== ''));
+    }
   }
   return cur;
 }
@@ -103,8 +110,14 @@ export function resolvePath(raw: string, ctx: PathCtx): string {
   return all[all.length - 1];
 }
 
-export function isInside(p: string, root: string): boolean {
+export function isInside(p: string, root: string, caseInsensitive: boolean = process.platform === 'win32'): boolean {
   // The sentinel is never inside anything (and nothing is inside it), so it cannot fail open.
   if (p === UNRESOLVABLE || root === UNRESOLVABLE) return false;
+  if (caseInsensitive) {
+    const norm = (s: string) => s.replace(/\\/g, '/').toLowerCase();
+    const np = norm(p);
+    const nr = norm(root);
+    return np === nr || np.startsWith(nr.endsWith('/') ? nr : nr + '/');
+  }
   return p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 }

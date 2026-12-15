@@ -203,6 +203,27 @@ describe('Roster', () => {
     await Promise.all([first, second]);
     expect(gitCalls).toEqual([['clone', '--depth', '1', URL, dir], ['pull', '--ff-only']]);
   });
+  it('falls back to bundledDir when git is unavailable or clone fails', async () => {
+    const noGit: GitRunner = async () => {
+      throw new Error('spawn git ENOENT');
+    };
+    const r = new Roster({ dir, url: URL, git: noGit, bundledDir: FIX });
+    const st = await r.ensureCloned();
+    expect(st.available).toBe(true);
+    expect(st.error).toBeNull();
+    expect(r.list().length).toBeGreaterThan(0);
+    expect(existsSync(join(dir, 'divisions.json'))).toBe(true);
+  });
+  it('does not mask git clone errors when bundledDir is empty (no divisions.json)', async () => {
+    const emptyBundle = mkdtempSync(join(tmpdir(), 'roster-empty-'));
+    const noGit: GitRunner = async () => {
+      throw new Error('network down');
+    };
+    const r = new Roster({ dir, url: URL, git: noGit, bundledDir: emptyBundle });
+    const st = await r.ensureCloned();
+    expect(st.available).toBe(false);
+    expect(st.error).toMatch(/network down/);
+  });
 });
 
 describe('execGit', () => {

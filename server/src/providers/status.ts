@@ -3,12 +3,15 @@
  * Checking never starts a run and never uses an API key. Claude's card is built from the existing Claude check.
  */
 import { execFile, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import {
   PROVIDERS, RUNNABLE_PROVIDERS,
   type ClaudeState, type ClaudeView, type Provider, type ProviderStatus,
 } from '@agent-office/shared';
 import { AUTH_CHECK_TIMEOUT_MS, AUTH_RECHECK_MS } from '../claude/auth-status.js';
+import { asUnpackedPath } from '../claude/binary.js';
 
 export type ProviderReading = { installed: boolean; state: ClaudeState; detail: string | null };
 export type ProviderProbe = () => Promise<ProviderReading>;
@@ -77,14 +80,60 @@ export function fakeProviderProbes(chatgptOverride?: string): ProviderProbes {
   };
 }
 
-/** The path of a command on PATH, or null. Looked up once, at start. */
-export function onPath(cmd: string): string | null {
-  const r = spawnSync('/usr/bin/which', [cmd], { encoding: 'utf8', env: cleanEnv() });
-  return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+/** Platform-appropriate PATH lookup command (`where.exe` on Windows, `which` on POSIX). */
+export function pathLookupCommand(cmd: string, platform: NodeJS.Platform = process.platform): { file: string; args: string[] } {
+  return platform === 'win32' ? { file: 'where.exe', args: [cmd] } : { file: 'which', args: [cmd] };
+}
+
+/** Picks the executable path from `which`/`where.exe` stdout, preferring `.exe`/`.cmd` over extensionless POSIX shims on win32. */
+export function pickPathCandidate(stdout: string, platform: NodeJS.Platform = process.platform): string | null {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return null;
+  if (platform === 'win32') {
+    const exe = lines.find((l) => /\.(exe|cmd|bat)$/i.test(l));
+    if (exe) return exe;
+  }
+  return lines[0] ?? null;
+}
+
+/** The path of a command on PATH, or null. */
+export function onPath(cmd: string, platform: NodeJS.Platform = process.platform): string | null {
+  const { file, args } = pathLookupCommand(cmd, platform);
+  const r = spawnSync(file, args, { encoding: 'utf8', env: cleanEnv() });
+  if (r.status !== 0 || !r.stdout) return null;
+  return pickPathCandidate(r.stdout, platform);
+}
+
+const CODEX_TARGETS: Record<string, { pkg: string; triple: string; bin: string }> = {
+  'darwin-arm64': { pkg: '@openai/codex-darwin-arm64', triple: 'aarch64-apple-darwin', bin: 'codex' },
+  'darwin-x64': { pkg: '@openai/codex-darwin-x64', triple: 'x86_64-apple-darwin', bin: 'codex' },
+  'linux-x64': { pkg: '@openai/codex-linux-x64', triple: 'x86_64-unknown-linux-musl', bin: 'codex' },
+  'linux-arm64': { pkg: '@openai/codex-linux-arm64', triple: 'aarch64-unknown-linux-musl', bin: 'codex' },
+  'win32-x64': { pkg: '@openai/codex-win32-x64', triple: 'x86_64-pc-windows-msvc', bin: 'codex.exe' },
+  'win32-arm64': { pkg: '@openai/codex-win32-arm64', triple: 'aarch64-pc-windows-msvc', bin: 'codex.exe' },
+};
+
+/** Resolves `codex` from PATH first, falling back to `@openai/codex-sdk`'s bundled platform binary (unpacked from asar). */
+export function resolveCodexBinary(): string | null {
+  const fromPath = onPath('codex');
+  if (fromPath) return fromPath;
+  const t = CODEX_TARGETS[`${process.platform}-${process.arch}`];
+  if (!t) return null;
+  try {
+    const sdkReq = createRequire(createRequire(import.meta.url).resolve('@openai/codex-sdk'));
+    const pkgDir = dirname(sdkReq.resolve(`${t.pkg}/package.json`));
+    const candidate = asUnpackedPath(join(pkgDir, 'vendor', t.triple, 'codex', t.bin));
+    return existsSync(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
 }
 
 export function realProviderProbes(): ProviderProbes {
-  return { chatgpt: codexProbe(() => onPath('codex')), gemini: agyProbe(() => onPath('agy')) };
+  return { chatgpt: codexProbe(() => resolveCodexBinary()), gemini: agyProbe(() => onPath('agy')) };
 }
 
 type Entry = ProviderReading & { checkedAt: string };

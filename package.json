@@ -13,6 +13,10 @@
     "claude-login": "pnpm --dir server claude-login",
     "claude-logout": "pnpm --dir server claude-logout",
     "start": "pnpm --filter @agent-office/web build && pnpm --filter @agent-office/server start",
+    "desktop:build": "pnpm --filter @agent-office/web build && pnpm --filter @agent-office/desktop build",
+    "desktop:dev": "pnpm desktop:build && pnpm --filter @agent-office/desktop start",
+    "desktop:pack:dir": "pnpm desktop:build && pnpm --filter @agent-office/desktop pack:dir",
+    "desktop:pack": "pnpm desktop:build && pnpm --filter @agent-office/desktop pack",
     "art": "bash art/blender/build.sh"
   },
   "engines": {

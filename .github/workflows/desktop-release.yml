@@ -1,0 +1,101 @@
+name: Desktop Release (macOS & Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_windows:
+        description: 'Also build experimental Windows .exe installer (requires Windows sandbox verification before public release)'
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-macos:
+    name: Build macOS (arm64)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck & unit tests
+        run: |
+          pnpm typecheck
+          pnpm test
+
+      - name: Bundle offline roster snapshot
+        run: pnpm --filter @agent-office/desktop bundle-roster
+
+      - name: Build web & desktop shell
+        run: pnpm desktop:build
+
+      - name: Package macOS .dmg
+        run: pnpm --filter @agent-office/desktop pack
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-office-macos-arm64
+          path: desktop/release/*.dmg
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x64, opt-in)
+    if: github.event_name == 'workflow_dispatch' && inputs.include_windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Bundle offline roster snapshot
+        run: pnpm --filter @agent-office/desktop bundle-roster
+
+      - name: Build web & desktop shell
+        run: pnpm desktop:build
+
+      - name: Package Windows .exe
+        run: pnpm --filter @agent-office/desktop pack
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-office-windows-x64
+          path: desktop/release/*.exe
+          if-no-files-found: error
