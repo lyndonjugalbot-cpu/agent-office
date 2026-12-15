@@ -7,8 +7,14 @@ export type ProjectRow = Omit<Project, 'folderExists' | 'hasGit'>;
  * `sessionCostUsd`: the last cumulative cost the SDK reported for the task's session (Ruling R42). `sessionProvider`:
  * whose session `sessionId` is (null: Claude's, from before providers).
  */
-export type TaskRow = Omit<Task, 'currentAction'> & { nextPrompt: string | null; sessionCostUsd: number; sessionProvider: string | null };
-export type TaskInsert = Omit<TaskRow, 'id' | 'sessionCostUsd' | 'sessionProvider'> & { sessionCostUsd?: number; sessionProvider?: string | null };
+export type TaskRow = Omit<Task, 'currentAction' | 'runningOn'> & {
+  nextPrompt: string | null; sessionCostUsd: number; sessionProvider: string | null;
+  /** The provider the task runs on after a fallback (spec §6); null: its agent's own. */
+  runProvider: string | null;
+};
+export type TaskInsert = Omit<TaskRow, 'id' | 'sessionCostUsd' | 'sessionProvider' | 'runProvider'> & {
+  sessionCostUsd?: number; sessionProvider?: string | null; runProvider?: string | null;
+};
 
 export interface Store {
   settings: { get(key: string): string | null; set(key: string, value: string): void };

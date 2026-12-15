@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { formatResetTime, RESUME_PROMPT, type CreateTaskBody, type ServerEvent, type TaskStatus } from '@agent-office/shared';
+import { formatResetTime, RESUME_PROMPT, type CreateTaskBody, type Provider, type ServerEvent, type TaskStatus } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { RESET_GRACE_MS } from '../../src/claude/limits.js';
@@ -57,7 +57,7 @@ function wire(): void {
     store, runner, approvals: approvalsRef, events: bus,
     team: new Team({ store, roster, events: bus }),
     projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
-    settings: () => ({ concurrency, defaultBudgetUsd: 5 }),
+    settings: () => ({ concurrency, defaultBudgetUsd: 5, providerOrder: [] }), // no fallback: Claude-only tests
     signedIn: () => signedIn, onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
   });
 }
@@ -226,6 +226,12 @@ describe('TaskScheduler', () => {
     const done = row({ sessionId: null, instructions: 'orig' });
     sched.reply(done.id, 'more');
     expect(engine.calls.at(-1)!.prompt).toBe(buildFirstPrompt('the brief', 'orig') + '\n\nmore');
+  });
+
+  it('a reply is kept in the task\'s history', () => {
+    const done = row({ sessionId: 's1' });
+    sched.reply(done.id, 'make it blue');
+    expect(store.events.list(done.id).find((e) => e.kind === 'replied')).toMatchObject({ summary: 'make it blue' });
   });
 
   it('reply queues while agent busy', () => {
@@ -940,6 +946,10 @@ describe('the task view', () => {
     const t = sched.create(body());
     store.tasks.update(t.id, { sessionProvider: 'chatgpt' });
     expect(sched.view(t.id)).not.toHaveProperty('sessionProvider');
+    expect(sched.view(t.id).runningOn).toBeNull();
+    store.tasks.update(t.id, { runProvider: 'chatgpt' });
+    expect(sched.view(t.id)).not.toHaveProperty('runProvider');
+    expect(sched.view(t.id).runningOn).toBe('chatgpt');
   });
 });
 
@@ -947,6 +957,8 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
   let claudeEngine: FakeEngine;
   let gptEngine: FakeEngine;
   let gptSignedIn: boolean;
+  /** The fallback order; empty (fallback off) except in the fallback tests. */
+  let order: Provider[];
   let E: number;
   const LIMIT_THEN = (): FakeStep[] => [{ limit: { resetsAt: E } }, { result: { costUsd: 0 } }];
   function wireBoth(claude: FakeStep[][], gpt: FakeStep[][]): void {
@@ -961,7 +973,7 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       store, runner, approvals: approvalsRef, events: bus,
       team: new Team({ store, roster, events: bus }),
       projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
-      settings: () => ({ concurrency, defaultBudgetUsd: 5 }),
+      settings: () => ({ concurrency, defaultBudgetUsd: 5, providerOrder: order }),
       signedIn: (p) => (p === 'chatgpt' ? gptSignedIn : signedIn), onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
     });
   }
@@ -982,6 +994,7 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     E = Math.floor(nowDate.getTime() / 1000) + 2 * 3600;
     gptSignedIn = true;
+    order = [];
     for (const i of [1, 2]) store.agents.update(agents[i]!, { provider: 'chatgpt', model: 'default' });
   });
   afterEach(() => {
@@ -1054,6 +1067,88 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
     wireBoth([], [HOLD]);
     const t = row({ agentId: agents[1]!, status: 'budget_reached', budgetUsd: 1, costUsd: 1, sessionId: 'th_1', sessionProvider: 'chatgpt' });
     expect(sched.resume(t.id).budgetUsd).toBe(1);
+  });
+
+  describe('falling back (spec §6)', () => {
+    beforeEach(() => {
+      order = ['claude', 'chatgpt', 'gemini'];
+    });
+    const lastProviderEvent = (id: number) => store.events.list(id).filter((e) => e.kind === 'provider').at(-1)?.summary;
+
+    it('a Claude limit moves the task to ChatGPT, from a handoff, and finishes there', async () => {
+      wireBoth([[{ say: 'I edited the page' }, ...LIMIT_THEN()]], [COST(0)]);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'done');
+      expect(lastProviderEvent(a.id)).toBe('Continued on ChatGPT (Claude reached its limit)');
+      const prompt = gptEngine.calls[0]!.prompt;
+      expect(prompt).toContain('Claude worked on this task before you and reached its plan limit.');
+      expect(prompt).toContain('Agent: I edited the page');
+      expect(gptEngine.calls[0]).toMatchObject({ model: 'default', resumeSessionId: undefined });
+      expect(sched.view(a.id).runningOn).toBe('chatgpt');
+      expect(store.agents.get(agents[0]!)!.provider).toBe('claude'); // the agent's own provider never changes
+    });
+
+    it('with ChatGPT signed out it waits for Claude', async () => {
+      gptSignedIn = false;
+      wireBoth([LIMIT_THEN()], []);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'waiting_for_plan');
+      await settle();
+      expect(status(a.id)).toBe('waiting_for_plan');
+      expect(lastProviderEvent(a.id)).toBeUndefined();
+    });
+
+    it('a provider that cannot run yet (Gemini) is skipped, even first in the order', async () => {
+      order = ['gemini', 'chatgpt', 'claude'];
+      wireBoth([LIMIT_THEN()], [COST(0)]);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'done');
+      expect(lastProviderEvent(a.id)).toBe('Continued on ChatGPT (Claude reached its limit)');
+    });
+
+    it('with every provider limited it waits, without bouncing between them', async () => {
+      wireBoth([LIMIT_THEN()], [LIMIT_THEN()]);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'waiting_for_plan' && gptEngine.calls.length === 1);
+      await settle();
+      expect(status(a.id)).toBe('waiting_for_plan');
+      expect(claudeEngine.calls).toHaveLength(1);
+      expect(store.events.list(a.id).filter((e) => e.kind === 'provider')).toHaveLength(1);
+    });
+
+    it('when Claude resets, the next step goes back to Claude from a handoff', async () => {
+      wireBoth([LIMIT_THEN(), COST(0)], [[{ say: 'half done' }, ...LIMIT_THEN()]]);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'waiting_for_plan' && gptEngine.calls.length === 1);
+      await settle();
+      await clockTo(E * 1000 + RESET_GRACE_MS);
+      await until(() => status(a.id) === 'done');
+      expect(lastProviderEvent(a.id)).toBe('Back on Claude');
+      expect(claudeEngine.calls).toHaveLength(2);
+      expect(claudeEngine.calls[1]!.prompt).toContain('ChatGPT worked on this task while Claude was at its plan limit.');
+      expect(claudeEngine.calls[1]!.prompt).toContain('Agent: half done');
+      expect(sched.view(a.id).runningOn).toBeNull();
+    });
+
+    it('a fallback run that is working is never interrupted to go back', async () => {
+      wireBoth([LIMIT_THEN()], [HOLD]);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'working' && gptEngine.calls.length === 1);
+      await clockTo(E * 1000 + RESET_GRACE_MS);
+      for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+      expect(status(a.id)).toBe('working');
+      expect(sched.view(a.id).runningOn).toBe('chatgpt');
+      expect(claudeEngine.calls).toHaveLength(1);
+    });
+
+    it('the owner\'s Stop is never turned into a fallback', async () => {
+      wireBoth([HOLD], []);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'working');
+      sched.stop(a.id);
+      await until(() => status(a.id) === 'stopped');
+      expect(gptEngine.calls).toHaveLength(0);
+    });
   });
 
   it('with ChatGPT signed out its work stays queued while Claude work runs', async () => {

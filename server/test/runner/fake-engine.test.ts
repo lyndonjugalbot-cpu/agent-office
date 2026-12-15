@@ -87,6 +87,14 @@ describe('FakeEngine', () => {
     // Used once: the same resume again has no script left.
     await expect(collect(e, resumed)).rejects.toThrow('FakeEngine: no script for prompt');
   });
+  it('a fresh session in a folder whose run stopped at a limit goes on after it (a handoff to another provider)', async () => {
+    const e = new FakeEngine([{ match: 'LIM', steps: [{ limit: { resetsInS: 5 } }, { say: 'after' }, { result: { costUsd: 0 } }] }], { now: () => 1_000_000 });
+    await collect(e, { ...params, prompt: 'Task:\nLIM', cwd: '/p1' });
+    expect(texts(await collect(e, { ...params, prompt: 'Task:\nLIM\n\nClaude worked on this task before you…', cwd: '/p1' }))).toEqual(['after']);
+    const other = await collect(e, { ...params, prompt: 'Task:\nLIM', cwd: '/p2' });
+    expect(other.map((m) => m.kind)).toEqual(['session', 'rate_limit']);
+  });
+
   it('a limit step ends the run even when the reader reads on, and takes resetsAt as given', async () => {
     const out = await collect(new FakeEngine([[{ limit: { resetsAt: 1796846400 } }, { say: 'never' }]]), params);
     expect(out.map((m) => m.kind)).toEqual(['session', 'rate_limit']);

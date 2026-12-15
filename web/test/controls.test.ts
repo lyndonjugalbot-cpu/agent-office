@@ -1,6 +1,6 @@
 import { TASK_STATUSES } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { costText, sizeText, taskControls } from '../src/panels/controls';
+import { costText, runningOn, sizeText, taskControls } from '../src/panels/controls';
 
 describe('taskControls', () => {
   it.each(['queued', 'working', 'waiting_for_you', 'waiting_for_plan'] as const)('%s can be stopped only', (s) => {
@@ -35,5 +35,13 @@ describe('tasks on providers that report no cost (ChatGPT)', () => {
   it('history shows no cost for them', () => {
     expect(costText(0, 'chatgpt')).toBeNull();
     expect(costText(0.5, 'claude')).toBe('≈ $0.50 usage');
+  });
+});
+
+describe('a task running on another provider (fallback)', () => {
+  it('runs on its fallback while it has one, else on its agent\'s provider', () => {
+    expect(runningOn({ runningOn: 'chatgpt' }, 'claude')).toBe('chatgpt');
+    expect(runningOn({ runningOn: null }, 'claude')).toBe('claude');
+    expect(runningOn({}, 'chatgpt')).toBe('chatgpt');
   });
 });

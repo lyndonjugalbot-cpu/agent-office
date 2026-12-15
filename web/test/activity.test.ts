@@ -45,3 +45,11 @@ describe('other providers in the activity log', () => {
     expect(eventLine(ev('finished', 'Finished', { costUsd: 0, numTurns: 1, subtype: 'success', provider: 'chatgpt' }))).toBe('Done · 1 turn');
   });
 });
+
+describe('provider fallback lines', () => {
+  const ev = (kind: TaskEvent['kind'], summary: string): TaskEvent => ({ id: 1, taskId: 1, seq: 1, at: 't', kind, summary, detail: null });
+  it('an owner reply reads as theirs, and a provider move as written', () => {
+    expect(eventLine(ev('replied', 'make it blue'))).toBe('You: make it blue');
+    expect(eventLine(ev('provider', 'Continued on ChatGPT (Claude reached its limit)'))).toBe('Continued on ChatGPT (Claude reached its limit)');
+  });
+});

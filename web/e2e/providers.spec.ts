@@ -12,7 +12,7 @@ async function giveTask(page: Page, agentId: number, instructions: string): Prom
   expect(res.ok()).toBeTruthy();
   return (await res.json()).id as number;
 }
-async function view(page: Page, id: number): Promise<{ task: { status: string }; events: { summary: string }[] }> {
+async function view(page: Page, id: number): Promise<{ task: { status: string; runningOn?: string | null }; events: { summary: string }[] }> {
   return (await page.request.get(`/api/tasks/${id}`)).json();
 }
 
@@ -36,11 +36,12 @@ test('a ChatGPT agent works in its sandbox: no approval, a sandboxed tag, no cos
 });
 
 // Last in this file: the ChatGPT limit it sets holds ChatGPT work for a minute after its reset.
-test('a ChatGPT limit holds only ChatGPT work, and says so', async ({ page }) => {
+test('a ChatGPT limit moves the task to Claude, which finishes it', async ({ page }) => {
   await setup(page);
   const gpt = await giveTask(page, await hire(page, SLUG, 'chatgpt'), 'Limited E2E-LIMIT');
-  await expect.poll(async () => (await view(page, gpt)).task.status).toBe('waiting_for_plan');
-  expect((await view(page, gpt)).events.at(-1)!.summary).toMatch(/^Waiting for your ChatGPT plan · resets /);
-  const claude = await giveTask(page, await hire(page, SLUG), 'Quick job [e2e:quick]');
-  await expect.poll(async () => (await view(page, claude)).task.status).toBe('done');
+  await expect.poll(async () => (await view(page, gpt)).task.status).toBe('done');
+  const v = await view(page, gpt);
+  expect(v.events.map((e) => e.summary)).toContain('Continued on Claude (ChatGPT reached its limit)');
+  expect(v.events.map((e) => e.summary)).toContain('Back after the reset');
+  expect(v.task.runningOn).toBe('claude');
 });

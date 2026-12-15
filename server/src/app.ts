@@ -120,7 +120,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   // can't see keeps it closed until the owner's Check again.
   // Fake status checks whenever the engine is fake, as for Claude's (P3): tests and e2e start no tool.
   const providerStatuses = new ProviderStatuses({
-    probes: o.providerProbes ?? (isFake(o) ? fakeProviderProbes() : realProviderProbes()),
+    probes: o.providerProbes ?? (isFake(o) ? fakeProviderProbes(join(paths.root, 'fake-chatgpt')) : realProviderProbes()),
     // A provider that becomes signed in may start its waiting work.
     onChange: () => {
       settingsRef?.announce();
@@ -170,7 +170,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     events,
     team,
     projects,
-    settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
+    settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd(), providerOrder: settings.providerOrder() }),
     plan,
     // Nothing starts until a sign-in is known, nor while a sign-in failure holds the queue.
     // A provider's work starts only once its sign-in is known good: Claude's through the sign-in hold (R13, R22).

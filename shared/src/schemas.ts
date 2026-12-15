@@ -80,11 +80,13 @@ export const Task = z.object({
   startedAt: z.string().nullable(),
   finishedAt: z.string().nullable(),
   currentAction: z.string().nullable(),
+  /** The provider the task runs on when it fell back from its agent's (spec §6); null on the agent's own. */
+  runningOn: z.string().nullable().optional(),
 });
 export type Task = z.infer<typeof Task>;
 
 /** `waiting`: the task waits for the Claude plan's reset (P9). */
-export const TaskEventKind = z.enum(['said', 'action', 'action_failed', 'approval', 'finished', 'waiting']);
+export const TaskEventKind = z.enum(['said', 'action', 'action_failed', 'approval', 'finished', 'waiting', 'replied', 'provider']);
 export type TaskEventKind = z.infer<typeof TaskEventKind>;
 
 export const TaskEvent = z.object({

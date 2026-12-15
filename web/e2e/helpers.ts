@@ -153,6 +153,16 @@ export async function renderInfo(page: Page): Promise<{ calls: number; triangles
   return reading!;
 }
 
+/** Signs the e2e server's fake ChatGPT in or out (it reads this file on every check) and has it check now. */
+export async function setFakeChatgpt(page: Page, state: 'signed_in' | 'signed_out'): Promise<void> {
+  const dir = join(prepareE2eEnv().home, '.agent-office');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'fake-chatgpt'), state);
+  const res = await page.request.post('/api/providers/chatgpt/status', { headers: API_HEADERS, data: {} });
+  expect(res.ok()).toBeTruthy();
+  expect((await res.json()).state).toBe(state);
+}
+
 /**
  * Sets the fake sign-in state the e2e server reports (the server reads this file on every check). Unless `check` is
  * false it also asks the server to check now and expects that state back.
