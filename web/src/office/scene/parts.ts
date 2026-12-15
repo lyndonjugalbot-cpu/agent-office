@@ -82,7 +82,7 @@ const WALL_MODEL: Record<WallKind, InteriorName> = {
 };
 /** Pieces whose model is one unit long and is stretched along the piece's run (its area's long side). */
 /** Pieces whose model is stretched along their area's long side instead of turned by their facing. */
-export const STRETCHED: ReadonlySet<PieceKind> = new Set(['glass-wall', 'desk-corner', 'curtain', 'low-shelf', 'partition-panel', 'cubicle-panel']);
+export const STRETCHED: ReadonlySet<PieceKind> = new Set(['glass-wall', 'desk-corner', 'curtain', 'low-shelf', 'partition-panel', 'cubicle-panel', 'planter-box']);
 const LIGHT_MODEL: Record<Light['kind'], InteriorName> = { pendant: 'pendant', 'floor-lamp': 'floor-lamp', chandelier: 'chandelier' };
 /** The theme feature's models and their offsets along the feature's length. */
 const FEATURE: Record<FeatureProp, Array<[InteriorName, number]>> = {

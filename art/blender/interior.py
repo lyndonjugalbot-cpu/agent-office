@@ -1561,10 +1561,10 @@ def build_wall_foam_panel():
             box("tile", x0, 0.01, h0, x0 + 0.31, 0.05, h0 + 0.31, mat)
 
 def build_wall_on_air_sign():
-    """Glowing red ON AIR bar 0.9 x 0.1 x 0.3, facing +y."""
-    box("casing", -0.45, -0.04, 0, 0.45, 0.02, 0.30, black_matte())
-    box("bezel", -0.43, 0.02, 0.02, 0.43, 0.035, 0.28, accent2())
-    box("glow_bar", -0.38, 0.035, 0.06, 0.38, 0.05, 0.24, glow_red())
+    """Glowing red ON AIR bar 0.9 x 0.16 x 0.3, facing +y; stands proud of wall-foam-panel."""
+    box("casing", -0.45, -0.04, 0, 0.45, 0.09, 0.30, black_matte())
+    box("bezel", -0.43, 0.09, 0.02, 0.43, 0.105, 0.28, accent2())
+    box("glow_bar", -0.38, 0.105, 0.06, 0.38, 0.12, 0.24, glow_red())
 
 def build_cubicle_panel():
     """One tile of felt cubicle partition 1.0 x 0.05 x 1.30 (app stretches along its long side);
