@@ -15,7 +15,7 @@ describe('parseJsonl', () => {
 
 describe('eventTypes', () => {
   it('counts by type, kind or msg.type', () => {
-    expect(eventTypes([{ type: 'a' }, { kind: 'a' }, { msg: { type: 'b' } }, {}])).toEqual({ a: 2, b: 1, '?': 1 });
+    expect(eventTypes([{ type: 'a' }, { kind: 'a' }, { msg: { type: 'b' } }, { event: 'init' }, {}])).toEqual({ a: 2, b: 1, init: 1, '?': 1 });
   });
 });
 

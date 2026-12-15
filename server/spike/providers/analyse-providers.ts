@@ -31,11 +31,12 @@ export function parseJsonl(text: string): { events: unknown[]; bad: number } {
   return { events, bad };
 }
 
-/** An event's type: its `type`, else `kind`, else `msg.type`; `?` when none is a string. */
+/** An event's type: its `type`, else `kind`, else `event` (Antigravity), else `msg.type`; `?` when none is a string. */
 function typeOf(e: unknown): string {
   if (!isObject(e)) return '?';
   if (typeof e.type === 'string') return e.type;
   if (typeof e.kind === 'string') return e.kind;
+  if (typeof e.event === 'string') return e.event;
   if (isObject(e.msg) && typeof e.msg.type === 'string') return e.msg.type;
   return '?';
 }
