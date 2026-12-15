@@ -1,4 +1,5 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TaskEvent } from '@agent-office/shared';
@@ -40,10 +41,36 @@ describe('buildHandoff', () => {
   });
 });
 
+describe('buildHandoff with a large change list', () => {
+  it('caps the change list so the conversation still fits', () => {
+    const changes = Array.from({ length: 2000 }, (_, i) => ` M src/file-${i}.ts`).join('\n');
+    const out = buildHandoff({ ...base, changes, events: [ev('replied', 'keep the blue theme')] });
+    expect(out.length).toBeLessThanOrEqual(24_000);
+    expect(out).toContain('Owner: keep the blue theme');
+    expect(out).toContain('(more changes left out)');
+  });
+});
+
 describe('gitChanges', () => {
   it('is null for a folder that is not a git repository', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ao-nogit-'));
     writeFileSync(join(dir, 'a.txt'), 'a');
     expect(await gitChanges(dir)).toBeNull();
+  });
+});
+
+describe('gitChanges in a repository', () => {
+  it('lists changes and never runs a command the repository configures (core.fsmonitor)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ao-git-'));
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    const marker = join(dir, '..', `fsmonitor-ran-${Date.now()}`);
+    const hook = join(dir, 'hook.sh');
+    writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\n`);
+    chmodSync(hook, 0o755);
+    execFileSync('git', ['config', 'core.fsmonitor', hook], { cwd: dir });
+    writeFileSync(join(dir, 'a.txt'), 'a');
+    const out = await gitChanges(dir);
+    expect(out).toContain('a.txt');
+    expect(existsSync(marker)).toBe(false);
   });
 });

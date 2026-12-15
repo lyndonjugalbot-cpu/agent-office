@@ -5,6 +5,8 @@ import { buildFirstPrompt } from '../runner/persona.js';
 /** The longest handoff prompt the next provider gets (spec §6). */
 export const HANDOFF_MAX_CHARS = 24_000;
 const GIT_TIMEOUT_MS = 10_000;
+/** The most of the git summary a handoff carries, so a big change list never pushes out the conversation. */
+export const HANDOFF_CHANGES_MAX_CHARS = 4_000;
 
 export interface HandoffInput {
   instructions: string;
@@ -45,8 +47,11 @@ export function buildHandoff(o: HandoffInput): string {
     : `${PROVIDER_LABELS[o.from]} worked on this task while ${PROVIDER_LABELS[o.to]} was at its plan limit.`;
   const head = `${buildFirstPrompt(o.brief, o.instructions)}\n\n${who} Continue the task from where it was left. `
     + 'Read the project files to see the current state; do not redo finished work.';
-  const changes = o.changes?.trim()
-    ? `Uncommitted changes in the project folder:\n${o.changes.trimEnd()}`
+  const listed = o.changes && o.changes.length > HANDOFF_CHANGES_MAX_CHARS
+    ? `${o.changes.slice(0, Math.max(o.changes.lastIndexOf('\n', HANDOFF_CHANGES_MAX_CHARS), 1) > 1 ? o.changes.lastIndexOf('\n', HANDOFF_CHANGES_MAX_CHARS) : HANDOFF_CHANGES_MAX_CHARS)}\n(more changes left out)`
+    : o.changes;
+  const changes = listed?.trim()
+    ? `Uncommitted changes in the project folder:\n${listed.trimEnd()}`
     : 'No git summary of the project folder is available.';
   const lines = o.events.map(line).filter((l): l is string => l !== null);
   const assemble = (kept: string[], dropped: number): string => {
@@ -65,15 +70,21 @@ export function buildHandoff(o: HandoffInput): string {
   return out.length <= max ? out : out.slice(0, max);
 }
 
-/** `git status --short` and `git diff --stat` for the folder; null when it isn't a repository or git fails. */
+/**
+ * `git status --short` and `git diff --stat` for the folder; null when it isn't a repository or git fails. The agents
+ * can write to the folder, `.git/config` included, so git runs with every repository-configured command off
+ * (fsmonitor, external diff, textconv) and never prompts or takes locks.
+ */
 export function gitChanges(folder: string): Promise<string | null> {
+  const safe = ['-c', 'core.fsmonitor=', '-c', 'core.untrackedCache=false', '-c', 'core.hooksPath=/dev/null'];
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
   const run = (args: string[]): Promise<string | null> => new Promise((resolve) => {
-    execFile('git', args, { cwd: folder, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout) => resolve(err ? null : stdout));
+    execFile('git', [...safe, ...args], { cwd: folder, env, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout) => resolve(err ? null : stdout));
   });
   return (async () => {
     const status = await run(['status', '--short']);
     if (status === null) return null;
-    const stat = (await run(['diff', '--stat'])) ?? '';
+    const stat = (await run(['diff', '--stat', '--no-ext-diff', '--no-textconv'])) ?? '';
     const out = [status.trimEnd(), stat.trimEnd()].filter(Boolean).join('\n');
     return out || 'No uncommitted changes.';
   })();
