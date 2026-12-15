@@ -4,10 +4,10 @@
  */
 import { useGLTF } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useEffect, useMemo, useRef, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type JSX } from 'react';
 import {
   Box3, DoubleSide, Frustum, Matrix4, Sphere, Vector3,
-  type InstancedMesh, type Mesh, type MeshDepthMaterial, type MeshStandardMaterial,
+  type BufferGeometry, type InstancedMesh, type Mesh, type MeshDepthMaterial, type MeshStandardMaterial, type OrthographicCamera,
 } from 'three';
 import { LOOK_PARTS, lookTree, STREET_PROPS } from '../art';
 import { BREEZE_PERIOD } from '../breeze';
@@ -16,6 +16,7 @@ import { TREE_SPECIES, treeSpots, type TreeSpecies } from '../street';
 import { shownSpots, spotBall, spotMatrix, type Ball } from './cull';
 import { SUN_DIR } from './Lights';
 import { makeBreeze, type Breeze } from './sway';
+import { FAR_TREE_STRIDE, shouldUseFarTreeLod, thinLeafCards } from './treeLod';
 import {
   bakeLook, decoderFailsLoad, freeBaked, GRASS_Y, Instanced, standOn, usePreparedProp, type DrawnRef, type FrameRef, type Spot,
 } from './streetModels';
@@ -28,8 +29,8 @@ const LOOK_TREES: readonly { path: string; at: readonly Spot[] }[] = (Object.key
       .map((t): Spot => ({ x: t.x, y: t.y, h: standOn(t.x, t.y), yaw: t.yaw, scale: t.scale })),
   })));
 
-/** One part of a look tree (its wood or its leaves) and the depth material its shadow is drawn with. */
-interface TreePart { mesh: Mesh; depth: MeshDepthMaterial }
+/** One part of a look tree (its wood or its leaves), its shadow depth material, and thinned leaf geometry for far views. */
+interface TreePart { mesh: Mesh; depth: MeshDepthMaterial; farGeometry: BufferGeometry | null }
 interface LookTreeSet { breeze: Breeze; models: Prepared[]; parts: TreePart[][] }
 
 /**
@@ -48,7 +49,11 @@ function lookTreeSet(models: readonly Model[]): LookTreeSet {
       m.side = DoubleSide;
     }
     breeze.patch(m, leaf);
-    return { mesh, depth: breeze.depth(leaf ? m.map : null, leaf) };
+    return {
+      mesh,
+      depth: breeze.depth(leaf ? m.map : null, leaf),
+      farGeometry: leaf ? thinLeafCards(mesh.geometry, FAR_TREE_STRIDE) : null,
+    };
   }));
   return { breeze, models: prepared, parts };
 }
@@ -56,10 +61,11 @@ function lookTreeSet(models: readonly Model[]): LookTreeSet {
 export function LookTrees({ frame, drawn }: { frame: FrameRef; drawn: DrawnRef }): JSX.Element {
   const models = useGLTF(LOOK_TREES.map((t) => t.path), true, true, decoderFailsLoad) as unknown as Model[];
   const set = useMemo(() => lookTreeSet(models), [models]);
-  // Frees what lookTreeSet made: the geometry and material copies and the depth materials. The loaded models (drei's
-  // cache) and their textures stay.
+  // Frees what lookTreeSet made: the geometry and material copies, far-LOD leaf geometries, and the depth materials.
+  // The loaded models (drei's cache) and their textures stay.
   useEffect(() => () => {
     set.models.forEach(freeBaked);
+    set.parts.forEach((ps) => ps.forEach((p) => p.farGeometry?.dispose()));
     set.breeze.dispose();
     drawn.current.wind = null;
   }, [set, drawn]);
@@ -83,8 +89,8 @@ export function LookTrees({ frame, drawn }: { frame: FrameRef; drawn: DrawnRef }
 /** The lowest a tree's shadow can fall: the base's foot, 1.2 below the grass (dimensions.json), with room to spare. */
 const SHADE_FLOOR = GRASS_Y - 2;
 
-/** What a tree model's culling reuses from frame to frame. `drawn` is null when the parts must be written again. */
-interface Culling { frustum: Frustum; m: Matrix4; v: Vector3; world: Ball[]; shown: number[]; drawn: number[] | null }
+/** What a tree model's culling and LOD reuse from frame to frame. `drawn` is null when the parts must be written again. */
+interface Culling { frustum: Frustum; m: Matrix4; v: Vector3; world: Ball[]; shown: number[]; drawn: number[] | null; far: boolean }
 
 /**
  * One look tree model at its spots, each part (wood, leaves) an instanced mesh. Each frame only the spots that may show
@@ -105,14 +111,14 @@ function TreeModel({ parts, at, frame }: { parts: readonly TreePart[]; at: reado
     return { matrices, balls: matrices.map((m) => spotBall(sphere, m)) };
   }, [parts, at]);
   const cull = useMemo((): Culling => ({
-    frustum: new Frustum(), m: new Matrix4(), v: new Vector3(), world: placed.balls.map((b) => ({ ...b })), shown: [], drawn: null,
+    frustum: new Frustum(), m: new Matrix4(), v: new Vector3(), world: placed.balls.map((b) => ({ ...b })), shown: [], drawn: null, far: true,
   }), [placed]);
 
   /**
    * A part's mesh as it mounts: its bounding sphere (three's culling of the whole mesh, which a subset must not shrink)
    * goes around every spot, and every spot shows until the next frame works out which may.
    */
-  const mount = (k: number, mesh: InstancedMesh | null): void => {
+  const mount = useCallback((k: number, mesh: InstancedMesh | null): void => {
     meshes.current[k] = mesh;
     if (!mesh) return;
     placed.matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
@@ -121,11 +127,21 @@ function TreeModel({ parts, at, frame }: { parts: readonly TreePart[]; at: reado
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
     cull.drawn = null;
-  };
+  }, [placed, cull]);
 
   useFrame(() => {
     const first = meshes.current[0];
     if (frame.current.alpha <= 0 || !first) return;
+    // Distance LOD: at the overview zoom, draw thinned leaf cards to cut sub-pixel alpha-test overdraw by ~3x.
+    const zoom = 'zoom' in camera ? (camera as OrthographicCamera).zoom : 24;
+    const far = shouldUseFarTreeLod(zoom, cull.far);
+    if (far !== cull.far) {
+      cull.far = far;
+      parts.forEach((p, k) => {
+        const mesh = meshes.current[k];
+        if (mesh && p.farGeometry) mesh.geometry = far ? p.farGeometry : p.mesh.geometry;
+      });
+    }
     // This frame's camera (the Driver has moved it) and the street's place (it sinks with the tower).
     camera.updateMatrixWorld();
     first.updateWorldMatrix(true, false);
@@ -154,7 +170,7 @@ function TreeModel({ parts, at, frame }: { parts: readonly TreePart[]; at: reado
     <>
       {parts.map((p, k) => (
         <instancedMesh key={p.mesh.uuid} ref={(m: InstancedMesh | null) => mount(k, m)}
-          args={[p.mesh.geometry, p.mesh.material, at.length]} customDepthMaterial={p.depth} castShadow receiveShadow />
+          args={[p.farGeometry ?? p.mesh.geometry, p.mesh.material, at.length]} customDepthMaterial={p.depth} castShadow receiveShadow />
       ))}
     </>
   );
