@@ -1116,6 +1116,31 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       expect(store.events.list(a.id).filter((e) => e.kind === 'provider')).toHaveLength(1);
     });
 
+    it('when Claude resets, the next step goes back to Claude from a handoff', async () => {
+      wireBoth([LIMIT_THEN(), COST(0)], [[{ say: 'half done' }, ...LIMIT_THEN()]]);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'waiting_for_plan' && gptEngine.calls.length === 1);
+      await settle();
+      await clockTo(E * 1000 + RESET_GRACE_MS);
+      await until(() => status(a.id) === 'done');
+      expect(lastProviderEvent(a.id)).toBe('Back on Claude');
+      expect(claudeEngine.calls).toHaveLength(2);
+      expect(claudeEngine.calls[1]!.prompt).toContain('ChatGPT worked on this task while Claude was at its plan limit.');
+      expect(claudeEngine.calls[1]!.prompt).toContain('Agent: half done');
+      expect(sched.view(a.id).runningOn).toBeNull();
+    });
+
+    it('a fallback run that is working is never interrupted to go back', async () => {
+      wireBoth([LIMIT_THEN()], [HOLD]);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'working' && gptEngine.calls.length === 1);
+      await clockTo(E * 1000 + RESET_GRACE_MS);
+      for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+      expect(status(a.id)).toBe('working');
+      expect(sched.view(a.id).runningOn).toBe('chatgpt');
+      expect(claudeEngine.calls).toHaveLength(1);
+    });
+
     it('the owner\'s Stop is never turned into a fallback', async () => {
       wireBoth([HOLD], []);
       const a = sched.create(body(0));

@@ -337,6 +337,13 @@ export class TaskScheduler {
     if (this.halted) return;
     const limited = PROVIDERS.filter((p) => this.planLimited(p));
     this.armResetTimer(limited);
+    // A task that fell back goes back to its agent's provider for its next step once that is available (spec §6).
+    // Only tasks waiting to start: a working run is never interrupted.
+    for (const t of store.tasks.list({ statuses: ['queued', 'waiting_for_plan'] })) {
+      if (t.runProvider === null || this.active.has(t.id) || this.switching.has(t.id)) continue;
+      const own = this.ownProvider(t);
+      if (own !== t.runProvider && this.available(own)) void this.switchProvider(t.id, asProvider(t.runProvider), own, 'back');
+    }
     for (;;) {
       if (this.halted || this.active.size >= this.d.settings().concurrency) return;
       const busy = new Set(this.active.values());
