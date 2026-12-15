@@ -20,7 +20,7 @@ const API_KEY_VARS = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY', 'GOOG
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-function cleanEnv(): NodeJS.ProcessEnv {
+export function cleanEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const k of API_KEY_VARS) delete env[k];
   return env;
@@ -87,6 +87,16 @@ export class ProviderStatuses {
     const changed = !before || before.installed !== r.installed || before.state !== r.state || before.detail !== r.detail;
     if (changed) this.d.onChange?.();
     return this.entry(p);
+  }
+
+  /** The last reading's state ('unavailable' before the first check). */
+  state(p: OtherProvider): ProviderStatus['state'] {
+    return this.readings.get(p)?.state ?? 'unavailable';
+  }
+
+  /** True only once a check read the provider as signed in on its plan: its work may start (spec §5). */
+  signedIn(p: OtherProvider): boolean {
+    return this.state(p) === 'signed_in';
   }
 
   private entry(p: OtherProvider): ProviderStatus {

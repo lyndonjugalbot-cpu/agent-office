@@ -147,3 +147,35 @@ export function limitResetAt(src: { resetsAt?: number | null; text?: string | nu
   if (epoch && future(Number(epoch[1]) * 1000)) return new Date(Number(epoch[1]) * 1000);
   return new Date(now.getTime() + LIMIT_FALLBACK_MS);
 }
+
+// Codex: "Try again at 3:00 PM." Antigravity / Codex: "Try again in 2 hours", "Resets in 91h1m37s".
+const AT_CLOCK = /try again at (\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i;
+const IN_SPAN = /(?:try again|resets?) in ((?:\s*\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z]),?(?:\s*and)?)+)/i;
+const SPAN_PART = /(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])/gi;
+const UNIT_MS: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
+
+/**
+ * When another provider's limit resets, from its own wording (Codex, Antigravity): "try again at H:MM AM/PM" (the
+ * next such time on the server's clock, as Codex prints local time) or "in 2 hours" / "in 91h1m37s". Null when no
+ * time is named or it is beyond the weekly window: then `limitResetAt`'s rules (and its 30-minute fallback) apply.
+ */
+export function otherResetAt(text: string, now: Date): Date | null {
+  let at: Date | null = null;
+  const clock = AT_CLOCK.exec(text);
+  if (clock) {
+    const hour = (Number(clock[1]) % 12) + (clock[3]!.toLowerCase() === 'pm' ? 12 : 0);
+    const minute = clock[2] ? Number(clock[2]) : 0;
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute);
+    if (d.getTime() <= now.getTime()) d.setDate(d.getDate() + 1);
+    at = d;
+  } else {
+    const span = IN_SPAN.exec(text);
+    if (span) {
+      let ms = 0;
+      for (const m of span[1]!.matchAll(SPAN_PART)) ms += Number(m[1]) * UNIT_MS[m[2]!.charAt(0).toLowerCase()]!;
+      if (ms > 0) at = new Date(now.getTime() + ms);
+    }
+  }
+  if (!at || at.getTime() <= now.getTime() || at.getTime() - now.getTime() > TEXT_RESET_MAX_AHEAD_MS) return null;
+  return at;
+}

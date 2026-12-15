@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HireBody, SettingsPutBody, isModelOf, isProviderOrder } from '../src/index.js';
+import { HireBody, PROVIDER_TURN_CAP, SettingsPutBody, isModelOf, isProviderOrder } from '../src/index.js';
 
 describe('providers in shared', () => {
   it('hires a Claude agent by default, with the model left to the server', () => {
@@ -27,5 +27,11 @@ describe('providers in shared', () => {
     expect(isModelOf('claude', 'default')).toBe(false);
     expect(isModelOf('chatgpt', 'default')).toBe(true);
     expect(isModelOf('claude', 'claude-haiku-5-5')).toBe(true);
+  });
+});
+
+describe('the step cap', () => {
+  it('stops ChatGPT and Gemini runs after 60 tool steps', () => {
+    expect(PROVIDER_TURN_CAP).toBe(60);
   });
 });

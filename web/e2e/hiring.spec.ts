@@ -48,17 +48,16 @@ test('settings saves the default budget', async ({ page }) => {
   }
 });
 
-test('hiring offers the providers; ChatGPT and Gemini are coming soon', async ({ page }) => {
+test('hiring offers the providers; ChatGPT can be picked, Gemini is coming soon', async ({ page }) => {
   await setup(page);
   await page.getByTestId('open-hiring').click();
   await page.getByTestId('roster-card-engineering-frontend-developer').click();
   const provider = page.getByTestId('hire-provider');
   await expect(provider).toHaveValue('claude');
-  for (const [p, label] of [['chatgpt', 'ChatGPT'], ['gemini', 'Gemini']]) {
-    const option = provider.locator(`option[value="${p}"]`);
-    await expect(option).toBeDisabled();
-    await expect(option).toHaveText(`${label} · Coming soon`);
-  }
+  await expect(provider.locator('option[value="chatgpt"]')).toBeEnabled();
+  await expect(provider.locator('option[value="chatgpt"]')).toHaveText('ChatGPT');
+  await expect(provider.locator('option[value="gemini"]')).toBeDisabled();
+  await expect(provider.locator('option[value="gemini"]')).toHaveText('Gemini · Coming soon');
   const [res] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith('/api/team') && r.request().method() === 'POST'),
     page.getByTestId('hire-submit').click(),

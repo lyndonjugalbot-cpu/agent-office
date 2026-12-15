@@ -8,7 +8,8 @@ import { existsSync, readdirSync } from 'node:fs';
 export type ProbeAnswer = { question: 1 | 2 | 3 | 4 | 5 | 6 | 7; answer: string; evidence: string };
 
 /** Wording that means a usage limit, in any tool's events or errors. */
-export const LIMIT_RE = /usage limit|rate limit|quota|resets? (at|in)|too many requests|429/i;
+export { LIMIT_RE } from '../../src/providers/codex-translate.js';
+import { LIMIT_RE } from '../../src/providers/codex-translate.js';
 const API_KEY_RE = /api[_ -]?key|OPENAI_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY/i;
 const SUBSCRIPTION_RE = /chatgpt|google account|signed in with google|oauth/i;
 

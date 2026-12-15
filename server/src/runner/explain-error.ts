@@ -1,9 +1,17 @@
+import type { Provider } from '@agent-office/shared';
 export const NOT_SIGNED_IN_MESSAGE = 'Sign in to Claude first: run pnpm claude-login.';
 export const SIGN_IN_EXPIRED_MESSAGE = 'Your Claude sign-in has expired or was refused. Run pnpm claude-login.';
 export const RATE_LIMIT_MESSAGE = "Claude's rate limit was reached. Try again in a minute.";
 export const OVERLOADED_MESSAGE = 'Claude is overloaded right now. Try again shortly.';
 /** A run whose credential was not the Claude sign-in (its init `apiKeySource` was not `'none'`, spec §4.5). */
 export const SUBSCRIPTION_ONLY_MESSAGE = 'Agent Office runs only on your Claude subscription. Run pnpm claude-login.';
+
+/** The refusal for a run off the provider's subscription: Claude's message is unchanged (Review Focus 3). */
+export function subscriptionOnlyMessage(provider: Provider): string {
+  if (provider === 'chatgpt') return 'Agent Office runs only on your ChatGPT plan. Run codex login.';
+  if (provider === 'gemini') return 'Agent Office runs only on your Google AI plan. Run agy login.';
+  return SUBSCRIPTION_ONLY_MESSAGE;
+}
 
 /** True for the messages that mean the Claude sign-in needs attention: the scheduler re-checks it (P19, spec §4.5). */
 export function isSignInFailure(message: string | null): boolean {

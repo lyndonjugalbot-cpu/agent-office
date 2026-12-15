@@ -29,13 +29,13 @@ describe('the probes', () => {
 });
 
 describe('ProviderStatuses', () => {
-  it('lists all three in order, with only Claude runnable', async () => {
+  it('lists all three in order, with Claude and ChatGPT runnable', async () => {
     const s = new ProviderStatuses({ probes: fakeProviderProbes() });
     await s.check('chatgpt');
     await s.check('gemini');
     const all = s.statuses(claude);
     expect(all.map((x) => x.provider)).toEqual(['claude', 'chatgpt', 'gemini']);
-    expect(all.map((x) => x.runnable)).toEqual([true, false, false]);
+    expect(all.map((x) => x.runnable)).toEqual([true, true, false]);
     expect(all[0]).toMatchObject({ installed: true, state: 'signed_in', detail: 'you@example.com · Max plan' });
     expect(all[1]).toMatchObject({ installed: true, state: 'signed_in' });
     expect(all[1].checkedAt).not.toBeNull();
@@ -53,5 +53,21 @@ describe('ProviderStatuses', () => {
     reading = { installed: true, state: 'signed_in', detail: 'ChatGPT plan' };
     await s.check('chatgpt');
     expect(onChange).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ProviderStatuses.signedIn', () => {
+  it('is true only once a check read the provider as signed in', async () => {
+    let state: 'signed_in' | 'signed_out' = 'signed_in';
+    const st = new ProviderStatuses({ probes: { chatgpt: async () => ({ installed: true, state, detail: null }), gemini: agyProbe(null) } });
+    expect(st.signedIn('chatgpt')).toBe(false); // not checked yet
+    await st.check('chatgpt');
+    expect(st.signedIn('chatgpt')).toBe(true);
+    state = 'signed_out';
+    await st.check('chatgpt');
+    expect(st.signedIn('chatgpt')).toBe(false);
+    expect(st.state('chatgpt')).toBe('signed_out');
+    await st.check('gemini');
+    expect(st.signedIn('gemini')).toBe(false);
   });
 });

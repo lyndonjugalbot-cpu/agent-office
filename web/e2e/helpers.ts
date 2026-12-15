@@ -16,9 +16,9 @@ const API_HEADERS = { origin: 'http://localhost:7421', 'content-type': 'applicat
 const hiredByThisTest = new Set<number>();
 
 /** Hires an agent through the API (nickname defaults to the persona name) and returns its id. */
-export async function hire(from: Page | APIRequestContext, slug: string): Promise<number> {
+export async function hire(from: Page | APIRequestContext, slug: string, provider?: 'claude' | 'chatgpt'): Promise<number> {
   const request = 'request' in from ? from.request : from;
-  const res = await request.post('/api/team', { headers: API_HEADERS, data: { slug } });
+  const res = await request.post('/api/team', { headers: API_HEADERS, data: provider ? { slug, provider } : { slug } });
   expect(res.ok()).toBeTruthy();
   const id = (await res.json()).id as number;
   hiredByThisTest.add(id);

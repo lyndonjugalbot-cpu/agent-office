@@ -382,10 +382,21 @@ describe('decisions', () => {
     await waitStatus(t, 'done');
   });
 
+  it('a ChatGPT agent\'s task waits until ChatGPT reads signed in, then runs', async () => {
+    const r = await post('/api/team', { slug: SLUG, provider: 'chatgpt' });
+    expect(r.statusCode).toBe(201);
+    expect(r.json()).toMatchObject({ provider: 'chatgpt', model: 'default' });
+    const t = await createTask(r.json().id, await createProject(), 'QUICK');
+    await new Promise((res) => setTimeout(res, 50));
+    expect(await taskStatus(t)).toBe('queued');
+    await post('/api/providers/chatgpt/status', {});
+    await waitStatus(t, 'done');
+  });
+
   it('POST /api/providers/:p/status checks one provider; an unknown one is a 404', async () => {
     const r = await post('/api/providers/chatgpt/status', {});
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toMatchObject({ provider: 'chatgpt', installed: true, state: 'signed_in', runnable: false });
+    expect(r.json()).toMatchObject({ provider: 'chatgpt', installed: true, state: 'signed_in', runnable: true });
     expect((await post('/api/providers/claude/status', {})).json()).toMatchObject({ provider: 'claude', runnable: true });
     expect((await post('/api/providers/llama/status', {})).statusCode).toBe(404);
     const settings = (await get('/api/settings')).json();
