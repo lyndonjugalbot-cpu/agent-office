@@ -228,6 +228,12 @@ describe('TaskScheduler', () => {
     expect(engine.calls.at(-1)!.prompt).toBe(buildFirstPrompt('the brief', 'orig') + '\n\nmore');
   });
 
+  it('a reply is kept in the task\'s history', () => {
+    const done = row({ sessionId: 's1' });
+    sched.reply(done.id, 'make it blue');
+    expect(store.events.list(done.id).find((e) => e.kind === 'replied')).toMatchObject({ summary: 'make it blue' });
+  });
+
   it('reply queues while agent busy', () => {
     sched.create(body());
     const done = row();
@@ -940,6 +946,10 @@ describe('the task view', () => {
     const t = sched.create(body());
     store.tasks.update(t.id, { sessionProvider: 'chatgpt' });
     expect(sched.view(t.id)).not.toHaveProperty('sessionProvider');
+    expect(sched.view(t.id).runningOn).toBeNull();
+    store.tasks.update(t.id, { runProvider: 'chatgpt' });
+    expect(sched.view(t.id)).not.toHaveProperty('runProvider');
+    expect(sched.view(t.id).runningOn).toBe('chatgpt');
   });
 });
 

@@ -91,6 +91,11 @@ describe('migrations', () => {
     expect(up.tasks.update(1, { sessionProvider: 'chatgpt' }).sessionProvider).toBe('chatgpt');
     up.close();
   });
+  it('005 adds tasks.run_provider; older tasks run on their agent\'s provider (null)', () => {
+    s.tasks.insert(task());
+    expect(s.tasks.get(1)!.runProvider).toBeNull();
+    expect(s.tasks.update(1, { runProvider: 'chatgpt' }).runProvider).toBe('chatgpt');
+  });
   it('enforces foreign keys', () => {
     expect(() => s.tasks.insert(task({ projectId: 99 }))).toThrow();
   });

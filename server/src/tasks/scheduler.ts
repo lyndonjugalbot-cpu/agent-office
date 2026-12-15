@@ -101,8 +101,8 @@ export class TaskScheduler {
   }
 
   view(taskId: number): Task {
-    const { nextPrompt: _n, sessionCostUsd: _s, sessionProvider: _p, ...rest } = this.get(taskId);
-    return { ...rest, currentAction: this.d.runner.currentAction(taskId) };
+    const { nextPrompt: _n, sessionCostUsd: _s, sessionProvider: _p, runProvider, ...rest } = this.get(taskId);
+    return { ...rest, currentAction: this.d.runner.currentAction(taskId), runningOn: runProvider ?? null };
   }
 
   list(o: { projectId?: number; agentId?: number } = {}): Task[] {
@@ -142,7 +142,11 @@ export class TaskScheduler {
     this.activeAgent(row.agentId);
     if (!REPLYABLE_STATUSES.includes(row.status)) throw new ConflictError('Task is still running');
     if (!hasBudgetLeft(row.budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
-    return this.requeue(row, this.promptFor(row, text), {});
+    const task = this.requeue(row, this.promptFor(row, text), {});
+    // Kept in the history, so a handoff to another provider carries the owner's words (spec §6).
+    const event = this.d.store.events.append(row.id, 'replied', text, undefined, this.now().toISOString());
+    this.d.events.emit({ type: 'task.event', event });
+    return task;
   }
 
   resume(taskId: number, extraBudgetUsd?: number): Task {
