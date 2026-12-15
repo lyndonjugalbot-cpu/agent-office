@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderStatus } from '@agent-office/shared';
-import { modelLabel, move, providerActions, providerCard, providerChoice, reorder } from '../src/panels/providers';
+import { modelLabel, move, onboardingState, providerActions, providerCard, providerChoice, reorder } from '../src/panels/providers';
 
 const status = (o: Partial<ProviderStatus>): ProviderStatus => ({
   provider: 'chatgpt', installed: true, state: 'signed_in', detail: null, checkedAt: 't', runnable: true, ...o,
@@ -67,5 +67,25 @@ describe('providerActions', () => {
     expect(a.canLogin).toBe(false);
     expect(a.canLogout).toBe(false);
     expect(a.note).toMatch(/sandbox/i);
+  });
+});
+
+describe('onboardingState', () => {
+  const claude = (o: Partial<ProviderStatus>) => status({ provider: 'claude', ...o });
+  const chatgpt = (o: Partial<ProviderStatus>) => status({ provider: 'chatgpt', ...o });
+  const gemini = (o: Partial<ProviderStatus>) => status({ provider: 'gemini', runnable: false, ...o });
+
+  it('is ready as soon as any runnable provider is signed in', () => {
+    expect(onboardingState([claude({ state: 'signed_in' }), chatgpt({ checkedAt: null, state: 'unavailable' }), gemini({ state: 'unavailable' })])).toBe('ready');
+    expect(onboardingState([claude({ state: 'signed_out' }), chatgpt({ state: 'signed_in' }), gemini({ state: 'unavailable' })])).toBe('ready');
+  });
+
+  it('is checking while no runnable provider is signed in and a runnable provider has not been checked yet', () => {
+    expect(onboardingState([claude({ state: 'signed_out' }), chatgpt({ checkedAt: null, state: 'unavailable' }), gemini({ state: 'unavailable' })])).toBe('checking');
+  });
+
+  it('is locked when all runnable providers have been checked and none is signed in (even if Gemini reads signed_in)', () => {
+    expect(onboardingState([claude({ state: 'signed_out' }), chatgpt({ state: 'signed_out' }), gemini({ state: 'signed_in' })])).toBe('locked');
+    expect(onboardingState([claude({ state: 'wrong_method' }), chatgpt({ installed: false, state: 'unavailable' }), gemini({ state: 'unavailable' })])).toBe('locked');
   });
 });

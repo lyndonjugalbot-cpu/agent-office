@@ -22,7 +22,9 @@ export function departmentRoutes(app: FastifyInstance, d: AppDeps): void {
           agentId,
           statuses: ['queued', 'working', 'waiting_for_you', 'waiting_for_plan'],
         });
-        for (const t of active) void d.scheduler.stop(t.id).catch(() => undefined);
+        for (const t of active) {
+          try { d.scheduler.stop(t.id); } catch { /* task may already have ended */ }
+        }
       },
     });
     return reply.code(204).send();

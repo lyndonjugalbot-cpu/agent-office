@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { AgentPanel } from './panels/AgentPanel';
 import { ApprovalsList } from './panels/ApprovalsList';
+import { OnboardingGate } from './panels/OnboardingGate';
+import { onboardingState } from './panels/providers';
 import { ReconnectingBanner } from './panels/ReconnectingBanner';
 import { HiringScreen } from './panels/HiringScreen';
 import { SettingsPanel } from './panels/SettingsPanel';
@@ -37,6 +39,8 @@ export function App() {
     };
   }, []);
 
+  const gateMode = snapshot ? onboardingState(snapshot.settings.providers) : null;
+
   return (
     <>
       <ReconnectingBanner />
@@ -44,6 +48,8 @@ export function App() {
         <p className="p-6 text-muted">
           {loadFailed ? "Can't reach Agent Office. Is the server running?" : 'Loading…'}
         </p>
+      ) : gateMode !== 'ready' ? (
+        <OnboardingGate mode={gateMode!} providers={snapshot.settings.providers} claude={snapshot.settings.claude} />
       ) : (
         <div className="flex h-full flex-col">
           <TopBar />

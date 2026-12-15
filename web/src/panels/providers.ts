@@ -63,3 +63,14 @@ export function providerActions(s: ProviderStatus): { canLogin: boolean; canLogo
     note: null,
   };
 }
+
+/**
+ * Whether the app may enter the office, is still waiting for the initial sign-in checks, or is locked on the
+ * mandatory Sign-In Gate until at least one runnable provider is signed in.
+ */
+export function onboardingState(providers: readonly ProviderStatus[]): 'checking' | 'locked' | 'ready' {
+  const runnable = providers.filter((p) => p.runnable);
+  if (runnable.some((p) => p.state === 'signed_in')) return 'ready';
+  if (runnable.some((p) => p.checkedAt === null)) return 'checking';
+  return 'locked';
+}
