@@ -170,7 +170,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     events,
     team,
     projects,
-    settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
+    settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd(), providerOrder: settings.providerOrder() }),
     plan,
     // Nothing starts until a sign-in is known, nor while a sign-in failure holds the queue.
     // A provider's work starts only once its sign-in is known good: Claude's through the sign-in hold (R13, R22).

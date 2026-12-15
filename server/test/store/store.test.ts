@@ -43,7 +43,7 @@ describe('migrations', () => {
     const db = new Database(file);
     const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
     expect(names).toEqual(['approvals', 'hired_agents', 'projects', 'settings', 'task_events', 'tasks']);
-    expect(db.pragma('user_version', { simple: true })).toBe(4);
+    expect(db.pragma('user_version', { simple: true })).toBe(5);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     db.close();
   });

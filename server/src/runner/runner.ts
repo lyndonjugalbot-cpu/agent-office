@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { PROVIDER_LABELS, type Provider, type TaskEventKind } from '@agent-office/shared';
+import { DEFAULT_MODELS, PROVIDER_LABELS, type Provider, type TaskEventKind } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
 import { isLimitText, limitResetAt, otherResetAt } from '../claude/limits.js';
 import { blockedRoots, type AppPaths } from '../config/paths.js';
@@ -141,7 +141,9 @@ export class Runner {
     const { task, agent, project } = r;
     const d = this.d;
 
-    const provider = asProvider(agent.provider);
+    // A task that fell back runs on another provider, with that provider's default model (spec §6).
+    const provider = asProvider(task.runProvider ?? agent.provider);
+    const model = provider === asProvider(agent.provider) ? agent.model : DEFAULT_MODELS[provider];
     const claude = provider === 'claude';
     const remaining = task.budgetUsd - task.costUsd;
     // Only Claude reports a cost; the others stop at PROVIDER_TURN_CAP steps instead (spec §5).
@@ -196,7 +198,7 @@ export class Runner {
         prompt: r.prompt,
         cwd: project.folderPath,
         systemPromptAppend: buildPersonaBlock(agent, r.departmentLabel),
-        model: agent.model,
+        model,
         budgetUsd: remaining,
         resumeSessionId: resumable ? task.sessionId! : undefined,
         permissions,

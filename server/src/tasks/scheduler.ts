@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import {
-  ACTIVE_STATUSES, PROVIDERS, PROVIDER_LABELS, REPLYABLE_STATUSES, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
+  ACTIVE_STATUSES, PROVIDERS, PROVIDER_LABELS, REPLYABLE_STATUSES, RUNNABLE_PROVIDERS, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
   formatResetTime, type CreateTaskBody, type Provider, type Task, type TaskStatus,
 } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
@@ -12,6 +12,7 @@ import type { Projects } from '../projects/projects.js';
 import { redactSecrets } from '../redact.js';
 import { explainError } from '../runner/explain-error.js';
 import { buildFirstPrompt } from '../runner/persona.js';
+import { buildHandoff, gitChanges } from './handoff.js';
 import { hasBudgetLeft, isSignInFailure, type RunOutcome, type Runner } from '../runner/runner.js';
 import type { Store, TaskRow } from '../store/types.js';
 import { asProvider, type Team } from '../team/team.js';
@@ -48,6 +49,8 @@ export class TaskScheduler {
   private interrupts = new Set<number>();
   /** Running tasks stopped because another run went into paid extra usage: they wait for the plan (R21). */
   private parks = new Set<number>();
+  /** Tasks being moved to another provider (spec §6): no pump starts them until the handoff is ready. */
+  private switching = new Set<number>();
   /** Fires a minute after the earliest provider's reset (`limitedUntil`, M1) and starts the work again. At most one. */
   private resetTimer: NodeJS.Timeout | null = null;
 
@@ -59,7 +62,8 @@ export class TaskScheduler {
       events: EventBus;
       team: Team;
       projects: Projects;
-      settings: () => { concurrency: number; defaultBudgetUsd: number };
+      /** `providerOrder`: where a task falls back when its provider reaches its limit (spec §6); empty: no fallback. */
+      settings: () => { concurrency: number; defaultBudgetUsd: number; providerOrder: readonly Provider[] };
       /** A provider's work starts only while this is true for it (its sign-in known and good). */
       signedIn: (p: Provider) => boolean;
       /** A run ended with a sign-in failure (`message`, its error): the owner's sign-in should be checked again. */
@@ -266,8 +270,61 @@ export class TaskScheduler {
     return t.sessionId !== null && (t.sessionProvider ?? 'claude') !== this.providerOf(t);
   }
 
+  /** The provider the task runs on: its fallback while it has one, else its agent's (spec §6). */
   private providerOf(t: TaskRow): Provider {
+    return asProvider(t.runProvider ?? this.ownProvider(t));
+  }
+
+  private ownProvider(t: TaskRow): Provider {
     return asProvider(this.d.store.agents.get(t.agentId)?.provider ?? 'claude');
+  }
+
+  /** Whether new work may start on `p` now: it can run, is signed in, and is not at its limit. */
+  private available(p: Provider): boolean {
+    return RUNNABLE_PROVIDERS.includes(p) && this.d.signedIn(p) && !this.planLimited(p);
+  }
+
+  /** The first provider in the owner's order, other than `from`, that is available now (spec §6); null if none. */
+  private nextProvider(from: Provider): Provider | null {
+    return this.d.settings().providerOrder.find((p) => p !== from && this.available(p)) ?? null;
+  }
+
+  /**
+   * Moves a task between providers (spec §6): its next run starts on `to` from a handoff prompt, with no session (a
+   * conversation can't move between companies). Async, for the folder's git summary; the task is in `switching` until
+   * then, so no pump starts it. Gives up if the task left the queue meanwhile (the owner stopped it, say).
+   */
+  private async switchProvider(taskId: number, from: Provider, to: Provider, why: 'limit' | 'back'): Promise<void> {
+    const { store, events } = this.d;
+    this.switching.add(taskId);
+    try {
+      const before = store.tasks.get(taskId);
+      const project = before && store.projects.get(before.projectId);
+      if (!before || !project) return;
+      const changes = await gitChanges(project.folderPath);
+      const row = store.tasks.get(taskId);
+      if (!row || this.active.has(taskId) || !(['queued', 'waiting_for_plan'] as TaskStatus[]).includes(row.status)) return;
+      const own = this.ownProvider(row);
+      const prompt = buildHandoff({
+        instructions: row.instructions, brief: project.brief ?? '', events: store.events.list(taskId), changes, from, to, why,
+      });
+      store.tasks.update(taskId, {
+        status: 'queued', runProvider: to === own ? null : to, sessionId: null, sessionProvider: null, sessionCostUsd: 0, nextPrompt: prompt, error: null,
+      });
+      const summary = to === own ? `Back on ${PROVIDER_LABELS[to]}` : `Continued on ${PROVIDER_LABELS[to]} (${PROVIDER_LABELS[from]} reached its limit)`;
+      const event = store.events.append(taskId, 'provider', summary, { from, to }, this.now().toISOString());
+      events.emit({ type: 'task.event', event });
+      this.changed(taskId);
+    } catch (err) {
+      console.error('TaskScheduler: moving a task to another provider failed:', err);
+    } finally {
+      this.switching.delete(taskId);
+      try {
+        this.pump();
+      } catch (err) {
+        console.error('TaskScheduler: pump failed:', err);
+      }
+    }
   }
 
   /**
@@ -284,7 +341,7 @@ export class TaskScheduler {
       if (this.halted || this.active.size >= this.d.settings().concurrency) return;
       const busy = new Set(this.active.values());
       const free = (t: TaskRow) => {
-        if (busy.has(t.agentId)) return false;
+        if (busy.has(t.agentId) || this.switching.has(t.id)) return false;
         const p = this.providerOf(t);
         return !limited.includes(p) && this.d.signedIn(p);
       };
@@ -304,7 +361,7 @@ export class TaskScheduler {
       }
       const started = store.tasks.update(next.id, { status: 'working', startedAt: this.now().toISOString(), nextPrompt: null });
       this.active.set(next.id, next.agentId);
-      this.activeProvider.set(next.id, asProvider(agent.provider));
+      this.activeProvider.set(next.id, this.providerOf(next));
       this.changed(next.id);
       // A prompt saved to continue a session the agent's provider can't resume would reach it with no brief: start over.
       const saved = next.nextPrompt === RESUME_PROMPT ? undefined : (next.nextPrompt ?? undefined);
@@ -379,7 +436,13 @@ export class TaskScheduler {
       const until = run.status === 'waiting_for_plan'
         ? this.d.plan.limit(run.resetsAt ?? fallback(), provider)
         : outcome.status === 'waiting_for_plan' ? (this.d.plan.limitedUntil(provider) ?? this.d.plan.limit(fallback(), provider)) : null;
-      if (row && until && outcome.status === 'waiting_for_plan') {
+      const to = row && until && outcome.status === 'waiting_for_plan' && !this.halted ? this.nextProvider(provider) : null;
+      if (row && to) {
+        // Another provider can take it now: it waits only until the handoff is ready (spec §6).
+        this.d.store.tasks.update(taskId, { status: 'waiting_for_plan', costUsd: row.costUsd + outcome.costUsd, error: null, finishedAt: null });
+        this.changed(taskId);
+        void this.switchProvider(taskId, provider, to, 'limit');
+      } else if (row && until && outcome.status === 'waiting_for_plan') {
         this.wait(row, outcome.costUsd, until, provider);
       } else if (row) {
         this.d.store.tasks.update(taskId, {
