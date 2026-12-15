@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { ConflictError, ValidationError } from '../../src/errors.js';
+import { AppError, ConflictError, ValidationError } from '../../src/errors.js';
 import { ProviderAuthRunner, fakeProviderAuthRunner, providerAuthCommand } from '../../src/providers/auth.js';
 
 function fakeBin(script: string): string {
@@ -56,10 +56,18 @@ describe('ProviderAuthRunner', () => {
     await expect(runner.run('chatgpt', 'login')).resolves.toBeUndefined();
   });
 
-  it('surfaces the last error line when the CLI exits non-zero', async () => {
-    const fail = fakeBin('echo "browser cancelled" >&2; exit 1');
+  it('surfaces the last error line as an AppError and redacts secrets when the CLI exits non-zero', async () => {
+    const fail = fakeBin('echo "browser cancelled sk-ant-oat01-secret123" >&2; exit 1');
     const runner = new ProviderAuthRunner({ claudeConfigDir: '/tmp/c', claudeBin: () => fail, codexBin: () => fail });
-    await expect(runner.run('chatgpt', 'login')).rejects.toThrow(/browser cancelled/);
+    let caught: unknown;
+    try {
+      await runner.run('chatgpt', 'login');
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(AppError);
+    expect((caught as Error).message).toMatch(/browser cancelled \[redacted\]/);
+    expect((caught as Error).message).not.toContain('sk-ant-oat01');
   });
 
   it('rejects a second concurrent auth action for the same provider with ConflictError', async () => {

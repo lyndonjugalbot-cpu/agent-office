@@ -228,5 +228,11 @@ describe('Team', () => {
       expect(team.departments().find((d) => d.division === 'lab')).toBeUndefined();
       expect(team.list()).toEqual([]);
     });
+
+    it('reserves the lobby slug and rejects hiring into a nonexistent explicit department', () => {
+      const d = team.createDepartment({ label: 'Lobby', template: 'default' });
+      expect(d.division).toBe('lobby-2');
+      expect(() => team.hire(HireBody.parse({ slug: 'eng-a', department: 'does-not-exist' }))).toThrow(NotFoundError);
+    });
   });
 });

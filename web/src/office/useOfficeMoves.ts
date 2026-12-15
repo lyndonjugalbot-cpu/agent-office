@@ -305,9 +305,17 @@ export function useOfficeMoves(input: OfficeMovesInput): OfficeMoves {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The place went back to the building without us (resetCamera inside a floor): leave as the Building button does.
+  // Sync external place changes (resetCamera inside a floor, or Visit from DepartmentsScreen) into the 3D scene.
   useEffect(() => {
-    if (place.kind === 'building' && shownRef.current !== null && move.current?.kind !== 'leave') leave();
+    if (place.kind === 'building' && shownRef.current !== null && move.current?.kind !== 'leave') {
+      leave();
+    } else if (place.kind === 'floor' && place.floorId !== shownRef.current && !busy()) {
+      const i = live.current.floors.findIndex((f) => f.id === place.floorId);
+      if (i >= 0) {
+        if (shownRef.current === null) enter(i);
+        else change(i);
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [place]);
 

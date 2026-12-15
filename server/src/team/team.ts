@@ -99,6 +99,7 @@ export class Team {
 
   createDepartment(b: CreateDepartmentBody): Department {
     const existing = new Set([
+      'lobby',
       ...this.store.departments.list().map((d) => d.slug),
       ...this.store.agents.list().map((a) => a.division),
     ]);
@@ -183,6 +184,13 @@ export class Team {
     const model = b.model ?? DEFAULT_MODELS[b.provider];
     mustMatch(b.provider, model);
     const targetDivision = b.department ?? r.division;
+    if (b.department !== undefined) {
+      const known =
+        this.store.departments.get(b.department) !== undefined ||
+        this.roster.divisions().some((d) => d.slug === b.department) ||
+        this.store.agents.list().some((a) => a.division === b.department);
+      if (!known) throw new NotFoundError('Department not found');
+    }
     const used = new Set(this.store.agents.list().filter((a) => a.division === targetDivision).map((a) => a.deskIndex));
     let deskIndex = 0;
     while (used.has(deskIndex)) deskIndex++;

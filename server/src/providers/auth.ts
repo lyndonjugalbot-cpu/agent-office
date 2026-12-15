@@ -5,7 +5,8 @@
 import { spawn } from 'node:child_process';
 import { PROVIDER_LABELS, RUNNABLE_PROVIDERS, type Provider } from '@agent-office/shared';
 import { authCommand } from '../claude/auth-cli.js';
-import { ConflictError, ValidationError } from '../errors.js';
+import { ConflictError, ProviderAuthError, ValidationError } from '../errors.js';
+import { redactSecrets } from '../redact.js';
 import { cleanEnv } from './status.js';
 
 export type ProviderAuthAction = 'login' | 'logout';
@@ -92,12 +93,12 @@ export class ProviderAuthRunner implements ProviderAuth {
 
         child.on('error', (err) => {
           clearTimeout(timer);
-          reject(new Error(`Could not start ${PROVIDER_LABELS[provider]} ${action}: ${err.message}`));
+          reject(new ProviderAuthError(`Could not start ${PROVIDER_LABELS[provider]} ${action}: ${redactSecrets(err.message)}`));
         });
         child.on('close', (code) => {
           clearTimeout(timer);
           if (timedOut) {
-            reject(new Error(`${PROVIDER_LABELS[provider]} ${action} timed out.`));
+            reject(new ProviderAuthError(`${PROVIDER_LABELS[provider]} ${action} timed out.`));
             return;
           }
           if (code === 0) {
@@ -105,7 +106,8 @@ export class ProviderAuthRunner implements ProviderAuth {
             return;
           }
           const detail = lastErrorLine(output);
-          reject(new Error(detail ? `${PROVIDER_LABELS[provider]} ${action} failed: ${detail}` : `${PROVIDER_LABELS[provider]} ${action} failed (exit ${code ?? 'unknown'}).`));
+          const safe = detail ? redactSecrets(detail) : null;
+          reject(new ProviderAuthError(safe ? `${PROVIDER_LABELS[provider]} ${action} failed: ${safe}` : `${PROVIDER_LABELS[provider]} ${action} failed (exit ${code ?? 'unknown'}).`));
         });
       });
     } finally {

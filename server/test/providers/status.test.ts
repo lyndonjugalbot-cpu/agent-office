@@ -26,6 +26,16 @@ describe('the probes', () => {
     expect((await codexProbe(hang, 300)()).state).toBe('unavailable');
     expect(Date.now() - start).toBeLessThan(2000);
   });
+  it('re-resolves the binary getter on each check so newly installed codex is detected', async () => {
+    let bin: string | null = null;
+    const probe = codexProbe(() => bin);
+    expect((await probe()).installed).toBe(false);
+    const ok = join(mkdtempSync(join(tmpdir(), 'ao-codex-ok-')), 'codex');
+    writeFileSync(ok, '#!/bin/sh\necho "Logged in using ChatGPT"\n');
+    chmodSync(ok, 0o755);
+    bin = ok;
+    expect(await probe()).toEqual({ installed: true, state: 'signed_in', detail: 'ChatGPT plan' });
+  });
 });
 
 describe('ProviderStatuses', () => {
