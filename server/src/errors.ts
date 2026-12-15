@@ -18,3 +18,7 @@ export class AbortError extends AppError {
   override readonly name = 'AbortError';
   readonly status = 499;
 }
+export class ProviderAuthError extends AppError {
+  override readonly name = 'ProviderAuthError';
+  readonly status = 502;
+}

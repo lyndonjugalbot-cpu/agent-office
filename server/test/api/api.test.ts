@@ -694,3 +694,49 @@ describe('WebSocket', () => {
     expect(closed.sent).toEqual([]);
   });
 });
+
+describe('provider login and logout routes', () => {
+  it('POST /api/providers/:provider/login and logout handle runnable, coming-soon, and unknown providers', async () => {
+    const loginClaude = await post('/api/providers/claude/login');
+    expect(loginClaude.statusCode).toBe(200);
+    expect(loginClaude.json().provider).toBe('claude');
+
+    const logoutChatgpt = await post('/api/providers/chatgpt/logout');
+    expect(logoutChatgpt.statusCode).toBe(200);
+    expect(logoutChatgpt.json().provider).toBe('chatgpt');
+
+    const loginGemini = await post('/api/providers/gemini/login');
+    expect(loginGemini.statusCode).toBe(400);
+    expect(loginGemini.json().error).toMatch(/coming soon/i);
+
+    const unknown = await post('/api/providers/unknown/login');
+    expect(unknown.statusCode).toBe(404);
+  });
+});
+
+describe('departments routes', () => {
+  it('GET/POST/PATCH/DELETE /api/departments manages custom departments and force-removal', async () => {
+    const created = await post('/api/departments', { label: 'Growth Lab', template: 'marketing', color: '#c65d7b' });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toMatchObject({ division: 'growth-lab', label: 'Growth Lab', template: 'marketing', color: '#c65d7b', agentIds: [] });
+
+    const list = await get('/api/departments');
+    expect(list.statusCode).toBe(200);
+    expect(list.json().map((d: { division: string }) => d.division)).toContain('growth-lab');
+
+    const edited = await patch('/api/departments/growth-lab', { label: 'Growth Studio', template: 'design' });
+    expect(edited.statusCode).toBe(200);
+    expect(edited.json()).toMatchObject({ division: 'growth-lab', label: 'Growth Studio', template: 'design' });
+
+    const hired = await post('/api/team', { slug: SLUG, department: 'growth-lab' });
+    expect(hired.statusCode).toBe(201);
+    expect(hired.json().division).toBe('growth-lab');
+
+    const conflict = await del('/api/departments/growth-lab', {});
+    expect(conflict.statusCode).toBe(409);
+
+    const forced = await del('/api/departments/growth-lab?force=1', {});
+    expect(forced.statusCode).toBe(204);
+    expect((await get('/api/departments')).json().find((d: { division: string }) => d.division === 'growth-lab')).toBeUndefined();
+  });
+});

@@ -196,4 +196,43 @@ describe('Team', () => {
       expect(team.list().find((x) => x.id === a.id)!.provider).toBe('claude');
     });
   });
+
+  describe('custom departments', () => {
+    it('creates empty departments with unique slugs and lists them with template', () => {
+      const a = team.createDepartment({ label: 'Growth Lab', template: 'marketing', color: '#c65d7b' });
+      const b = team.createDepartment({ label: 'Growth Lab', template: 'default' });
+      expect(a).toMatchObject({ division: 'growth-lab', label: 'Growth Lab', template: 'marketing', color: '#c65d7b', agentIds: [] });
+      expect(b.division).toBe('growth-lab-2');
+      expect(team.departments().map((d) => d.division)).toEqual(['growth-lab', 'growth-lab-2']);
+    });
+
+    it('hires an agent into a custom department when specified', () => {
+      team.createDepartment({ label: 'Growth Lab', template: 'marketing', color: '#c65d7b' });
+      const agent = team.hire(HireBody.parse({ slug: 'eng-a', department: 'growth-lab' }));
+      expect(agent.division).toBe('growth-lab');
+      expect(agent.deskIndex).toBe(0);
+      expect(team.departments().find((d) => d.division === 'growth-lab')?.agentIds).toEqual([agent.id]);
+    });
+
+    it('edits and removes departments, requiring force when agents are inside', () => {
+      team.createDepartment({ label: 'Lab', template: 'default' });
+      const edited = team.editDepartment('lab', { label: 'AI Lab', template: 'engineering' });
+      expect(edited).toMatchObject({ division: 'lab', label: 'AI Lab', template: 'engineering' });
+
+      const agent = team.hire(HireBody.parse({ slug: 'eng-a', department: 'lab' }));
+      expect(() => team.removeDepartment('lab')).toThrow(ConflictError);
+
+      const stopped: number[] = [];
+      team.removeDepartment('lab', { force: true, onBeforeFire: (id) => stopped.push(id) });
+      expect(stopped).toEqual([agent.id]);
+      expect(team.departments().find((d) => d.division === 'lab')).toBeUndefined();
+      expect(team.list()).toEqual([]);
+    });
+
+    it('reserves the lobby slug and rejects hiring into a nonexistent explicit department', () => {
+      const d = team.createDepartment({ label: 'Lobby', template: 'default' });
+      expect(d.division).toBe('lobby-2');
+      expect(() => team.hire(HireBody.parse({ slug: 'eng-a', department: 'does-not-exist' }))).toThrow(NotFoundError);
+    });
+  });
 });

@@ -1,5 +1,5 @@
 import type {
-  Approval, ApprovalDecisionBody, ClaudeStatus, CreateProjectBody, CreateTaskBody, EditAgentBody, EditProjectBody, HireBody, HiredAgent,
+  Approval, ApprovalDecisionBody, ClaudeStatus, CreateDepartmentBody, CreateProjectBody, CreateTaskBody, Department, EditAgentBody, EditDepartmentBody, EditProjectBody, HireBody, HiredAgent,
   Project, Provider, ProviderStatus, RosterAgent, RosterCard, RosterStatus, SettingsPutBody, SettingsView, StateSnapshot, Task, TaskEvent,
 } from '@agent-office/shared';
 
@@ -42,10 +42,16 @@ export const api = {
   rosterAgent: (slug: string) => get<RosterAgent>(`/api/roster/${encodeURIComponent(slug)}`),
   checkClaude: () => post<ClaudeStatus>('/api/claude/status'),
   checkProvider: (p: Provider) => post<ProviderStatus>(`/api/providers/${p}/status`),
+  loginProvider: (p: Provider) => post<ProviderStatus>(`/api/providers/${p}/login`),
+  logoutProvider: (p: Provider) => post<ProviderStatus>(`/api/providers/${p}/logout`),
   updateRoster: () => post<RosterStatus>('/api/roster/update'),
   hire: (b: HireBody) => post<HiredAgent>('/api/team', b),
   editAgent: (id: number, b: EditAgentBody) => request<HiredAgent>('PATCH', `/api/team/${id}`, b),
   fire: (id: number) => request<void>('DELETE', `/api/team/${id}`),
+  createDepartment: (b: CreateDepartmentBody) => post<Department>('/api/departments', b),
+  editDepartment: (slug: string, b: EditDepartmentBody) => request<Department>('PATCH', `/api/departments/${encodeURIComponent(slug)}`, b),
+  removeDepartment: (slug: string, force = false) =>
+    request<void>('DELETE', `/api/departments/${encodeURIComponent(slug)}${force ? '?force=1' : ''}`),
   personaDiff: (id: number) => get<{ current: string; latest: string; patch: string }>(`/api/team/${id}/persona-diff`),
   acceptPersona: (id: number) => post<HiredAgent>(`/api/team/${id}/persona-update`),
   dirs: (path?: string) =>

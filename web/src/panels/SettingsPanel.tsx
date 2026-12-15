@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 import { claudeStatusView, type Segment } from './claudeStatus';
+import { providerActions } from './providers';
 import { ProvidersSection } from './ProvidersSection';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
@@ -19,8 +20,11 @@ export function SettingsPanel() {
   const [rosterError, setRosterError] = useState<string | null>(null);
 
   const [checking, setChecking] = useState(false);
+  const [authAction, setAuthAction] = useState<'login' | 'logout' | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
   const claude = claudeStatusView(snapshot.settings.claude);
+  const claudeStatus = snapshot.settings.providers.find((p) => p.provider === 'claude');
+  const claudeActions = claudeStatus ? providerActions(claudeStatus) : { canLogin: false, canLogout: false, note: null };
 
   const checkAgain = async (): Promise<void> => {
     setChecking(true);
@@ -31,6 +35,18 @@ export function SettingsPanel() {
       setCheckError('Could not check the sign-in');
     } finally {
       setChecking(false);
+    }
+  };
+
+  const runClaudeAuth = async (action: 'login' | 'logout'): Promise<void> => {
+    setAuthAction(action);
+    setCheckError(null);
+    try {
+      await (action === 'login' ? api.loginProvider('claude') : api.logoutProvider('claude'));
+    } catch (err) {
+      setCheckError(errText(err, action === 'login' ? 'Could not sign in to Claude' : 'Could not sign out of Claude'));
+    } finally {
+      setAuthAction(null);
     }
   };
 
@@ -78,10 +94,24 @@ export function SettingsPanel() {
           {claude.command && <p>Run <code data-testid="claude-command">{claude.command}</code></p>}
           <p className="text-muted">Keep extra usage turned off in your Claude account settings.</p>
           {claude.held && <p data-testid="claude-held" className="text-danger">{claude.held}</p>}
-          <button data-testid="claude-check" type="button" disabled={checking} onClick={() => void checkAgain()}
-            className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50">
-            Check again
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {claudeActions.canLogin && (
+              <button data-testid="claude-login" type="button" disabled={checking || authAction !== null} onClick={() => void runClaudeAuth('login')}
+                className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium disabled:opacity-50">
+                {authAction === 'login' ? 'Signing in… (finish in browser)' : 'Sign in'}
+              </button>
+            )}
+            {claudeActions.canLogout && (
+              <button data-testid="claude-logout" type="button" disabled={checking || authAction !== null} onClick={() => void runClaudeAuth('logout')}
+                className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50">
+                {authAction === 'logout' ? 'Signing out…' : 'Sign out'}
+              </button>
+            )}
+            <button data-testid="claude-check" type="button" disabled={checking || authAction !== null} onClick={() => void checkAgain()}
+              className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50">
+              Check again
+            </button>
+          </div>
           {checkError && <p role="alert" className="text-danger">{checkError}</p>}
         </section>
         <ProvidersSection providers={snapshot.settings.providers} order={snapshot.settings.providerOrder} />

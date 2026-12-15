@@ -1,5 +1,5 @@
 import { ACTIVE_STATUSES } from '@agent-office/shared';
-import { Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
+import { Building2, Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
 import { useOffice } from '../state/store';
 import { planPill } from './planPill';
 
@@ -63,6 +63,7 @@ export function TopBar() {
         {plan.text}
       </button>
       <span className="flex-1" />
+      <button data-testid="open-departments" className={btn} onClick={() => setScreen('departments')}><Building2 {...icon} />Departments</button>
       <button data-testid="open-projects" className={btn} onClick={() => setScreen('projects')}><Folder {...icon} />Projects</button>
       <button data-testid="open-hiring" className={btn} onClick={() => setScreen('hiring')}><UserPlus {...icon} />Hire</button>
       <button data-testid="open-settings" className={btn} onClick={() => setScreen('settings')}><Settings {...icon} />Settings</button>

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { createPatch } from 'diff';
 import {
-  DEFAULT_MODELS, PROVIDER_LABELS, RUNNABLE_PROVIDERS, isModelOf, isProvider,
-  type Department, type EditAgentBody, type HireBody, type HiredAgent, type Provider,
+  DEFAULT_DEPARTMENT_COLOR, DEFAULT_MODELS, DEPARTMENT_TEMPLATES, PROVIDER_LABELS, RUNNABLE_PROVIDERS, isModelOf, isProvider,
+  type CreateDepartmentBody, type Department, type EditAgentBody, type EditDepartmentBody, type HireBody, type HiredAgent, type Provider,
 } from '@agent-office/shared';
 import { ConflictError, NotFoundError, ValidationError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
@@ -12,6 +12,9 @@ import type { AgentRow, Store } from '../store/types.js';
 export type RosterLike = Pick<Roster, 'get' | 'divisions'>;
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+const slugify = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'department';
+const templateFor = (slug: string): string =>
+  (DEPARTMENT_TEMPLATES as readonly string[]).includes(slug) ? slug : 'default';
 
 /** A stored provider the app doesn't know (a later version's, or hand-edited) reads as Claude. */
 export const asProvider = (v: string): Provider => (isProvider(v) ? v : 'claude');
@@ -48,31 +51,113 @@ export class Team {
   }
 
   /**
-   * Departments with at least one hired agent, in division order. A division the roster no longer lists (or a
-   * roster that failed to load) still shows: label = slug, colour = its first hired agent's, after the roster's.
+   * All user-created departments (including empty ones) plus any staffed roster divisions not yet materialized
+   * in the `departments` table.
    */
   departments(): Department[] {
     const rows = this.store.agents.list();
+    const stored = this.store.departments.list();
     const divs = this.roster.divisions();
-    let nextOrder = divs.reduce((m, d) => Math.max(m, d.order), -1) + 1;
-    const all = [...divs];
-    for (const r of rows) {
-      if (all.some((d) => d.slug === r.division)) continue;
-      all.push({ slug: r.division, label: r.division, color: r.color, order: nextOrder++ });
+    const bySlug = new Map<string, { slug: string; label: string; color: string; template?: string; order: number; explicit: boolean }>();
+
+    for (const d of stored) {
+      bySlug.set(d.slug, { slug: d.slug, label: d.label, color: d.color, template: d.template, order: d.sortOrder, explicit: true });
     }
-    return all
+    let nextOrder = Math.max(
+      stored.reduce((m, d) => Math.max(m, d.sortOrder), -1),
+      divs.reduce((m, d) => Math.max(m, d.order), -1),
+    ) + 1;
+
+    for (const d of divs) {
+      if (!bySlug.has(d.slug)) {
+        bySlug.set(d.slug, { slug: d.slug, label: d.label, color: d.color, order: d.order, explicit: false });
+      }
+    }
+    for (const r of rows) {
+      if (!bySlug.has(r.division)) {
+        bySlug.set(r.division, { slug: r.division, label: r.division, color: r.color, order: nextOrder++, explicit: false });
+      }
+    }
+
+    return [...bySlug.values()]
       .map((d) => ({
         division: d.slug,
         label: d.label,
         color: d.color,
+        ...(d.template !== undefined ? { template: d.template } : {}),
         order: d.order,
         agentIds: rows
           .filter((r) => r.division === d.slug)
           .sort((a, b) => a.deskIndex - b.deskIndex)
           .map((r) => r.id),
+        _explicit: d.explicit,
       }))
-      .filter((d) => d.agentIds.length > 0)
-      .sort((a, b) => a.order - b.order);
+      .filter((d) => d._explicit || d.agentIds.length > 0)
+      .sort((a, b) => a.order - b.order)
+      .map(({ _explicit: _, ...rest }) => rest);
+  }
+
+  createDepartment(b: CreateDepartmentBody): Department {
+    const existing = new Set([
+      'lobby',
+      ...this.store.departments.list().map((d) => d.slug),
+      ...this.store.agents.list().map((a) => a.division),
+    ]);
+    const base = slugify(b.label);
+    let slug = base;
+    let n = 2;
+    while (existing.has(slug)) slug = `${base}-${n++}`;
+    const maxOrder = this.departments().reduce((m, d) => Math.max(m, d.order), -1);
+    this.store.departments.insert({
+      slug,
+      label: b.label,
+      color: b.color ?? DEFAULT_DEPARTMENT_COLOR,
+      template: b.template,
+      sortOrder: maxOrder + 1,
+      createdAt: this.now().toISOString(),
+    });
+    this.changed();
+    return this.departments().find((d) => d.division === slug)!;
+  }
+
+  editDepartment(slug: string, b: EditDepartmentBody): Department {
+    const existing = this.store.departments.get(slug);
+    if (!existing) {
+      const current = this.departments().find((d) => d.division === slug);
+      if (!current) throw new NotFoundError('Department not found');
+      this.store.departments.insert({
+        slug,
+        label: b.label ?? current.label,
+        color: b.color ?? current.color,
+        template: b.template ?? current.template ?? templateFor(slug),
+        sortOrder: b.order ?? current.order,
+        createdAt: this.now().toISOString(),
+      });
+    } else {
+      this.store.departments.update(slug, {
+        ...(b.label !== undefined ? { label: b.label } : {}),
+        ...(b.color !== undefined ? { color: b.color } : {}),
+        ...(b.template !== undefined ? { template: b.template } : {}),
+        ...(b.order !== undefined ? { sortOrder: b.order } : {}),
+      });
+    }
+    this.changed();
+    return this.departments().find((d) => d.division === slug)!;
+  }
+
+  removeDepartment(slug: string, o: { force?: boolean; onBeforeFire?: (agentId: number) => void } = {}): void {
+    const stored = this.store.departments.get(slug);
+    const active = this.store.agents.list().filter((a) => a.division === slug);
+    if (!stored && active.length === 0) throw new NotFoundError('Department not found');
+    if (active.length > 0 && !o.force) {
+      throw new ConflictError(`Department has ${active.length} active agent${active.length === 1 ? '' : 's'}. Confirm removal to fire them too.`);
+    }
+    for (const a of active) {
+      o.onBeforeFire?.(a.id);
+      this.store.agents.update(a.id, { firedAt: this.now().toISOString() });
+    }
+    if (stored) this.store.departments.remove(slug);
+    this.changed();
   }
 
   getRow(id: number): AgentRow {
@@ -98,12 +183,20 @@ export class Team {
     mustRun(b.provider);
     const model = b.model ?? DEFAULT_MODELS[b.provider];
     mustMatch(b.provider, model);
-    const used = new Set(this.store.agents.list().filter((a) => a.division === r.division).map((a) => a.deskIndex));
+    const targetDivision = b.department ?? r.division;
+    if (b.department !== undefined) {
+      const known =
+        this.store.departments.get(b.department) !== undefined ||
+        this.roster.divisions().some((d) => d.slug === b.department) ||
+        this.store.agents.list().some((a) => a.division === b.department);
+      if (!known) throw new NotFoundError('Department not found');
+    }
+    const used = new Set(this.store.agents.list().filter((a) => a.division === targetDivision).map((a) => a.deskIndex));
     let deskIndex = 0;
     while (used.has(deskIndex)) deskIndex++;
     const row = this.store.agents.insert({
       rosterSlug: r.slug,
-      division: r.division,
+      division: targetDivision,
       nickname: b.nickname ?? r.name,
       emoji: r.emoji,
       color: r.color,

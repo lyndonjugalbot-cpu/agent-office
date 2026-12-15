@@ -36,11 +36,12 @@ export function parseCodexLoginStatus(code: number | null, text: string): Provid
 }
 
 /** Runs `codex login status`; a hang (a browser sign-in waiting) reads as unavailable after the timeout. */
-export function codexProbe(bin: string | null, timeoutMs = AUTH_CHECK_TIMEOUT_MS): ProviderProbe {
+export function codexProbe(bin: string | null | (() => string | null), timeoutMs = AUTH_CHECK_TIMEOUT_MS): ProviderProbe {
   return () =>
     new Promise((resolve) => {
-      if (!bin) return resolve({ installed: false, state: 'unavailable', detail: null });
-      execFile(bin, ['login', 'status'], { env: cleanEnv(), timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 65536 }, (err, stdout, stderr) => {
+      const resolved = typeof bin === 'function' ? bin() : bin;
+      if (!resolved) return resolve({ installed: false, state: 'unavailable', detail: null });
+      execFile(resolved, ['login', 'status'], { env: cleanEnv(), timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 65536 }, (err, stdout, stderr) => {
         const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
         const code = e === null ? 0 : e.killed || typeof e.code !== 'number' ? null : e.code;
         resolve(parseCodexLoginStatus(code, `${stdout}\n${stderr}`));
@@ -49,9 +50,11 @@ export function codexProbe(bin: string | null, timeoutMs = AUTH_CHECK_TIMEOUT_MS
 }
 
 /** Antigravity has no status command (findings item 7): installed or not is all that can be told. */
-export function agyProbe(bin: string | null): ProviderProbe {
-  return async () =>
-    bin ? { installed: true, state: 'unavailable', detail: 'Antigravity has no sign-in check yet' } : { installed: false, state: 'unavailable', detail: null };
+export function agyProbe(bin: string | null | (() => string | null)): ProviderProbe {
+  return async () => {
+    const resolved = typeof bin === 'function' ? bin() : bin;
+    return resolved ? { installed: true, state: 'unavailable', detail: 'Antigravity has no sign-in check yet' } : { installed: false, state: 'unavailable', detail: null };
+  };
 }
 
 /** Stand-ins for tests and the e2e run: no process is started. */
@@ -81,7 +84,7 @@ export function onPath(cmd: string): string | null {
 }
 
 export function realProviderProbes(): ProviderProbes {
-  return { chatgpt: codexProbe(onPath('codex')), gemini: agyProbe(onPath('agy')) };
+  return { chatgpt: codexProbe(() => onPath('codex')), gemini: agyProbe(() => onPath('agy')) };
 }
 
 type Entry = ProviderReading & { checkedAt: string };

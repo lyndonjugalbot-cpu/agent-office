@@ -1,26 +1,39 @@
 import { PROVIDER_LABELS, type Provider, type ProviderStatus } from '@agent-office/shared';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { move, providerCard, reorder } from './providers';
+import { move, providerActions, providerCard, reorder } from './providers';
 
 const button = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50';
+const primaryButton = 'rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium disabled:opacity-50';
 const small = 'rounded border border-line bg-surface px-2 outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-30';
 
-/** A ChatGPT or Gemini card: its sign-in line, the command to sign in, and Check again. */
+/** A ChatGPT or Gemini card: its sign-in line, Sign in / Sign out buttons, the command to sign in, and Check again. */
 function ProviderCard({ s }: { s: ProviderStatus }) {
   const p = s.provider;
   const card = providerCard(s);
-  const [busy, setBusy] = useState(false);
+  const actions = providerActions(s);
+  const [busy, setBusy] = useState<'check' | 'login' | 'logout' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const check = async (): Promise<void> => {
-    setBusy(true);
+    setBusy('check');
     setError(null);
     try {
       await api.checkProvider(p);
     } catch {
       setError('Could not check the sign-in');
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  };
+  const runAuth = async (action: 'login' | 'logout'): Promise<void> => {
+    setBusy(action);
+    setError(null);
+    try {
+      await (action === 'login' ? api.loginProvider(p) : api.logoutProvider(p));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Could not ${action === 'login' ? 'sign in' : 'sign out'}`);
+    } finally {
+      setBusy(null);
     }
   };
   return (
@@ -30,8 +43,21 @@ function ProviderCard({ s }: { s: ProviderStatus }) {
         {!s.runnable && <span className="ml-2 rounded-full border border-line px-2 text-xs font-normal text-muted">Coming soon</span>}
       </h3>
       <p data-testid={`provider-status-${p}`} data-state={s.state}>{card.line}</p>
+      {actions.note && <p className="text-muted">{actions.note}</p>}
       {card.command && <p>Run <code data-testid={`provider-command-${p}`}>{card.command}</code></p>}
-      <button data-testid={`provider-check-${p}`} type="button" disabled={busy} onClick={() => void check()} className={button}>Check again</button>
+      <div className="flex flex-wrap gap-2">
+        {actions.canLogin && (
+          <button data-testid={`provider-login-${p}`} type="button" disabled={busy !== null} onClick={() => void runAuth('login')} className={primaryButton}>
+            {busy === 'login' ? 'Signing in… (finish in browser)' : 'Sign in'}
+          </button>
+        )}
+        {actions.canLogout && (
+          <button data-testid={`provider-logout-${p}`} type="button" disabled={busy !== null} onClick={() => void runAuth('logout')} className={button}>
+            {busy === 'logout' ? 'Signing out…' : 'Sign out'}
+          </button>
+        )}
+        <button data-testid={`provider-check-${p}`} type="button" disabled={busy !== null} onClick={() => void check()} className={button}>Check again</button>
+      </div>
       {error && <p role="alert" className="text-danger">{error}</p>}
     </section>
   );

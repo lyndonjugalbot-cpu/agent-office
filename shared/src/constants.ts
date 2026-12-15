@@ -61,3 +61,31 @@ export const ACTIVITY_PAGE = 500;
 /** The state of the app's own Claude sign-in. */
 export const CLAUDE_STATES = ['signed_in', 'signed_out', 'wrong_method', 'unavailable'] as const;
 export type ClaudeState = (typeof CLAUDE_STATES)[number];
+
+/** Floor layout & theme templates a user can pick when creating or editing a department. */
+export const DEPARTMENT_TEMPLATES = [
+  'default',
+  'academic',
+  'design',
+  'engineering',
+  'finance',
+  'game-development',
+  'healthcare',
+  'marketing',
+  'paid-media',
+  'support',
+] as const;
+export type DepartmentTemplate = (typeof DEPARTMENT_TEMPLATES)[number];
+export const DEPARTMENT_TEMPLATE_LABELS: Record<DepartmentTemplate, string> = {
+  default: 'Standard office',
+  academic: 'Academic (reading room)',
+  design: 'Design (art studio)',
+  engineering: 'Engineering (dev lab)',
+  finance: 'Finance (trading floor)',
+  'game-development': 'Game Development (game room)',
+  healthcare: 'Healthcare (clinic)',
+  marketing: 'Marketing (campaign studio)',
+  'paid-media': 'Paid Media (control room)',
+  support: 'Support (help desk)',
+};
+export const DEFAULT_DEPARTMENT_COLOR = '#8b5cf6';

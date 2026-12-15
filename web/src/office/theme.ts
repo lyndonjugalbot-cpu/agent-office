@@ -114,9 +114,10 @@ function mixHex(base: string, colour: string, amount: number): string {
  * A floor's interior theme: its division's board theme when it has one, else matched by department name when one fits, else built from the
  * department's own colour so every floor still looks designed. The lobby is warm and neutral.
  */
-export function themeFor(floor: Pick<FloorMap, 'kind' | 'division' | 'label' | 'color'>): FloorTheme {
+export function themeFor(floor: Pick<FloorMap, 'kind' | 'division' | 'template' | 'label' | 'color'>): FloorTheme {
   if (floor.kind === 'lobby') return LOBBY_THEME;
-  const named = floor.division !== null ? DIVISION_THEME[floor.division] : undefined;
+  const slug = floor.template && floor.template !== 'default' ? floor.template : floor.division;
+  const named = slug !== null && slug !== undefined ? DIVISION_THEME[slug] : undefined;
   if (named && BY_NAME[named]) return BY_NAME[named];
   const key = `${floor.division ?? ''} ${floor.label}`.toLowerCase();
   const hit = THEMES.find((t) => t.match.test(key));
