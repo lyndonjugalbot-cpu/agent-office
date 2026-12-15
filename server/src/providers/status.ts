@@ -3,6 +3,7 @@
  * Checking never starts a run and never uses an API key. Claude's card is built from the existing Claude check.
  */
 import { execFile, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import {
   PROVIDERS, RUNNABLE_PROVIDERS,
   type ClaudeState, type ClaudeView, type Provider, type ProviderStatus,
@@ -54,9 +55,21 @@ export function agyProbe(bin: string | null): ProviderProbe {
 }
 
 /** Stand-ins for tests and the e2e run: no process is started. */
-export function fakeProviderProbes(): ProviderProbes {
+/**
+ * Status checks that start no tool (tests, e2e). ChatGPT is signed in unless `chatgptOverride` (a file, read on every
+ * check) says `signed_out`, so e2e can take it away.
+ */
+export function fakeProviderProbes(chatgptOverride?: string): ProviderProbes {
   return {
-    chatgpt: async () => ({ installed: true, state: 'signed_in', detail: 'ChatGPT plan' }),
+    chatgpt: async () => {
+      let out = false;
+      try {
+        out = chatgptOverride !== undefined && readFileSync(chatgptOverride, 'utf8').trim() === 'signed_out';
+      } catch {
+        // No override file.
+      }
+      return out ? { installed: true, state: 'signed_out', detail: null } : { installed: true, state: 'signed_in', detail: 'ChatGPT plan' };
+    },
     gemini: agyProbe('agy'),
   };
 }

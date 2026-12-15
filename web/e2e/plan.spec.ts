@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createProject, enterFloorOf, hire, leaveToBuilding, setFakeAuth, setup, stopOwnTasks } from './helpers';
+import { createProject, enterFloorOf, hire, leaveToBuilding, setFakeAuth, setFakeChatgpt, setup, stopOwnTasks } from './helpers';
 
 const HEADERS = { origin: 'http://localhost:7421', 'content-type': 'application/json' };
 
@@ -77,6 +77,8 @@ test('a scripted limit makes the work wait, then both tasks run', async ({ page 
       expect(res.ok()).toBeTruthy();
       return (await res.json()).id as number;
     };
+    // With ChatGPT out the task can't fall back (spec §6): it waits for Claude.
+    await setFakeChatgpt(page, 'signed_out');
     const taskA = await post(a, 'Hit the limit E2E-LIMIT');
 
     await enterFloorOf(page, a);
@@ -97,6 +99,7 @@ test('a scripted limit makes the work wait, then both tasks run', async ({ page 
     await expect.poll(() => statusOf(page, taskB), { timeout: 40_000 }).toBe('done');
     await expect(pill).not.toHaveText(/^Limit/);
   } finally {
+    await setFakeChatgpt(page, 'signed_in');
     // Never leave the server limited for the next spec.
     await expect.poll(async () => (await (await page.request.get('/api/state')).json()).planUsage.limitedUntil, { timeout: 100_000 }).toBeNull();
   }

@@ -1,11 +1,11 @@
-import { ACTIVITY_PAGE, BUDGET_MAX_USD, BUDGET_MIN_USD, type Approval, type Task, type TaskEvent } from '@agent-office/shared';
+import { ACTIVITY_PAGE, BUDGET_MAX_USD, BUDGET_MIN_USD, PROVIDER_LABELS, type Approval, type Task, type TaskEvent } from '@agent-office/shared';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 import { ApprovalCard } from './ApprovalCard';
 import { eventLine, isSandboxed, mergeApprovals } from './activity';
 import { BUDGET_HINT, parseBudget } from './budget';
-import { sizeText, taskControls } from './controls';
+import { runningOn, sizeText, taskControls } from './controls';
 import { ALERT_STATUSES, statusText } from './status';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
@@ -119,7 +119,8 @@ function TaskActivity({ taskId }: { taskId: number }) {
 
   const cards = mergeApprovals(fetched, pending.filter((a) => a.taskId === taskId));
 
-  const provider = team.find((a) => a.id === task.agentId)?.provider ?? 'claude';
+  const own = team.find((a) => a.id === task.agentId)?.provider ?? 'claude';
+  const provider = runningOn(task, own);
   const c = taskControls(task.status, provider);
   const extraUsd = parseBudget(extra);
   const btn = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1 text-sm hover:border-accent disabled:opacity-50';
@@ -128,6 +129,9 @@ function TaskActivity({ taskId }: { taskId: number }) {
       <div className="flex flex-wrap items-center gap-2">
         <span data-testid="task-status" className="rounded-full border border-line bg-surface px-2 py-0.5 font-medium">{statusText(task.status, limitedUntil, new Date())}</span>
         <span data-testid="task-size" className="text-xs text-muted">{sizeText(task.costUsd, task.budgetUsd, provider)}</span>
+        {provider !== own && (
+          <span data-testid="task-running-on" className="rounded-full border border-warn px-2 py-0.5 text-xs text-warn">Running on {PROVIDER_LABELS[provider]}</span>
+        )}
         <span className="flex-1" />
         {c.stop && <button data-testid="task-stop" disabled={busy} className={btn} onClick={() => void run(() => api.stop(taskId), 'Could not stop the task')}>Stop</button>}
         {c.resume && <button data-testid="task-resume" disabled={busy} className={btn} onClick={() => void run(() => api.resume(taskId), 'Could not resume the task')}>{c.resume}</button>}
@@ -151,7 +155,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
       <ul className="space-y-1">
         {events.map((e) => (
           <li key={e.seq} data-testid="activity-line" data-kind={e.kind}
-            className={e.kind === 'said' ? 'whitespace-pre-wrap rounded-lg bg-night-2 p-2' : e.kind === 'action_failed' ? 'text-xs text-danger' : 'text-xs text-muted'}>
+            className={e.kind === 'said' || e.kind === 'replied' ? 'whitespace-pre-wrap rounded-lg bg-night-2 p-2' : e.kind === 'provider' ? 'text-xs font-medium text-warn' : e.kind === 'action_failed' ? 'text-xs text-danger' : 'text-xs text-muted'}>
             {eventLine(e)}
             {isSandboxed(e) && (
               <span data-testid="activity-sandboxed" title="Ran inside its sandbox: the project folder only, no internet"

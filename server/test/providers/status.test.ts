@@ -40,6 +40,15 @@ describe('ProviderStatuses', () => {
     expect(all[1]).toMatchObject({ installed: true, state: 'signed_in' });
     expect(all[1].checkedAt).not.toBeNull();
   });
+  it('fake ChatGPT can be signed out with an override file (e2e)', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ao-fake-')), 'fake-chatgpt');
+    const s = new ProviderStatuses({ probes: fakeProviderProbes(file) });
+    await s.check('chatgpt');
+    expect(s.signedIn('chatgpt')).toBe(true);
+    writeFileSync(file, 'signed_out');
+    await s.check('chatgpt');
+    expect(s.signedIn('chatgpt')).toBe(false);
+  });
   it('shows a provider as not checked until its first check', () => {
     const s = new ProviderStatuses({ probes: fakeProviderProbes() });
     expect(s.statuses(claude)[1].checkedAt).toBeNull();

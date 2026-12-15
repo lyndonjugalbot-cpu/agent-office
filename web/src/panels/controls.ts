@@ -35,3 +35,8 @@ export function sizeText(costUsd: number, budgetUsd: number, provider: Provider)
 export function costText(costUsd: number, provider: Provider): string | null {
   return provider === 'claude' ? usageText(costUsd) : null;
 }
+
+/** The provider a task runs on: its fallback while it has one (spec §6), else its agent's. */
+export function runningOn(task: { runningOn?: string | null }, agentProvider: Provider): Provider {
+  return (task.runningOn as Provider | null | undefined) ?? agentProvider;
+}

@@ -3,6 +3,7 @@ import { usageText } from './budget';
 
 /** The one-line text of a timeline entry; `finished` shows the outcome, cost and turns. */
 export function eventLine(e: TaskEvent): string {
+  if (e.kind === 'replied') return `You: ${e.summary}`;
   if (e.kind !== 'finished') return e.summary;
   const d = (e.detail ?? {}) as { costUsd?: unknown; numTurns?: unknown; subtype?: unknown; provider?: unknown };
   const head = d.subtype === 'success' || d.subtype === undefined ? 'Done' : e.summary;

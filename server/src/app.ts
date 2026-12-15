@@ -120,7 +120,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   // can't see keeps it closed until the owner's Check again.
   // Fake status checks whenever the engine is fake, as for Claude's (P3): tests and e2e start no tool.
   const providerStatuses = new ProviderStatuses({
-    probes: o.providerProbes ?? (isFake(o) ? fakeProviderProbes() : realProviderProbes()),
+    probes: o.providerProbes ?? (isFake(o) ? fakeProviderProbes(join(paths.root, 'fake-chatgpt')) : realProviderProbes()),
     // A provider that becomes signed in may start its waiting work.
     onChange: () => {
       settingsRef?.announce();
