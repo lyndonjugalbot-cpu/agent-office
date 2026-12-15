@@ -14,6 +14,8 @@ export const PROVIDER_LABELS: Record<Provider, string> = { claude: 'Claude', cha
 export const PROVIDER_MODELS: Record<Provider, readonly string[]> = { claude: MODELS, chatgpt: ['default'], gemini: ['default'] };
 export const DEFAULT_MODELS: Record<Provider, string> = { claude: DEFAULT_MODEL, chatgpt: 'default', gemini: 'default' };
 /** Providers whose engine exists. The others can be seen but not hired yet. */
+/** Tool steps per run for providers that report no cost (ChatGPT, Gemini): their size cap (spec §5). */
+export const PROVIDER_TURN_CAP = 60;
 export const RUNNABLE_PROVIDERS: readonly Provider[] = ['claude'];
 export const DEFAULT_PROVIDER_ORDER: readonly Provider[] = ['claude', 'chatgpt', 'gemini'];
 

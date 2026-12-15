@@ -20,7 +20,7 @@ const API_KEY_VARS = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY', 'GOOG
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-function cleanEnv(): NodeJS.ProcessEnv {
+export function cleanEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const k of API_KEY_VARS) delete env[k];
   return env;
