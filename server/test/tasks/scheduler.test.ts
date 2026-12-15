@@ -942,3 +942,104 @@ describe('the task view', () => {
     expect(sched.view(t.id)).not.toHaveProperty('sessionProvider');
   });
 });
+
+describe('TaskScheduler: limits and sign-in per provider', () => {
+  let claudeEngine: FakeEngine;
+  let gptEngine: FakeEngine;
+  let gptSignedIn: boolean;
+  let E: number;
+  const LIMIT_THEN = (): FakeStep[] => [{ limit: { resetsAt: E } }, { result: { costUsd: 0 } }];
+  function wireBoth(claude: FakeStep[][], gpt: FakeStep[][]): void {
+    claudeEngine = new FakeEngine(claude, { now: () => nowDate.getTime() });
+    gptEngine = new FakeEngine(gpt, { now: () => nowDate.getTime() });
+    plan = new PlanUsageStore({ store, events: bus, now: () => nowDate });
+    runner = new Runner({
+      engineFor: (p) => (p === 'chatgpt' ? gptEngine : claudeEngine), store, events: bus, approvals: approvalsRef, paths: appPaths(home), home,
+      findings: SPIKE_FINDINGS, onTaskChanged: () => {}, onRateLimit: (m) => plan.record(m), now: () => nowDate,
+    });
+    sched = new TaskScheduler({
+      store, runner, approvals: approvalsRef, events: bus,
+      team: new Team({ store, roster, events: bus }),
+      projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
+      settings: () => ({ concurrency, defaultBudgetUsd: 5 }),
+      signedIn: (p) => (p === 'chatgpt' ? gptSignedIn : signedIn), onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
+    });
+  }
+  async function until(cond: () => boolean): Promise<void> {
+    for (let i = 0; i < 500; i++) {
+      if (cond()) return;
+      await new Promise((r) => setImmediate(r));
+    }
+    throw new Error('until: never true');
+  }
+  async function clockTo(ms: number): Promise<void> {
+    const step = ms - nowDate.getTime();
+    nowDate = new Date(ms);
+    await vi.advanceTimersByTimeAsync(step);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    E = Math.floor(nowDate.getTime() / 1000) + 2 * 3600;
+    gptSignedIn = true;
+    for (const i of [1, 2]) store.agents.update(agents[i]!, { provider: 'chatgpt', model: 'default' });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('a Claude limit holds only Claude work: ChatGPT work keeps starting', async () => {
+    wireBoth([LIMIT_THEN()], [COST(0)]);
+    const a = sched.create(body(0));
+    await until(() => status(a.id) === 'waiting_for_plan');
+    const b = sched.create(body(1));
+    await until(() => status(b.id) === 'done');
+    expect(plan.limitedUntil('claude')).toEqual(new Date(E * 1000));
+    expect(plan.limitedUntil('chatgpt')).toBeNull();
+  });
+
+  it('a ChatGPT limit holds only ChatGPT work, says ChatGPT, and resumes by itself at its reset', async () => {
+    wireBoth([COST(0.01)], [LIMIT_THEN(), COST(0)]);
+    const b = sched.create(body(1));
+    await until(() => status(b.id) === 'waiting_for_plan');
+    expect(store.events.list(b.id).at(-1)!.summary).toBe(`Waiting for your ChatGPT plan · resets ${formatResetTime(new Date(E * 1000), nowDate)}`);
+    expect(plan.limitedUntil('chatgpt')).toEqual(new Date(E * 1000));
+    expect(plan.limitedUntil()).toBeNull();
+    const a = sched.create(body(0));
+    await until(() => status(a.id) === 'done');
+    const c = sched.create(body(2));
+    expect(status(c.id)).toBe('queued'); // another ChatGPT agent's work waits for ChatGPT too
+    await clockTo(E * 1000 + RESET_GRACE_MS);
+    await until(() => status(b.id) === 'done');
+  });
+
+  it('a Claude limit saved before providers existed still holds Claude work', async () => {
+    store.settings.set('limitedUntil', new Date(E * 1000).toISOString());
+    wireBoth([COST(0)], [COST(0)]);
+    const a = sched.create(body(0));
+    const b = sched.create(body(1));
+    await until(() => status(b.id) === 'done');
+    expect(status(a.id)).toBe('queued');
+  });
+
+  it('paid extra usage on ChatGPT parks only ChatGPT runs', async () => {
+    wireBoth([HOLD], [HOLD, [{ rateLimit: { status: 'allowed', resetsAt: E, isUsingOverage: true } }, { result: { costUsd: 0 } }]]);
+    const a = sched.create(body(0));
+    const c = sched.create(body(2));
+    await until(() => status(c.id) === 'working' && status(a.id) === 'working');
+    const b = sched.create(body(1));
+    await until(() => status(b.id) === 'waiting_for_plan' && status(c.id) === 'waiting_for_plan');
+    expect(status(a.id)).toBe('working');
+  });
+
+  it('with ChatGPT signed out its work stays queued while Claude work runs', async () => {
+    gptSignedIn = false;
+    wireBoth([COST(0.01)], [COST(0)]);
+    const b = sched.create(body(1));
+    const a = sched.create(body(0));
+    await until(() => status(a.id) === 'done');
+    expect(status(b.id)).toBe('queued');
+    expect(gptEngine.calls).toHaveLength(0);
+  });
+});

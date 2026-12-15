@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import {
-  ACTIVE_STATUSES, REPLYABLE_STATUSES, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
-  formatResetTime, type CreateTaskBody, type Task, type TaskStatus,
+  ACTIVE_STATUSES, PROVIDERS, PROVIDER_LABELS, REPLYABLE_STATUSES, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
+  formatResetTime, type CreateTaskBody, type Provider, type Task, type TaskStatus,
 } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
 import { LIMIT_FALLBACK_MS, RESET_GRACE_MS } from '../claude/limits.js';
@@ -14,7 +14,7 @@ import { explainError } from '../runner/explain-error.js';
 import { buildFirstPrompt } from '../runner/persona.js';
 import { hasBudgetLeft, isSignInFailure, type RunOutcome, type Runner } from '../runner/runner.js';
 import type { Store, TaskRow } from '../store/types.js';
-import type { Team } from '../team/team.js';
+import { asProvider, type Team } from '../team/team.js';
 
 const SNAPSHOT_RECENT = 50;
 /** Unfinished tasks: always in the snapshot. A task waiting for the plan resumes by itself, so it is one too. */
@@ -37,6 +37,8 @@ const isDir = (p: string): boolean => {
 export class TaskScheduler {
   /** Tasks whose run is in flight (status working or waiting_for_you), by task id -> agent id. */
   private active = new Map<number, number>();
+  /** The provider each active run started on: its limit is the one a limited ending sets (spec §5). */
+  private activeProvider = new Map<number, Provider>();
   private readonly now: () => Date;
   /** Set by stopAll() at shutdown: nothing new starts again in this process. */
   private halted = false;
@@ -46,7 +48,7 @@ export class TaskScheduler {
   private interrupts = new Set<number>();
   /** Running tasks stopped because another run went into paid extra usage: they wait for the plan (R21). */
   private parks = new Set<number>();
-  /** Fires a minute after the plan's reset (`limitedUntil`, M1) and starts the work again. At most one. */
+  /** Fires a minute after the earliest provider's reset (`limitedUntil`, M1) and starts the work again. At most one. */
   private resetTimer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -58,11 +60,11 @@ export class TaskScheduler {
       team: Team;
       projects: Projects;
       settings: () => { concurrency: number; defaultBudgetUsd: number };
-      /** Nothing starts while this is false (no Claude sign-in known yet, or signed out). */
-      signedIn: () => boolean;
+      /** A provider's work starts only while this is true for it (its sign-in known and good). */
+      signedIn: (p: Provider) => boolean;
       /** A run ended with a sign-in failure (`message`, its error): the owner's sign-in should be checked again. */
       onSignInFailed?: (message: string) => void;
-      /** The Claude plan's limit: nothing starts before its `limitedUntil` (spec §6.2). */
+      /** Each provider's plan limit: none of its work starts before its `limitedUntil` (spec §6.2, §5). */
       plan: PlanUsageStore;
       now?: () => Date;
     },
@@ -222,20 +224,24 @@ export class TaskScheduler {
   }
 
   /**
-   * True while the plan's limit holds, which is until a minute after its reset (M1: a clock a little ahead of
-   * Claude's must not meet the same limit again). It arms the one timer for then, which starts the work again by
-   * itself. A limit already past is cleared.
+   * True while the provider's limit holds, which is until a minute after its reset (M1: a clock a little ahead of the
+   * provider's must not meet the same limit again). A limit already past is cleared.
    */
-  private planLimited(): boolean {
-    const until = this.d.plan.limitedUntil();
+  private planLimited(p: Provider): boolean {
+    const until = this.d.plan.limitedUntil(p);
     if (!until) return false;
-    const wait = until.getTime() + RESET_GRACE_MS - this.now().getTime();
-    if (wait <= 0) {
-      this.clearResetTimer();
-      this.d.plan.clearLimit();
+    if (until.getTime() + RESET_GRACE_MS - this.now().getTime() <= 0) {
+      this.d.plan.clearLimit(p);
       return false;
     }
+    return true;
+  }
+
+  /** The one timer: a minute after the earliest reset among the limited providers, it starts the work again by itself. */
+  private armResetTimer(limited: Provider[]): void {
     this.clearResetTimer();
+    const waits = limited.map((p) => this.d.plan.limitedUntil(p)!.getTime() + RESET_GRACE_MS - this.now().getTime());
+    if (waits.length === 0) return;
     this.resetTimer = setTimeout(() => {
       this.resetTimer = null;
       try {
@@ -243,22 +249,32 @@ export class TaskScheduler {
       } catch (err) {
         console.error('TaskScheduler: pump at the plan reset failed:', err);
       }
-    }, Math.min(wait, MAX_TIMER_MS));
+    }, Math.min(Math.min(...waits), MAX_TIMER_MS));
     this.resetTimer.unref(); // the timer alone never keeps the process alive
-    return true;
+  }
+
+  private providerOf(t: TaskRow): Provider {
+    return asProvider(this.d.store.agents.get(t.agentId)?.provider ?? 'claude');
   }
 
   /**
-   * Starts work while there is capacity: tasks waiting for the plan first, oldest first, then the queue. Nothing starts
-   * before the plan's reset (spec §6.2). Synchronous, so a task is marked active before another pump can look.
+   * Starts work while there is capacity: tasks waiting for the plan first, oldest first, then the queue. A provider's
+   * work starts only while it is signed in and before none of its limits (spec §6.2, §5): one provider's limit or
+   * sign-in never holds another's work (Review Focus 2). Synchronous, so a task is marked active before another pump.
    */
   private pump(): void {
     const { store } = this.d;
-    if (this.halted || !this.d.signedIn() || this.planLimited()) return;
+    if (this.halted) return;
+    const limited = PROVIDERS.filter((p) => this.planLimited(p));
+    this.armResetTimer(limited);
     for (;;) {
-      if (this.halted || !this.d.signedIn() || this.active.size >= this.d.settings().concurrency) return;
+      if (this.halted || this.active.size >= this.d.settings().concurrency) return;
       const busy = new Set(this.active.values());
-      const free = (t: TaskRow) => !busy.has(t.agentId);
+      const free = (t: TaskRow) => {
+        if (busy.has(t.agentId)) return false;
+        const p = this.providerOf(t);
+        return !limited.includes(p) && this.d.signedIn(p);
+      };
       const next = store.tasks.list({ statuses: ['waiting_for_plan'] }).find(free) ?? store.tasks.list({ statuses: ['queued'] }).find(free);
       if (!next) return;
       const project = store.projects.get(next.projectId);
@@ -275,6 +291,7 @@ export class TaskScheduler {
       }
       const started = store.tasks.update(next.id, { status: 'working', startedAt: this.now().toISOString(), nextPrompt: null });
       this.active.set(next.id, next.agentId);
+      this.activeProvider.set(next.id, asProvider(agent.provider));
       this.changed(next.id);
       this.start(started, next.nextPrompt ?? this.promptFor(next));
     }
@@ -301,14 +318,14 @@ export class TaskScheduler {
   }
 
   /** The run reached the plan's limit: the task waits, keeping its session, to resume by itself at `until` (spec §6.2). */
-  private wait(row: TaskRow, costUsd: number, until: Date): void {
+  private wait(row: TaskRow, costUsd: number, until: Date, provider: Provider): void {
     const { store, events } = this.d;
     store.tasks.update(row.id, {
       status: 'waiting_for_plan', costUsd: row.costUsd + costUsd, error: null, nextPrompt: this.promptFor(row), finishedAt: null,
     });
     this.changed(row.id);
     // P9: written after the limit is set, so it names the reset actually in force.
-    const summary = `Waiting for your Claude plan · resets ${formatResetTime(until, this.now())}`;
+    const summary = `Waiting for your ${PROVIDER_LABELS[provider]} plan · resets ${formatResetTime(until, this.now())}`;
     const event = store.events.append(row.id, 'waiting', summary, { resetsAt: until.toISOString() }, this.now().toISOString());
     events.emit({ type: 'task.event', event });
   }
@@ -317,8 +334,9 @@ export class TaskScheduler {
    * R21: paid extra usage has started, so the next request of every other run would be paid. Each one stops at once
    * and waits for the plan like a limited run (`finish` turns its stop into waiting), to resume first after the reset.
    */
-  private parkOthers(): void {
+  private parkOthers(provider: Provider): void {
     for (const taskId of this.active.keys()) {
+      if ((this.activeProvider.get(taskId) ?? 'claude') !== provider) continue; // another plan: not paid extra usage
       this.parks.add(taskId);
       this.d.runner.stop(taskId);
     }
@@ -326,6 +344,8 @@ export class TaskScheduler {
 
   private finish(taskId: number, run: RunOutcome): void {
     this.active.delete(taskId);
+    const provider = this.activeProvider.get(taskId) ?? 'claude';
+    this.activeProvider.delete(taskId);
     const interrupted = this.interrupts.delete(taskId);
     const ownerStopped = this.ownerStops.delete(taskId);
     const parked = this.parks.delete(taskId);
@@ -341,17 +361,17 @@ export class TaskScheduler {
       // A limit the run reached holds for every task, whatever this one ends as. The pump below arms its reset timer.
       // A run stopped for extra usage waits for the limit already in force.
       const until = run.status === 'waiting_for_plan'
-        ? this.d.plan.limit(run.resetsAt ?? fallback())
-        : outcome.status === 'waiting_for_plan' ? (this.d.plan.limitedUntil() ?? this.d.plan.limit(fallback())) : null;
+        ? this.d.plan.limit(run.resetsAt ?? fallback(), provider)
+        : outcome.status === 'waiting_for_plan' ? (this.d.plan.limitedUntil(provider) ?? this.d.plan.limit(fallback(), provider)) : null;
       if (row && until && outcome.status === 'waiting_for_plan') {
-        this.wait(row, outcome.costUsd, until);
+        this.wait(row, outcome.costUsd, until, provider);
       } else if (row) {
         this.d.store.tasks.update(taskId, {
           costUsd: row.costUsd + outcome.costUsd, status: outcome.status, error: outcome.error, finishedAt: this.now().toISOString(),
         });
         this.changed(taskId);
       }
-      if (run.status === 'waiting_for_plan' && run.overage) this.parkOthers();
+      if (run.status === 'waiting_for_plan' && run.overage) this.parkOthers(provider);
       if (outcome.error !== null && isSignInFailure(outcome.error)) this.d.onSignInFailed?.(outcome.error);
     } catch (err) {
       console.error('TaskScheduler: finishing a task failed:', err);
