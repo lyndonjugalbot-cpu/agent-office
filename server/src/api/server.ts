@@ -8,6 +8,7 @@ import { AppError } from '../errors.js';
 import { registerGuards } from './guards.js';
 import { approvalRoutes } from './routes/approvals.js';
 import { claudeRoutes } from './routes/claude.js';
+import { departmentRoutes } from './routes/departments.js';
 import { providerRoutes } from './routes/providers.js';
 import { fsRoutes } from './routes/fs.js';
 import { projectRoutes } from './routes/projects.js';
@@ -69,7 +70,7 @@ export async function buildServer(deps: AppDeps, o: { port: number; dev: boolean
 
   registerWs(app, deps.events);
 
-  for (const routes of [stateRoutes, rosterRoutes, teamRoutes, projectRoutes, fsRoutes, taskRoutes, approvalRoutes, settingsRoutes, claudeRoutes, providerRoutes]) {
+  for (const routes of [stateRoutes, rosterRoutes, teamRoutes, departmentRoutes, projectRoutes, fsRoutes, taskRoutes, approvalRoutes, settingsRoutes, claudeRoutes, providerRoutes]) {
     routes(app, deps);
   }
 
