@@ -4,7 +4,7 @@ import { emptyFloor, layoutBuilding, type FloorMap } from '../src/office/layout'
 import { FAST_TIMING, NORMAL_TIMING, Wander, type WanderOptions } from '../src/office/wander';
 
 const agent = (id: number): HiredAgent => ({
-  id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', model: 'claude-haiku-5-5',
+  id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', provider: 'claude', model: 'claude-haiku-5-5',
   personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: '2026-01-01T00:00:00Z', firedAt: null,
   personaUpdateAvailable: false,
 });
