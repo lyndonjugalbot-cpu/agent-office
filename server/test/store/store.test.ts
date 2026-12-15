@@ -42,8 +42,8 @@ describe('migrations', () => {
     const { default: Database } = await import('better-sqlite3');
     const db = new Database(file);
     const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
-    expect(names).toEqual(['approvals', 'hired_agents', 'projects', 'settings', 'task_events', 'tasks']);
-    expect(db.pragma('user_version', { simple: true })).toBe(5);
+    expect(names).toEqual(['approvals', 'departments', 'hired_agents', 'projects', 'settings', 'task_events', 'tasks']);
+    expect(db.pragma('user_version', { simple: true })).toBe(6);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     db.close();
   });
@@ -242,5 +242,20 @@ describe('approvals', () => {
     s.approvals.insert(approval({ taskId: 2 }));
     expect(s.approvals.cancelPending('t', 2)).toHaveLength(1);
     expect(s.approvals.list({ status: 'pending' }).map((a) => a.taskId)).toEqual([1]);
+  });
+});
+
+describe('departments', () => {
+  it('insert/get/update/list/remove round-trip', () => {
+    const d = s.departments.insert({
+      slug: 'growth-lab', label: 'Growth Lab', color: '#c65d7b', template: 'marketing', sortOrder: 0, createdAt: '2026-12-15T00:00:00.000Z',
+    });
+    expect(s.departments.get('growth-lab')).toEqual(d);
+    expect(s.departments.list()).toEqual([d]);
+    const updated = s.departments.update('growth-lab', { label: 'Growth Studio', template: 'design' });
+    expect(updated).toMatchObject({ slug: 'growth-lab', label: 'Growth Studio', template: 'design' });
+    s.departments.remove('growth-lab');
+    expect(s.departments.get('growth-lab')).toBeUndefined();
+    expect(() => s.departments.update('missing', { label: 'x' })).toThrow(NotFoundError);
   });
 });

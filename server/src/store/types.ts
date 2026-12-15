@@ -3,6 +3,14 @@ import type { Approval, HiredAgent, Project, Task, TaskEvent, TaskEventKind, Tas
 /** `provider` is stored as text: a value the app doesn't know reads as Claude (`asProvider`). */
 export type AgentRow = Omit<HiredAgent, 'personaUpdateAvailable' | 'provider'> & { personaSnapshot: string; provider: string };
 export type ProjectRow = Omit<Project, 'folderExists' | 'hasGit'>;
+export interface DepartmentRow {
+  slug: string;
+  label: string;
+  color: string;
+  template: string;
+  sortOrder: number;
+  createdAt: string;
+}
 /**
  * `sessionCostUsd`: the last cumulative cost the SDK reported for the task's session (Ruling R42). `sessionProvider`:
  * whose session `sessionId` is (null: Claude's, from before providers).
@@ -47,6 +55,13 @@ export interface Store {
     resolve(id: number, status: 'approved' | 'denied' | 'cancelled', note: string | null, at: string): Approval;
     list(o?: { status?: Approval['status']; taskId?: number }): Approval[];
     cancelPending(at: string, taskId?: number): Approval[];
+  };
+  departments: {
+    insert(d: DepartmentRow): DepartmentRow;
+    get(slug: string): DepartmentRow | undefined;
+    update(slug: string, patch: Partial<Omit<DepartmentRow, 'slug' | 'createdAt'>>): DepartmentRow;
+    list(): DepartmentRow[];
+    remove(slug: string): void;
   };
   close(): void;
 }
