@@ -78,10 +78,11 @@ const WALL_MODEL: Record<WallKind, InteriorName> = {
   'build-wall': 'wall-build-wall', 'sprint-board': 'wall-sprint-board', screen: 'wall-screen',
   'ticker-tape': 'wall-ticker-tape', 'vault-door': 'wall-vault-door', 'first-aid-sign': 'wall-first-aid-sign',
   'wall-cabinet': 'wall-cabinet',
+  backdrop: 'wall-backdrop', 'foam-panel': 'wall-foam-panel', 'on-air-sign': 'wall-on-air-sign',
 };
 /** Pieces whose model is one unit long and is stretched along the piece's run (its area's long side). */
 /** Pieces whose model is stretched along their area's long side instead of turned by their facing. */
-export const STRETCHED: ReadonlySet<PieceKind> = new Set(['glass-wall', 'desk-corner', 'curtain', 'low-shelf', 'partition-panel']);
+export const STRETCHED: ReadonlySet<PieceKind> = new Set(['glass-wall', 'desk-corner', 'curtain', 'low-shelf', 'partition-panel', 'cubicle-panel']);
 const LIGHT_MODEL: Record<Light['kind'], InteriorName> = { pendant: 'pendant', 'floor-lamp': 'floor-lamp', chandelier: 'chandelier' };
 /** The theme feature's models and their offsets along the feature's length. */
 const FEATURE: Record<FeatureProp, Array<[InteriorName, number]>> = {
@@ -92,7 +93,7 @@ const FEATURE: Record<FeatureProp, Array<[InteriorName, number]>> = {
   shelf: [['bookshelf', 0]],
 };
 
-const MAIN_IS_ACCENT: ReadonlySet<string> = new Set(['sofa', 'stool', 'armchair', 'window-seat', 'ottoman', 'vr-pad', 'waiting-bench']);
+const MAIN_IS_ACCENT: ReadonlySet<string> = new Set(['sofa', 'stool', 'armchair', 'window-seat', 'ottoman', 'vr-pad', 'waiting-bench', 'pouf']);
 // The beanbag kept PR A's accent2 when PR B moved its colour onto `main`, so Engineering's beanbags are unchanged.
 const MAIN_IS_ACCENT2: ReadonlySet<string> = new Set(['desk', 'chair', 'office-chair', 'hiring-desk', 'island', 'arcade', 'pinball', 'coffee-bar', 'beanbag']);
 
@@ -115,7 +116,7 @@ const STEP: Record<Facing, { x: number; y: number }> = { up: { x: 0, y: -1 }, do
  */
 const DESK_MODEL: Record<DeskModel, InteriorName> = {
   desk: 'desk', 'reading-desk': 'reading-desk', 'bench-desk': 'bench-desk', 'trading-desk': 'trading-desk',
-  'battle-desk': 'battle-desk', 'clinic-desk': 'clinic-desk', 'lab-bench': 'lab-bench', 'console-desk': 'desk',
+  'battle-desk': 'battle-desk', 'clinic-desk': 'clinic-desk', 'lab-bench': 'lab-bench', 'console-desk': 'console-desk',
 };
 /** The chair each desk kind seats its agent on, and its colour where the board draws one (PR B Ruling 2). */
 const DESK_CHAIR: Record<DeskModel, { name: InteriorName; main?: PieceTint }> = {

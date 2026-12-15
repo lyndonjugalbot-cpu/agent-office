@@ -26,7 +26,11 @@ export type PieceKind =
   | 'desk-corner' | 'brass-bull'
   | 'foosball-table' | 'vr-pad'
   | 'partition-panel' | 'exam-bed' | 'curtain' | 'iv-stand' | 'sink-counter' | 'pharmacy-shelf' | 'filing-cabinet'
-  | 'nurses-counter' | 'counter-ledge' | 'waiting-bench' | 'desk-lamp';
+  | 'nurses-counter' | 'counter-ledge' | 'waiting-bench' | 'desk-lamp'
+  // PR C: Marketing, Paid Media and Support.
+  | 'stage' | 'mic-stand' | 'photo-sweep' | 'softbox' | 'camera-tripod' | 'prop-stand' | 'brainstorm-board' | 'pouf'
+  | 'console-end' | 'broadcast-desk' | 'vending-fridge' | 'light-box' | 'supervisor-rail'
+  | 'cubicle-panel' | 'status-light' | 'quiet-booth' | 'gong' | 'help-bar';
 
 /** A piece's colour override: one of the theme's accents, or a fixed hex colour the board draws on every theme. */
 export type PieceTint = 'accent' | 'accent2' | `#${string}`;
@@ -42,9 +46,11 @@ export type WallKind = 'window' | 'art' | 'clock' | 'neon' | 'feature-wall' | 'k
   // Floors redesign 2 (PR A's six; each hangs the `wall-<kind>` model).
   | 'blackboard' | 'swatch-wall' | 'pin-board' | 'build-wall' | 'sprint-board' | 'screen'
   // PR B.
-  | 'ticker-tape' | 'vault-door' | 'first-aid-sign' | 'wall-cabinet';
+  | 'ticker-tape' | 'vault-door' | 'first-aid-sign' | 'wall-cabinet'
+  // PR C.
+  | 'backdrop' | 'foam-panel' | 'on-air-sign';
 /** The shapes a `neon` wall piece can take; without one it is the lobby's bolt-in-a-ring sign. */
-export type NeonShape = 'gamepad' | 'star' | 'heart' | 'play' | 'bolt';
+export type NeonShape = 'gamepad' | 'star' | 'heart' | 'play' | 'bolt' | 'arrow';
 /** Hung on the inner face of a wall, from `from` to `to` along it, between heights `bottom` and `top`. */
 export interface WallPiece { kind: WallKind; side: Side; from: number; to: number; bottom: number; top: number; shape?: NeonShape }
 

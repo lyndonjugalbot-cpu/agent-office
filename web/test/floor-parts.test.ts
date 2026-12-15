@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FALLBACK_COLOUR } from '../src/office/colour';
 import { facingYaw, nearSides, WALL_HIGH, type Side } from '../src/office/iso';
 import { layoutBuilding, type FloorMap } from '../src/office/layout';
-import { area, DEPARTMENT_PLAN, inAccent, inColour, piece, station, wall } from '../src/office/floorPlan';
+import { area, DEPARTMENT_PLAN, inAccent, inAccent2, inColour, piece, station, wall } from '../src/office/floorPlan';
 import { floorParts, tintsFor, TUCK, type FloorParts, type PlacedPiece } from '../src/office/scene/parts';
 import { themeFor, type FeatureProp } from '../src/office/theme';
 
@@ -315,4 +315,48 @@ describe('PR B: desks, chairs, tints and neon', () => {
     'a %s piece places its model', (kind) => {
       expect(named(floorParts(withPlan({ pieces: [piece(kind, area(10, 8, 1, 1))] }), { turn: 0 }), kind)).toHaveLength(1);
     });
+});
+
+describe('PR C: console desk, pouf tints, stretched cubicle panels, wall kinds and neon arrow', () => {
+  const withPlan = (plan: Partial<FloorMap['plan']>): FloorMap => ({ ...design, plan: { ...design.plan, ...plan } });
+  const withStations = (stations: FloorMap['stations']): FloorMap => ({ ...design, stations });
+  const theme = themeFor(design);
+
+  it('a console-desk station draws the console-desk model with two lit screens when owned', () => {
+    const s = { ...station(1, { x: 2.64, y: 3.34, w: 1.92, h: 0.92 }, 'up', { x: 3, y: 4 }, { x: 3.6, y: 4.48 }, 'console-desk', 2), agentId: 7 };
+    const p = floorParts(withStations([s]), { turn: 0 });
+    expect(named(p, 'console-desk')).toHaveLength(1);
+    expect(named(p, 'desk')).toHaveLength(0);
+    expect(p.screens.map((sc) => sc.key)).toEqual(['7:0', '7:1']);
+  });
+  it('a pouf defaults to accent, and supports accent2 and fixed hex colours', () => {
+    const mustard = piece('pouf', area(9.18, 12.18, 0.84, 0.84), 'up', 'chair');
+    const pink = inAccent2(piece('pouf', area(7.78, 11.58, 0.84, 0.84), 'up', 'chair'));
+    const cyan = inColour(piece('pouf', area(10.58, 11.48, 0.84, 0.84), 'up', 'chair'), '#38c4e8');
+    const p = floorParts(withPlan({ pieces: [mustard, pink, cyan] }), { turn: 0 });
+    expect(named(p, 'pouf').map((x) => x.tints.main)).toEqual([theme.accent, theme.accent2, '#38c4e8']);
+  });
+  it('a cubicle-panel is stretched along its long axis', () => {
+    const p = floorParts(withPlan({ pieces: [
+      piece('cubicle-panel', area(2.0, 2.6, 0.05, 2.0), 'right', null),
+      piece('cubicle-panel', area(2.05, 2.6, 1.45, 0.05), 'down', null),
+    ] }), { turn: 0 });
+    expect(named(p, 'cubicle-panel').map((x) => x.size)).toEqual([{ w: 2.0, d: 0.05 }, { w: 1.45, d: 0.05 }]);
+  });
+  it('neon arrow hangs neon-arrow', () => {
+    const p = floorParts(withPlan({ wall: [wall('neon', 'north', 5.2, 6.1, 1.3, 1.9, 'arrow')] }), { turn: 0 });
+    expect(p.wallPieces.map((w) => w.name)).toEqual(['neon-arrow']);
+  });
+  it.each([['backdrop', 'wall-backdrop'], ['foam-panel', 'wall-foam-panel'], ['on-air-sign', 'wall-on-air-sign']] as const)(
+    'a %s wall piece hangs %s', (kind, model) => {
+      const p = floorParts(withPlan({ wall: [wall(kind, 'north', 18.8, 21.0, 0.45, 1.9)] }), { turn: 0 });
+      expect(p.wallPieces.map((w) => w.name)).toEqual([model]);
+    });
+  it.each([
+    'stage', 'mic-stand', 'photo-sweep', 'softbox', 'camera-tripod', 'prop-stand', 'brainstorm-board', 'pouf',
+    'console-end', 'broadcast-desk', 'vending-fridge', 'light-box', 'supervisor-rail',
+    'cubicle-panel', 'status-light', 'quiet-booth', 'gong', 'help-bar',
+  ] as const)('a %s piece places its model', (kind) => {
+    expect(named(floorParts(withPlan({ pieces: [piece(kind, area(10, 8, 1, 1))] }), { turn: 0 }), kind)).toHaveLength(1);
+  });
 });
