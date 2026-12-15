@@ -2,6 +2,7 @@ import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { DEPARTMENT_PLAN } from '../src/office/floorPlan';
 import { besideTile, emptyFloor, layoutBuilding, LOBBY_COLOUR, tileAt, walkable } from '../src/office/layout';
+import { themeFor } from '../src/office/theme';
 import { findPath } from '../src/office/path';
 
 const agent = (id: number, firedAt: string | null = null): HiredAgent => ({
@@ -173,6 +174,17 @@ describe('layoutBuilding', () => {
     expect(e.stations.every((s) => s.agentId === null)).toBe(true);
     expect(tileAt(e, f.desks[0].chair)).toBe('chair');
     expect(tileAt(e, { x: f.desks[0].desk.x, y: f.desks[0].desk.y })).toBe('desk');
+  });
+
+  it('gives a custom department with a template an empty floor and uses its template plan & theme', () => {
+    const custom: Department = { division: 'growth-lab', label: 'Growth Lab', color: '#c65d7b', template: 'engineering', order: 0, agentIds: [] };
+    const floors = layoutBuilding([custom], []);
+    expect(floors).toHaveLength(2);
+    expect(floors[1].id).toBe('growth-lab');
+    expect(floors[1].desks).toEqual([]);
+    expect(floors[1].stations).toHaveLength(12);
+    expect(floors[1].plan.stations[0].model).toBe('bench-desk');
+    expect(themeFor(floors[1]).name).toBe('engineering');
   });
 });
 

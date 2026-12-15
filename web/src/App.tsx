@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AgentPanel } from './panels/AgentPanel';
 import { ApprovalsList } from './panels/ApprovalsList';
+import { DepartmentsScreen } from './panels/DepartmentsScreen';
 import { OnboardingGate } from './panels/OnboardingGate';
 import { onboardingState } from './panels/providers';
 import { ReconnectingBanner } from './panels/ReconnectingBanner';
@@ -66,6 +67,8 @@ export function App() {
                 <div className="absolute inset-0 z-10 flex bg-night">
                   {screen === 'hiring' ? (
                     <HiringScreen />
+                  ) : screen === 'departments' ? (
+                    <DepartmentsScreen />
                   ) : screen === 'projects' ? (
                     <ProjectsScreen />
                   ) : screen === 'settings' ? (

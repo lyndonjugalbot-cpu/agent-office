@@ -38,6 +38,8 @@ export interface FloorMap extends Grid {
   kind: FloorKind;
   /** Null for the lobby. */
   division: string | null;
+  /** Optional floor plan & theme template chosen for a custom department. */
+  template?: string;
   /** 0 = lobby (shown as G), then 1, 2, 3... */
   number: number;
   label: string;
@@ -61,7 +63,7 @@ export interface FloorMap extends Grid {
 export const LOBBY_COLOUR = '#9ca3af';
 export const DESKS_PER_FLOOR = 12;
 
-interface FloorBase { id: string; kind: FloorKind; division: string | null; number: number; label: string; color: string }
+interface FloorBase { id: string; kind: FloorKind; division: string | null; template?: string; number: number; label: string; color: string }
 
 /** The empty shell every floor shares: wall ring, floor inside and the lift door. */
 function floorShell(base: FloorBase): FloorMap {
@@ -112,7 +114,7 @@ function lobbyFloor(): FloorMap {
 
 function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   const f = floorShell(base);
-  const plan = planFor(base.division);
+  const plan = planFor(base.template ?? base.division);
   placePlan(f, plan);
   const division = base.division;
   f.stations = plan.stations.map((s, i) => ({ ...s, agentId: agentIds[i] ?? null }));
@@ -171,10 +173,11 @@ export function layoutBuilding(departments: Department[], agents: HiredAgent[]):
   const floors: FloorMap[] = [lobbyFloor()];
   [...departments].sort((a, b) => a.order - b.order).forEach((d) => {
     const ids = d.agentIds.filter((id) => present.has(id));
-    const count = Math.ceil(ids.length / DESKS_PER_FLOOR);
+    const count = d.template !== undefined ? Math.max(1, Math.ceil(ids.length / DESKS_PER_FLOOR)) : Math.ceil(ids.length / DESKS_PER_FLOOR);
     for (let n = 1; n <= count; n++) {
       floors.push(departmentFloor({
         id: n === 1 ? d.division : `${d.division}:${n}`, kind: 'department', division: d.division,
+        ...(d.template !== undefined ? { template: d.template } : {}),
         number: floors.length, label: n === 1 ? d.label : `${d.label} ${n}`, color: d.color,
       }, ids.slice((n - 1) * DESKS_PER_FLOOR, n * DESKS_PER_FLOOR)));
     }
