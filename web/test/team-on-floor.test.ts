@@ -4,7 +4,7 @@ import { teamOnFloor } from '../src/panels/teamOnFloor';
 
 const agent = (id: number, division: string, firedAt: string | null = null): HiredAgent => ({
   id, rosterSlug: `${division}-${id}`, division, nickname: `Agent ${id}`, emoji: '🙂', color: 'green',
-  model: 'claude-opus-5-5', personaHash: 'x', extraInstructions: '', deskIndex: 0,
+  provider: 'claude', model: 'claude-opus-5-5', personaHash: 'x', extraInstructions: '', deskIndex: 0,
   hiredAt: '2026-12-14T00:00:00.000Z', firedAt, personaUpdateAvailable: false,
 });
 const dept = (division: string, order: number, agentIds: number[]): Department =>

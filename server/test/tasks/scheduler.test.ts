@@ -102,7 +102,7 @@ beforeEach(() => {
   agents = [0, 1, 2].map(
     (i) =>
       store.agents.insert({
-        rosterSlug: `a${i}`, division: 'engineering', nickname: `Agent${i}`, emoji: 'x', color: '#fff', model: 'claude-opus-5-5',
+        rosterSlug: `a${i}`, division: 'engineering', nickname: `Agent${i}`, emoji: 'x', color: '#fff', provider: 'claude', model: 'claude-opus-5-5',
         personaSnapshot: 'p', personaHash: 'h', extraInstructions: '', deskIndex: i, hiredAt: T, firedAt: null,
       }).id,
   );

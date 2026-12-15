@@ -8,7 +8,7 @@ import { floorParts, tintsFor, TUCK, type FloorParts, type PlacedPiece } from '.
 import { themeFor, type FeatureProp } from '../src/office/theme';
 
 const agent = (id: number): HiredAgent => ({
-  id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', model: 'claude-haiku-5-5',
+  id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', provider: 'claude', model: 'claude-haiku-5-5',
   personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: '2026-01-01T00:00:00Z', firedAt: null,
   personaUpdateAvailable: false,
 });

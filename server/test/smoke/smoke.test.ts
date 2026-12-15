@@ -122,7 +122,7 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the Claude subscription',
     });
 
     const agent = store.agents.insert({
-      rosterSlug: 'smoke', division: 'engineering', nickname: 'Smoke', emoji: 'x', color: '#fff', model: CHEAP_TEST_MODEL,
+      rosterSlug: 'smoke', division: 'engineering', nickname: 'Smoke', emoji: 'x', color: '#fff', provider: 'claude', model: CHEAP_TEST_MODEL,
       personaSnapshot: 'You are a careful engineer.', personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: T(), firedAt: null,
     });
     const proj = store.projects.insert({ name: 'Smoke', folderPath: project, brief: 'Smoke test', createdAt: T() });

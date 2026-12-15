@@ -64,7 +64,7 @@ beforeEach(() => {
   bus.subscribe((e) => emitted.push(e));
   approvals = new Approvals({ store, events: bus, onPendingChanged: () => {} });
   agent = store.agents.insert({
-    rosterSlug: 'eng', division: 'engineering', nickname: 'Vid', emoji: 'x', color: '#fff', model: 'claude-opus-5-5',
+    rosterSlug: 'eng', division: 'engineering', nickname: 'Vid', emoji: 'x', color: '#fff', provider: 'claude', model: 'claude-opus-5-5',
     personaSnapshot: 'persona text', personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: T, firedAt: null,
   });
   project = store.projects.insert({ name: 'P', folderPath: folder, brief: 'brief', createdAt: T });

@@ -5,7 +5,7 @@ import { besideTile, emptyFloor, layoutBuilding, LOBBY_COLOUR, tileAt, walkable 
 import { findPath } from '../src/office/path';
 
 const agent = (id: number, firedAt: string | null = null): HiredAgent => ({
-  id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', model: 'claude-haiku-5-5',
+  id, rosterSlug: `slug-${id}`, division: 'x', nickname: `A${id}`, emoji: '🤖', color: '#888888', provider: 'claude', model: 'claude-haiku-5-5',
   personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: '2026-01-01T00:00:00Z', firedAt,
   personaUpdateAvailable: false,
 });

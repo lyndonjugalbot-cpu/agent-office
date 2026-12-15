@@ -1,14 +1,17 @@
-import { MODELS, type HiredAgent, type Model } from '@agent-office/shared';
+import type { HiredAgent, Provider } from '@agent-office/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
+import { ProviderModelFields } from './ProviderModelFields';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 
 export function ProfileTab({ agent }: { agent: HiredAgent }) {
   const selectAgent = useOffice((s) => s.selectAgent);
+  const statuses = useOffice((s) => s.snapshot?.settings.providers ?? []);
   const [nickname, setNickname] = useState(agent.nickname);
-  const [model, setModel] = useState<Model>(agent.model);
+  const [provider, setProvider] = useState<Provider>(agent.provider);
+  const [model, setModel] = useState<string>(agent.model);
   const [extra, setExtra] = useState(agent.extraInstructions);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +36,7 @@ export function ProfileTab({ agent }: { agent: HiredAgent }) {
     setError(null);
     setSaved(false);
     try {
-      await api.editAgent(agent.id, { nickname: nickname.trim(), model, extraInstructions: extra });
+      await api.editAgent(agent.id, { nickname: nickname.trim(), ...(provider !== agent.provider ? { provider } : {}), model, extraInstructions: extra });
       setSaved(true);
     } catch (err) {
       setError(errText(err, 'Could not save'));
@@ -100,11 +103,8 @@ export function ProfileTab({ agent }: { agent: HiredAgent }) {
         <label className="block">Nickname
           <input data-testid="profile-nickname" required value={nickname} onChange={(e) => setNickname(e.target.value)} className={field} />
         </label>
-        <label className="block">Model
-          <select data-testid="profile-model" value={model} onChange={(e) => setModel(e.target.value as Model)} className={field}>
-            {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
-          </select>
-        </label>
+        <ProviderModelFields prefix="profile" provider={provider} model={model} statuses={statuses} keep={agent.provider}
+          className={field} onChange={(p, m) => { setProvider(p); setModel(m); }} />
         <label className="block">Extra instructions
           <textarea data-testid="profile-extra" rows={4} value={extra} onChange={(e) => setExtra(e.target.value)} className={field} />
         </label>

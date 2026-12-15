@@ -37,6 +37,7 @@ async function main(): Promise<void> {
   // 6. Only now look at the Claude sign-in: its first result starts the tasks left queued (recovery starts nothing,
   // so a failed start runs no agent), and while signed out it is re-checked every few minutes.
   deps.claude.start();
+  deps.providerStatuses.start();
 
   // 7. Shutdown: stop the running agents, sweep pending approvals, then close (bounded by a short grace).
   let closing = false;
@@ -45,6 +46,7 @@ async function main(): Promise<void> {
     closing = true;
     console.log(`${signal} received, shutting down…`);
     deps.claude.stop();
+    deps.providerStatuses.stop();
     void shutdown(deps, () => app.close(), { release: lock.release }).finally(() => process.exit(0));
   };
   process.on('SIGINT', () => onSignal('SIGINT'));

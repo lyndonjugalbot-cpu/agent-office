@@ -79,7 +79,7 @@ export function openStore(file: string): Store {
   migrate(db);
 
   const agentT = table<AgentRow>(db, 'hired_agents', 'Agent', [
-    'rosterSlug', 'division', 'nickname', 'emoji', 'color', 'model', 'personaSnapshot', 'personaHash',
+    'rosterSlug', 'division', 'nickname', 'emoji', 'color', 'provider', 'model', 'personaSnapshot', 'personaHash',
     'extraInstructions', 'deskIndex', 'hiredAt', 'firedAt',
   ]);
   const projectT = table<ProjectRow>(db, 'projects', 'Project', ['name', 'folderPath', 'brief', 'createdAt']);

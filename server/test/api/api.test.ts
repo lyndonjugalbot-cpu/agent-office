@@ -231,7 +231,7 @@ describe('REST', () => {
   });
 
   it('settings view has the limits and the sign-in status; an apiKey field is a 400', async () => {
-    expect((await get('/api/settings')).json()).toEqual({ defaultBudgetUsd: 5, concurrency: 3, claude: { ...auth, checkedAt: expect.any(String), held: null } });
+    expect((await get('/api/settings')).json()).toEqual({ defaultBudgetUsd: 5, concurrency: 3, claude: { ...auth, checkedAt: expect.any(String), held: null }, providers: expect.any(Array), providerOrder: ['claude', 'chatgpt', 'gemini'] });
     expect((await put('/api/settings', { apiKey: 'sk-ant-api03-' + 'x'.repeat(20) })).statusCode).toBe(400);
   });
 
@@ -380,6 +380,16 @@ describe('decisions', () => {
     auth = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null };
     expect((await post('/api/claude/status', {})).json().state).toBe('signed_in');
     await waitStatus(t, 'done');
+  });
+
+  it('POST /api/providers/:p/status checks one provider; an unknown one is a 404', async () => {
+    const r = await post('/api/providers/chatgpt/status', {});
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ provider: 'chatgpt', installed: true, state: 'signed_in', runnable: false });
+    expect((await post('/api/providers/claude/status', {})).json()).toMatchObject({ provider: 'claude', runnable: true });
+    expect((await post('/api/providers/llama/status', {})).statusCode).toBe(404);
+    const settings = (await get('/api/settings')).json();
+    expect(settings.providers.map((p: { provider: string }) => p.provider)).toEqual(['claude', 'chatgpt', 'gemini']);
   });
 
   it('a bad key (sign-in failure) fails the task and checks the sign-in again', async () => {
@@ -532,7 +542,7 @@ describe('decisions', () => {
     const fresh = createApp({ home: home2, realHome, engine: new FakeEngine(SCRIPTS), authProbe: () => Promise.resolve(auth) });
     try {
       await fresh.roster.ensureCloned();
-      const agent = fresh.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
+      const agent = fresh.team.hire({ slug: SLUG, provider: 'claude', model: 'claude-haiku-5-5', extraInstructions: '' });
       const project = fresh.projects.create({ name: 'p', folderPath: folder, brief: '' });
       const t = fresh.scheduler.create({ agentId: agent.id, projectId: project.id, instructions: 'QUICK' });
       await new Promise((r) => setTimeout(r, 50));
@@ -571,7 +581,7 @@ describe('decisions', () => {
     try {
       expect((await other.claude.check()).state).toBe('signed_in');
       await other.roster.ensureCloned();
-      const agent = other.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
+      const agent = other.team.hire({ slug: SLUG, provider: 'claude', model: 'claude-haiku-5-5', extraInstructions: '' });
       const project = other.projects.create({ name: 'p', folderPath: folder, brief: '' });
       const t = other.scheduler.create({ agentId: agent.id, projectId: project.id, instructions: 'FILE' });
       await waitFor(() => other.scheduler.view(t.id).status === 'done');

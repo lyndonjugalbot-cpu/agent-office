@@ -1,6 +1,7 @@
 import type { Approval, HiredAgent, Project, Task, TaskEvent, TaskEventKind, TaskStatus } from '@agent-office/shared';
 
-export type AgentRow = Omit<HiredAgent, 'personaUpdateAvailable'> & { personaSnapshot: string };
+/** `provider` is stored as text: a value the app doesn't know reads as Claude (`asProvider`). */
+export type AgentRow = Omit<HiredAgent, 'personaUpdateAvailable' | 'provider'> & { personaSnapshot: string; provider: string };
 export type ProjectRow = Omit<Project, 'folderExists' | 'hasGit'>;
 /** `sessionCostUsd`: the last cumulative cost the SDK reported for the task's session (Ruling R42). */
 export type TaskRow = Omit<Task, 'currentAction'> & { nextPrompt: string | null; sessionCostUsd: number };

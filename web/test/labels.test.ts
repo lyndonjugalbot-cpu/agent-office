@@ -130,7 +130,7 @@ describe('stageLabels', () => {
 
 const agent = (id: number): HiredAgent => ({
   id, rosterSlug: `slug-${id}`, division: 'engineering', nickname: `A${id}`, emoji: '🤖', color: '#888888',
-  model: 'claude-haiku-5-5', personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: '2026-01-01T00:00:00Z',
+  provider: 'claude', model: 'claude-haiku-5-5', personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: '2026-01-01T00:00:00Z',
   firedAt: null, personaUpdateAvailable: false,
 });
 const eng: Department = { division: 'engineering', label: 'Engineering', color: '#123456', order: 0, agentIds: [1, 2] };
