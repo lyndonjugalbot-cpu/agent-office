@@ -119,6 +119,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     store,
     events,
     claude: () => ({ ...claude.status(), held: signInHold.held() }),
+    providers: () => [],
     onLimitsChanged: () => sched().kick(),
   });
   settingsRef = settings;
