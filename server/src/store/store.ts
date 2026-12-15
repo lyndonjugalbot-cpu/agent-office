@@ -1,12 +1,13 @@
 import Database from 'better-sqlite3';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Approval, TaskEvent, TaskEventKind } from '@agent-office/shared';
 import { ConflictError, NotFoundError } from '../errors.js';
 import type { AgentRow, DepartmentRow, ProjectRow, Store, TaskRow } from './types.js';
 
-const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'migrations');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const MIGRATIONS_DIR = existsSync(join(HERE, 'migrations')) ? join(HERE, 'migrations') : join(HERE, '..', '..', 'migrations');
 
 type Db = Database.Database;
 type Rec = Record<string, unknown>;

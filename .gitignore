@@ -35,3 +35,7 @@ test-results/
 
 # Agent SDK spike output (local only)
 server/spike/out/
+
+# Electron desktop packaging output & build-time roster snapshot
+desktop/release/
+desktop/resources/roster/
