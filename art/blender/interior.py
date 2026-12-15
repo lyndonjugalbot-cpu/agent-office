@@ -1408,6 +1408,239 @@ PROPS.update({
     "wall-cabinet": build_wall_cabinet,
 })
 
+# --- Floors redesign 2, PR C: Marketing, Paid Media and Support ---
+
+def build_stage():
+    """Low dark-purple pitch platform 6.0 x 2.0 x 0.30 under the big screen, using rug + accent top edge."""
+    box("deck", -3.0, -1.0, 0, 3.0, 0.86, 0.27, rug())
+    box("trim", -3.0, -1.0, 0.27, 3.0, 0.86, 0.30, accent())
+    box("step", -2.8, 0.86, 0, 2.8, 1.0, 0.15, rug())
+
+def build_mic_stand():
+    """Black boom mic stand 0.28 x 0.28 x 1.5 with round base and mic capsule."""
+    cylinder("base", 0, 0, 0, 0.03, 0.14, black_matte(), segments=14)
+    beam("pole", (0, 0, 0.03), (0, 0, 1.32), 0.018, black_matte())
+    beam("boom", (0, -0.06, 1.28), (0, 0.12, 1.46), 0.014, black_matte())
+    sphere("mic", 0, 0.13, 1.48, 0.035, steel())
+
+def build_photo_sweep():
+    """Flat pink (accent2) paper floor sweep 2.7 x 2.3 x 0.02 under the backdrop."""
+    box("sheet", -1.35, -1.15, 0, 1.35, 1.15, 0.02, accent2())
+    box("cove", -1.35, -1.15, 0.02, 1.35, -1.05, 0.08, accent2())
+
+def build_softbox():
+    """Black softbox head with warm glowing front face on a thin black stand, 0.70 x 0.30 x 1.80, facing +y."""
+    cylinder("base", 0, 0, 0, 0.03, 0.15, black_matte(), segments=14)
+    beam("pole", (0, 0, 0.03), (0, 0, 1.35), 0.02, black_matte())
+    box("hood", -0.35, -0.15, 1.32, 0.35, 0.12, 1.80, black_matte())
+    box("diffuser", -0.31, 0.12, 1.36, 0.31, 0.15, 1.76, glow_warm())
+
+def build_camera_tripod():
+    """Black tripod with small box camera 0.28 x 0.34 x 1.30, lens facing +y."""
+    for a in (math.pi / 2, math.pi / 2 + 2 * math.pi / 3, math.pi / 2 + 4 * math.pi / 3):
+        beam("leg", (0.14 * math.cos(a), 0.14 * math.sin(a), 0), (0, 0, 1.08), 0.018, black_matte())
+    cylinder("head", 0, 0, 1.05, 1.12, 0.045, dark(), segments=10)
+    soft_box("body", -0.10, -0.10, 1.12, 0.10, 0.08, 1.28, black_matte(), 0.02)
+    beam("lens", (0, 0.08, 1.20), (0, 0.18, 1.20), 0.055, dark())
+    beam("ring", (0, 0.16, 1.20), (0, 0.19, 1.20), 0.058, steel())
+
+def build_prop_stand():
+    """Small grey post on a round dark base, 0.40 x 0.40 x 0.60."""
+    cylinder("base", 0, 0, 0, 0.04, 0.18, dark(), segments=14)
+    cylinder("post", 0, 0, 0.04, 0.56, 0.035, steel_grey(), segments=10)
+    cylinder("cap", 0, 0, 0.56, 0.60, 0.12, steel_grey(), segments=14)
+
+def build_brainstorm_board():
+    """Whiteboard 3.2 x 0.18 x 1.7 on two legs with pastel sticky notes on the +y front."""
+    for sx in (-1.45, 1.45):
+        box("foot", sx - 0.04, -0.09, 0, sx + 0.04, 0.09, 0.05, steel())
+        box("leg", sx - 0.03, -0.03, 0.05, sx + 0.03, 0.03, 1.65, steel())
+    box("frame", -1.60, -0.04, 0.45, 1.60, 0.04, 1.70, steel())
+    box("board", -1.54, 0.04, 0.51, 1.54, 0.05, 1.64, white())
+    box("tray", -1.2, 0.04, 0.45, 1.2, 0.09, 0.49, steel())
+    rng = random.Random(17)
+    note_mats = (accent, accent2, lambda: book(1), lambda: book(2), lambda: book(3), lambda: book(5))
+    for r in range(4):
+        for c in range(10):
+            x = -1.35 + c * 0.29 + (rng.random() - 0.5) * 0.05
+            h = 0.66 + r * 0.25 + (rng.random() - 0.5) * 0.04
+            box("note", x - 0.08, 0.05, h - 0.07, x + 0.08, 0.06, h + 0.07, note_mats[(r * 10 + c) % len(note_mats)]())
+
+def build_pouf():
+    """Rounded stacked cushion pouf 0.84 x 0.84 x 0.60 on `main` (tinted per seat)."""
+    ellipsoid("bottom", 0, 0, 0.20, 0.42, 0.42, 0.20, main())
+    ellipsoid("top", 0, 0, 0.44, 0.36, 0.36, 0.16, main())
+
+def build_wall_backdrop():
+    """Pink (accent2) paper roll hanging from a grey roller bar, 2.7 x 0.1 x 2.2, facing +y."""
+    for sx in (-1.35, 1.35):
+        box("bracket", sx - 0.03, -0.04, 2.08, sx + 0.03, 0.05, 2.20, steel_grey())
+    beam("roller", (-1.36, 0.01, 2.15), (1.36, 0.01, 2.15), 0.045, steel_grey())
+    box("paper", -1.30, 0.0, 0.0, 1.30, 0.02, 2.14, accent2())
+
+def build_neon_arrow():
+    """Gold trend-arrow neon rising left to right."""
+    _neon([(-0.42, 0.24), (-0.12, 0.52), (0.06, 0.38), (0.40, 0.78)], "#facc15", False, "arrow")
+    _neon([(0.20, 0.78), (0.40, 0.78), (0.40, 0.58)], "#facc15", False, "arrow_head")
+
+def build_console_desk():
+    """One 1.92 x 0.92 x 0.80 dark control console, chair side +y: flat top, amber (accent) front strip,
+    two lit-able monitors."""
+    soft_box("top", -0.96, -0.46, 0.72, 0.96, 0.46, 0.78, black_matte(), 0.02)
+    box("front_strip", -0.96, 0.46, 0.73, 0.96, 0.48, 0.77, accent())
+    for sx in (-0.88, 0.88):
+        box("leg", sx - 0.05, -0.42, 0, sx + 0.05, 0.42, 0.72, black_matte())
+    box("modesty", -0.84, -0.42, 0.10, 0.84, -0.36, 0.72, dark())
+    for x in (-0.7, 0.1):
+        desk_monitor(x)
+    keyboard(-0.3, 0.14, 0.78)
+
+def build_console_end():
+    """Dark end panel 0.40 x 0.92 x 0.80 closing a row of consoles, with accent edge strip."""
+    soft_box("body", -0.20, -0.46, 0, 0.20, 0.46, 0.78, black_matte(), 0.02)
+    box("edge", -0.20, 0.46, 0.72, 0.20, 0.48, 0.77, accent())
+    box("side_trim", -0.21, -0.42, 0.10, -0.19, 0.42, 0.72, dark())
+
+def build_broadcast_desk():
+    """Dark studio counter 2.00 x 0.70 x 0.95 with a broadcast mic and small desk lamp, facing +y."""
+    soft_box("body", -1.0, -0.35, 0, 1.0, 0.35, 0.88, black_matte(), 0.02)
+    soft_box("top", -1.02, -0.36, 0.88, 1.02, 0.36, 0.95, dark(), 0.02)
+    box("trim", -0.98, 0.35, 0.80, 0.98, 0.365, 0.85, accent())
+    cylinder("mic_base", -0.25, 0.0, 0.95, 0.98, 0.06, black_matte(), segments=12)
+    beam("mic_arm", (-0.25, 0.0, 0.98), (-0.20, -0.05, 1.24), 0.016, steel())
+    sphere("mic_head", -0.19, -0.06, 1.27, 0.038, black_matte())
+    cylinder("lamp_foot", 0.60, -0.12, 0.95, 0.98, 0.07, dark(), segments=12)
+    beam("lamp_stem", (0.60, -0.12, 0.98), (0.56, -0.08, 1.28), 0.016, steel())
+    cone("lamp_shade", 0.56, -0.08, 1.20, 1.32, 0.10, 0.04, dark(), segments=12)
+    sphere("lamp_bulb", 0.56, -0.08, 1.21, 0.028, glow_warm())
+
+def build_vending_fridge():
+    """Tall dark-brown cabinet 0.84 x 0.77 x 1.70 with amber backlit glass front and drinks inside."""
+    soft_box("body", -0.42, -0.385, 0, 0.42, 0.385, 1.70, wood_dark(), 0.03)
+    box("door_glow", -0.35, 0.385, 0.16, 0.35, 0.40, 1.56, glow_amber())
+    box("trim", -0.37, 0.38, 1.56, 0.37, 0.405, 1.62, accent())
+    for r in range(4):
+        h = 0.28 + r * 0.32
+        for c in range(4):
+            cylinder("bottle", -0.24 + c * 0.16, 0.32, h, h + 0.20, 0.04, book(r * 4 + c), segments=8)
+    box("handle", 0.31, 0.40, 0.65, 0.34, 0.44, 1.15, steel())
+
+def build_light_box():
+    """Freestanding street-size ad panel 1.20 x 0.23 x 1.90, long axis along x, lit ad blocks on both faces."""
+    box("base", -0.56, -0.115, 0, 0.56, 0.115, 0.18, black_matte())
+    box("frame", -0.60, -0.09, 0.18, 0.60, 0.09, 1.90, black_matte())
+    for sy in (-0.095, 0.095):
+        y0, y1 = (sy - 0.01, sy) if sy < 0 else (sy, sy + 0.01)
+        box("face", -0.54, y0, 0.24, 0.54, y1, 1.84, accent())
+        by0, by1 = (y0 - 0.006, y0) if sy < 0 else (y1, y1 + 0.006)
+        box("block_a", -0.46, by0, 1.15, 0.12, by1, 1.72, accent2())
+        box("block_b", 0.18, by0, 1.00, 0.46, by1, 1.72, book(3))
+        box("block_c", -0.46, by0, 0.36, 0.02, by1, 0.98, book(2))
+        box("block_d", 0.08, by0, 0.36, 0.46, by1, 0.88, paper())
+
+def build_supervisor_rail():
+    """Long dark high counter 6.0 x 0.70 x 1.05 with accent front trim and one cyan monitor, facing +y."""
+    soft_box("top", -3.0, -0.35, 0.98, 3.0, 0.35, 1.05, dark(), 0.02)
+    box("apron", -2.92, -0.32, 0.18, 2.92, 0.26, 0.98, black_matte())
+    box("trim", -2.96, 0.26, 0.88, 2.96, 0.28, 0.94, accent())
+    for sx in (-2.9, -1.0, 1.0, 2.9):
+        box("leg", sx - 0.04, -0.32, 0, sx + 0.04, 0.32, 0.98, black_matte())
+    soft_box("monitor", -0.38, -0.24, 1.15, 0.38, -0.18, 1.60, dark(), 0.02)
+    quad("screen_face", [(-0.34, -0.175, 1.19), (0.34, -0.175, 1.19), (0.34, -0.175, 1.56), (-0.34, -0.175, 1.56)],
+         (0, 1, 0), screen())
+    cylinder("stand", 0, -0.21, 1.05, 1.16, 0.03, dark(), segments=10)
+
+def build_wall_foam_panel():
+    """Dark acoustic foam tile grid 2.2 x 0.1 x 1.45, facing +y."""
+    box("backing", -1.10, -0.04, 0, 1.10, 0.01, 1.45, black_matte())
+    for r in range(4):
+        for c in range(6):
+            x0 = -1.04 + c * 0.35
+            h0 = 0.05 + r * 0.35
+            mat = dark() if (r + c) % 2 == 0 else black_matte()
+            box("tile", x0, 0.01, h0, x0 + 0.31, 0.05, h0 + 0.31, mat)
+
+def build_wall_on_air_sign():
+    """Glowing red ON AIR bar 0.9 x 0.1 x 0.3, facing +y."""
+    box("casing", -0.45, -0.04, 0, 0.45, 0.02, 0.30, black_matte())
+    box("bezel", -0.43, 0.02, 0.02, 0.43, 0.035, 0.28, accent2())
+    box("glow_bar", -0.38, 0.035, 0.06, 0.38, 0.05, 0.24, glow_red())
+
+def build_cubicle_panel():
+    """One tile of felt cubicle partition 1.0 x 0.05 x 1.30 (app stretches along its long side);
+    felt in rug, top cap in panel_grey."""
+    box("felt", -0.50, -0.025, 0, 0.50, 0.025, 1.25, rug())
+    box("cap", -0.50, -0.03, 1.25, 0.50, 0.03, 1.30, panel_grey())
+
+def build_status_light():
+    """Small post with a glowing green beacon dot, 0.12 x 0.12 x 1.40."""
+    cylinder("base", 0, 0, 0, 0.03, 0.055, dark(), segments=10)
+    cylinder("post", 0, 0, 0.03, 1.30, 0.022, dark(), segments=10)
+    sphere("beacon", 0, 0, 1.35, 0.055, glow_green())
+
+def build_quiet_booth():
+    """Closed acoustic pod 1.02 x 1.10 x 1.90, open front +y: felt sides (rug), dark flat roof,
+    warm under-roof light, accent2 seat inside."""
+    box("back", -0.51, -0.55, 0, 0.51, -0.47, 1.82, rug())
+    for sx in (-0.47, 0.47):
+        box("side", sx - 0.04, -0.55, 0, sx + 0.04, 0.55, 1.82, rug())
+    box("roof", -0.52, -0.56, 1.82, 0.52, 0.56, 1.90, black_matte())
+    box("light_strip", -0.40, 0.42, 1.79, 0.40, 0.50, 1.82, glow_warm())
+    soft_box("seat", -0.42, -0.46, 0.36, 0.42, 0.05, 0.48, accent2(), 0.04)
+    box("seat_base", -0.40, -0.46, 0, 0.40, 0.0, 0.36, dark())
+    box("shelf", -0.42, 0.12, 0.72, 0.42, 0.36, 0.76, wood())
+
+def build_gong():
+    """Dark wood frame 1.12 x 0.08 x 1.40 with a brass (accent) gong disc, facing +y."""
+    for sx in (-0.52, 0.52):
+        box("foot", sx - 0.05, -0.14, 0, sx + 0.05, 0.14, 0.05, wood_dark())
+        box("post", sx - 0.04, -0.04, 0.05, sx + 0.04, 0.04, 1.34, wood_dark())
+    box("top_bar", -0.60, -0.045, 1.32, 0.60, 0.045, 1.40, wood_dark())
+    for sx in (-0.18, 0.18):
+        beam("cord", (sx, 0, 1.32), (sx, 0, 1.06), 0.012, steel())
+    vdisc("disc", 0, 0.74, -0.025, 0.025, 0.36, accent(), segments=28)
+    vdisc("boss", 0, 0.74, 0.025, 0.05, 0.10, accent(), segments=16)
+
+def build_help_bar():
+    """Long walk-up help counter 4.40 x 0.87 x 1.05, facing +y: accent2 front panel, yellow accent sign,
+    light grey top, monitor, tiny plant and bell."""
+    box("front", -2.20, -0.435, 0, 2.20, 0.435, 0.98, accent2())
+    soft_box("top", -2.22, -0.45, 0.98, 2.22, 0.45, 1.05, panel_grey(), 0.02)
+    box("sign", -0.55, 0.435, 0.55, 0.55, 0.455, 0.82, accent())
+    soft_box("monitor", -1.40, -0.25, 1.14, -0.76, -0.18, 1.56, dark(), 0.02)
+    quad("screen_face", [(-1.35, -0.175, 1.18), (-0.81, -0.175, 1.18), (-0.81, -0.175, 1.52), (-1.35, -0.175, 1.52)],
+         (0, 1, 0), screen())
+    cylinder("stand", -1.08, -0.21, 1.05, 1.15, 0.03, dark(), segments=10)
+    small_plant(1.55, 0.05, 1.05, 0.65)
+    cylinder("bell_base", 0.55, 0.15, 1.05, 1.07, 0.07, dark(), segments=12)
+    sphere("bell_dome", 0.55, 0.15, 1.08, 0.06, accent())
+
+PROPS.update({
+    "stage": build_stage,
+    "mic-stand": build_mic_stand,
+    "photo-sweep": build_photo_sweep,
+    "softbox": build_softbox,
+    "camera-tripod": build_camera_tripod,
+    "prop-stand": build_prop_stand,
+    "brainstorm-board": build_brainstorm_board,
+    "pouf": build_pouf,
+    "wall-backdrop": build_wall_backdrop,
+    "neon-arrow": build_neon_arrow,
+    "console-desk": build_console_desk,
+    "console-end": build_console_end,
+    "broadcast-desk": build_broadcast_desk,
+    "vending-fridge": build_vending_fridge,
+    "light-box": build_light_box,
+    "supervisor-rail": build_supervisor_rail,
+    "wall-foam-panel": build_wall_foam_panel,
+    "wall-on-air-sign": build_wall_on_air_sign,
+    "cubicle-panel": build_cubicle_panel,
+    "status-light": build_status_light,
+    "quiet-booth": build_quiet_booth,
+    "gong": build_gong,
+    "help-bar": build_help_bar,
+})
+
 def main_build():
     out = out_dir()
     only = os.environ.get("INTERIOR_ONLY", "")

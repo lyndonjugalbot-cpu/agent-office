@@ -152,7 +152,9 @@ describe('the interior prop kit', () => {
     'wall-pin-board', 'wall-build-wall', 'wall-sprint-board', 'wall-screen',
     // PR B: wall pieces, a ceiling-rail curtain, and a lamp that rests on a desk top.
     'wall-ticker-tape', 'wall-vault-door', 'wall-first-aid-sign', 'wall-cabinet',
-    'neon-gamepad', 'neon-star', 'neon-heart', 'neon-play', 'neon-bolt', 'curtain', 'desk-lamp'];
+    'neon-gamepad', 'neon-star', 'neon-heart', 'neon-play', 'neon-bolt', 'curtain', 'desk-lamp',
+    // PR C: wall pieces and neon arrow.
+    'wall-backdrop', 'neon-arrow', 'wall-foam-panel', 'wall-on-air-sign'];
 
   it('lists the kit the redesigned floors use', () => {
     expect(NAMES).toEqual(expect.arrayContaining(['low-shelf', 'round-rug', 'island', 'tv-unit', 'arcade-cabinet', 'pinball-table',
@@ -240,6 +242,46 @@ describe('the interior prop kit', () => {
 
   // Every PR B model with a `main` slot is tinted by its kind; the rest are built in fixed materials.
   it.each(PR_B.filter((n) => !['vr-pad', 'waiting-bench'].includes(n)))('interior-%s.glb has no untinted main', (n) => {
+    expect(materialNames(readGlb(file(n)))).not.toContain('main');
+  });
+
+  // Floors redesign 2, PR C: Marketing, Paid Media and Support.
+  const PR_C: InteriorName[] = [
+    'stage', 'mic-stand', 'photo-sweep', 'softbox', 'camera-tripod', 'prop-stand', 'brainstorm-board', 'pouf',
+    'wall-backdrop', 'neon-arrow',
+    'console-desk', 'console-end', 'broadcast-desk', 'vending-fridge', 'light-box', 'supervisor-rail',
+    'wall-foam-panel', 'wall-on-air-sign',
+    'cubicle-panel', 'status-light', 'quiet-booth', 'gong', 'help-bar',
+  ];
+
+  it('lists the PR C models', () => expect(NAMES).toEqual(expect.arrayContaining(PR_C)));
+
+  it.each([
+    ['console-desk', 1.92, 0.92], ['stage', 6.0, 2.0], ['supervisor-rail', 6.0, 0.7],
+    ['help-bar', 4.4, 0.87], ['cubicle-panel', 1.0, 0.05],
+  ] as Array<[InteriorName, number, number]>)('interior-%s.glb fills its %s x %s PR C area', (n, w, d) => {
+    const b = boundsOf(readGlb(file(n)));
+    expect(Math.abs(b.max[0] - b.min[0] - w)).toBeLessThan(0.08);
+    expect(Math.abs(b.max[2] - b.min[2] - d)).toBeLessThan(0.08);
+  });
+
+  it('draws the console-desk monitors dark and has no main material', () => {
+    const names = materialNames(readGlb(file('console-desk')));
+    expect(names).toContain('screen_off');
+    expect(names).toContain('accent');
+    expect(names).not.toContain('main');
+  });
+
+  it.each([
+    ['pouf', ['main']], ['stage', ['rug']], ['photo-sweep', ['accent2']], ['wall-backdrop', ['accent2']],
+    ['console-desk', ['accent']], ['console-end', ['accent']], ['light-box', ['accent', 'accent2']],
+    ['cubicle-panel', ['rug']], ['quiet-booth', ['rug', 'accent2']], ['gong', ['accent']],
+    ['help-bar', ['accent', 'accent2']], ['wall-on-air-sign', ['accent2']],
+  ] as Array<[InteriorName, string[]]>)('interior-%s.glb carries its PR C tint slots', (n, mats) => {
+    expect(materialNames(readGlb(file(n)))).toEqual(expect.arrayContaining(mats));
+  });
+
+  it.each(PR_C.filter((n) => n !== 'pouf'))('interior-%s.glb has no untinted main (PR C)', (n) => {
     expect(materialNames(readGlb(file(n)))).not.toContain('main');
   });
 

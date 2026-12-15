@@ -96,6 +96,12 @@ export const INTERIOR_NAMES = [
   'battle-desk', 'gaming-chair', 'foosball-table', 'vr-pad', 'neon-gamepad', 'neon-star', 'neon-heart', 'neon-play', 'neon-bolt',
   'clinic-desk', 'lab-bench', 'partition-panel', 'exam-bed', 'curtain', 'iv-stand', 'sink-counter', 'pharmacy-shelf',
   'filing-cabinet', 'nurses-counter', 'counter-ledge', 'waiting-bench', 'desk-lamp', 'wall-first-aid-sign', 'wall-cabinet',
+  // PR C: Marketing, Paid Media and Support.
+  'stage', 'mic-stand', 'photo-sweep', 'softbox', 'camera-tripod', 'prop-stand', 'brainstorm-board', 'pouf',
+  'wall-backdrop', 'neon-arrow',
+  'console-desk', 'console-end', 'broadcast-desk', 'vending-fridge', 'light-box', 'supervisor-rail',
+  'wall-foam-panel', 'wall-on-air-sign',
+  'cubicle-panel', 'status-light', 'quiet-booth', 'gong', 'help-bar',
 ] as const;
 export type InteriorName = (typeof INTERIOR_NAMES)[number];
 export const INTERIOR = Object.fromEntries(
