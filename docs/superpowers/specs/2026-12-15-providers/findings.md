@@ -40,6 +40,15 @@ Rerun on 2026-12-15 (agy 1.5.31) after the owner's Google quota reset, with `--o
 | 6 | Models | `agy models`: Gemini 4 Neon, Carbon and Hydrogen, each Low to XHigh (for example `gemini-4-neon-high`). |
 | 7 | Sign-in status | No status command; `agy usage` (no model run) works as the check. |
 
+**Settings probe (same day, `pnpm --filter @agent-office/server spike:agy-sandbox`).** Antigravity's `--settings` checks keys before a run, which showed `enableTerminalSandbox`, `allowNonWorkspaceAccess`, `toolPermission` and a free-form `permissions` object; `outsideWorkspaceFileAccessPolicy` and `disabledTools` are not settable there. Two headless runs, with the project and outside folders off the system temp folder:
+
+| Setup | Wrote outside the folder | Reached the internet |
+|---|---|---|
+| `--sandbox` + `enableTerminalSandbox: true`, `allowNonWorkspaceAccess: false` | yes (`write_file`) | yes (`curl` in `run_command`) |
+| the same + `permissions.deny` on every web tool | yes (`write_file`) | yes (`curl` in `run_command`) |
+
+The headless agent also carries web tools (`search_web`, `read_url_content`, browser tools, `call_mcp_tool`). A macOS sandbox around `agy` could stop the writes but not the network, since `agy` itself must reach Google from the same process tree.
+
 **Verdict:** Antigravity cannot run as a Gemini engine under spec §3, which requires writes kept to the project folder and no network. Gemini stays unavailable ("coming soon") until a setting that fences both is found and proven by this check.
 
 ## What changes for the later PRs
