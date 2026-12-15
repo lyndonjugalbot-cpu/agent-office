@@ -532,7 +532,7 @@ describe('decisions', () => {
     const fresh = createApp({ home: home2, realHome, engine: new FakeEngine(SCRIPTS), authProbe: () => Promise.resolve(auth) });
     try {
       await fresh.roster.ensureCloned();
-      const agent = fresh.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
+      const agent = fresh.team.hire({ slug: SLUG, provider: 'claude', model: 'claude-haiku-5-5', extraInstructions: '' });
       const project = fresh.projects.create({ name: 'p', folderPath: folder, brief: '' });
       const t = fresh.scheduler.create({ agentId: agent.id, projectId: project.id, instructions: 'QUICK' });
       await new Promise((r) => setTimeout(r, 50));
@@ -571,7 +571,7 @@ describe('decisions', () => {
     try {
       expect((await other.claude.check()).state).toBe('signed_in');
       await other.roster.ensureCloned();
-      const agent = other.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
+      const agent = other.team.hire({ slug: SLUG, provider: 'claude', model: 'claude-haiku-5-5', extraInstructions: '' });
       const project = other.projects.create({ name: 'p', folderPath: folder, brief: '' });
       const t = other.scheduler.create({ agentId: agent.id, projectId: project.id, instructions: 'FILE' });
       await waitFor(() => other.scheduler.view(t.id).status === 'done');

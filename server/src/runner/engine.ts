@@ -1,4 +1,3 @@
-import type { Model } from '@agent-office/shared';
 
 export type PermissionDecision = { behavior: 'allow' } | { behavior: 'deny'; message: string };
 
@@ -11,7 +10,8 @@ export interface EngineRunParams {
   prompt: string;
   cwd: string;
   systemPromptAppend: string;
-  model: Model;
+  /** A model id of the agent's provider (Claude's, until other engines exist). */
+  model: string;
   budgetUsd: number;
   resumeSessionId?: string;
   permissions: EnginePermissions;

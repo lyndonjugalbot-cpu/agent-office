@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { createPatch } from 'diff';
-import type { Department, EditAgentBody, HireBody, HiredAgent } from '@agent-office/shared';
-import { ConflictError, NotFoundError } from '../errors.js';
+import {
+  DEFAULT_MODELS, PROVIDER_LABELS, RUNNABLE_PROVIDERS, isModelOf, isProvider,
+  type Department, type EditAgentBody, type HireBody, type HiredAgent, type Provider,
+} from '@agent-office/shared';
+import { ConflictError, NotFoundError, ValidationError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Roster } from '../roster/roster.js';
 import type { AgentRow, Store } from '../store/types.js';
@@ -9,6 +12,17 @@ import type { AgentRow, Store } from '../store/types.js';
 export type RosterLike = Pick<Roster, 'get' | 'divisions'>;
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+/** A stored provider the app doesn't know (a later version's, or hand-edited) reads as Claude. */
+export const asProvider = (v: string): Provider => (isProvider(v) ? v : 'claude');
+
+function mustRun(p: Provider): void {
+  if (!RUNNABLE_PROVIDERS.includes(p)) throw new ValidationError(`${PROVIDER_LABELS[p]} agents are coming soon.`);
+}
+
+function mustMatch(p: Provider, model: string): void {
+  if (!isModelOf(p, model)) throw new ValidationError(`${model} isn't a ${PROVIDER_LABELS[p]} model.`);
+}
 
 export class Team {
   private readonly store: Store;
@@ -26,7 +40,7 @@ export class Team {
   private view(row: AgentRow): HiredAgent {
     const { personaSnapshot: _s, ...rest } = row;
     const current = this.roster.get(row.rosterSlug);
-    return { ...rest, personaUpdateAvailable: current !== undefined && sha256(current.persona) !== row.personaHash };
+    return { ...rest, provider: asProvider(row.provider), personaUpdateAvailable: current !== undefined && sha256(current.persona) !== row.personaHash };
   }
 
   list(): HiredAgent[] {
@@ -81,6 +95,9 @@ export class Team {
   hire(b: HireBody): HiredAgent {
     const r = this.roster.get(b.slug);
     if (!r) throw new NotFoundError('That agent is not in the roster');
+    mustRun(b.provider);
+    const model = b.model ?? DEFAULT_MODELS[b.provider];
+    mustMatch(b.provider, model);
     const used = new Set(this.store.agents.list().filter((a) => a.division === r.division).map((a) => a.deskIndex));
     let deskIndex = 0;
     while (used.has(deskIndex)) deskIndex++;
@@ -90,7 +107,8 @@ export class Team {
       nickname: b.nickname ?? r.name,
       emoji: r.emoji,
       color: r.color,
-      model: b.model,
+      provider: b.provider,
+      model,
       personaHash: sha256(r.persona),
       personaSnapshot: r.persona,
       extraInstructions: b.extraInstructions,
@@ -103,14 +121,22 @@ export class Team {
   }
 
   edit(id: number, b: EditAgentBody): HiredAgent {
-    this.activeRow(id);
+    const row = this.activeRow(id);
     const patch: Partial<AgentRow> = {};
     if (b.nickname !== undefined) patch.nickname = b.nickname;
-    if (b.model !== undefined) patch.model = b.model;
+    const was = asProvider(row.provider);
+    const provider = b.provider ?? was;
+    if (provider !== was) mustRun(provider);
+    if (b.provider !== undefined || b.model !== undefined) {
+      const model = b.model ?? (provider !== was ? DEFAULT_MODELS[provider] : row.model);
+      mustMatch(provider, model);
+      patch.provider = provider;
+      patch.model = model;
+    }
     if (b.extraInstructions !== undefined) patch.extraInstructions = b.extraInstructions;
-    const row = this.store.agents.update(id, patch);
+    const updated = this.store.agents.update(id, patch);
     this.changed();
-    return this.view(row);
+    return this.view(updated);
   }
 
   fire(id: number): void {
