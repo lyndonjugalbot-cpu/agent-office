@@ -1,6 +1,6 @@
 # Desktop App, Mandatory Sign-In Onboarding & Custom Departments
 
-**Status:** draft for the owner's review · **Date:** 2026-12-15
+**Status:** approved · **Date:** 2026-12-15
 
 ## 1. Intent & Why
 
@@ -99,7 +99,7 @@ Turn Agent Office from a developer-run local web server (`pnpm dev` / `pnpm star
 - **Paths, gate & permissions:**
   - `server/src/config/paths.ts`: handle Windows paths cleanly (`%USERPROFILE%\.agent-office` via `os.homedir()`), guard POSIX-only `chmod(0o700)` calls on Windows, and handle case-insensitive Windows drive paths in `blockedRoots` and the folder browser (`GET /api/fs/dirs` listing drive roots on Windows).
   - `server/src/gate/paths.ts`: make path normalization and `isInside` checks Windows-aware (drive letters, backslashes, case-insensitivity).
-  - **Windows sandboxing & shell gate (pending owner call):** `gate/bash/` currently parses POSIX shell and `claude-engine.ts` enforces `sandbox.failIfUnavailable: true` based on `SPIKE_FINDINGS`. Phase 2's Windows security bar (strict verified Windows OS sandbox vs. macOS-first + Windows approval-gate-only until verified) will be locked in before Phase 2 planning.
+  - **Windows sandboxing & shell gate (Strict parity):** Before releasing the Windows `.exe`, run a Windows sandbox verification spike for Claude & Codex, add per-OS `SPIKE_FINDINGS`, and update `gate/paths.ts` + shell classification for Windows. The macOS `.dmg` can ship first while Windows sandbox verification is completed.
 - **Process spawning:**
   - Ensure `spawn` / `execFile` for `claude`, `codex`, and `git` work without shell injection on Windows (handling `.cmd`/`.exe` resolution safely).
 - **Git / Roster:**
