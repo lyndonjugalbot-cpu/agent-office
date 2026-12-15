@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { RosterStatus } from '@agent-office/shared';
+import { PROVIDER_LABELS, type Provider, type RosterStatus } from '@agent-office/shared';
 import { Approvals } from './approvals/approvals.js';
 import { appPaths, blockedRoots, ensureAppDirs, type AppPaths } from './config/paths.js';
 import { ClaudeAuth, binaryProbe, fakeProbe, FAKE_AUTH_FILE, type AuthProbe } from './claude/auth-status.js';
@@ -9,7 +9,8 @@ import { REMOVED_KEY_LOG, removeStoredApiKey } from './config/config-file.js';
 import { PlanUsageStore } from './claude/plan-usage.js';
 import { SignInHold } from './claude/sign-in-hold.js';
 import { createSettings, type SettingsService } from './config/settings.js';
-import { ProviderStatuses, fakeProviderProbes, realProviderProbes, type ProviderProbes } from './providers/status.js';
+import { CodexEngine, realCodexClient } from './providers/codex-engine.js';
+import { ProviderStatuses, fakeProviderProbes, onPath, realProviderProbes, type ProviderProbes } from './providers/status.js';
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS } from './gate/findings.js';
 import { execGit } from './git.js';
@@ -120,7 +121,11 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   // Fake status checks whenever the engine is fake, as for Claude's (P3): tests and e2e start no tool.
   const providerStatuses = new ProviderStatuses({
     probes: o.providerProbes ?? (isFake(o) ? fakeProviderProbes() : realProviderProbes()),
-    onChange: () => settingsRef?.announce(),
+    // A provider that becomes signed in may start its waiting work.
+    onChange: () => {
+      settingsRef?.announce();
+      if (scheduler) scheduler.kick();
+    },
   });
   const signInHold = new SignInHold({ claude, announce: () => settingsRef?.announce(), kick: () => sched().kick() });
   const settings = createSettings({
@@ -132,8 +137,21 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   });
   settingsRef = settings;
   const plan = new PlanUsageStore({ store, events });
+  const claudeEngine = pickEngine(o, paths, realHome);
+  // With a fake engine every provider runs on it (tests, e2e: no tool is ever started). Otherwise ChatGPT runs through
+  // the `codex` on PATH, on the owner's ChatGPT sign-in only (spec §5).
+  const codexBin = isFake(o) ? null : onPath('codex');
+  const chatgptEngine = isFake(o) ? claudeEngine : new CodexEngine({
+    client: () => realCodexClient(codexBin),
+    credential: () => (providerStatuses.signedIn('chatgpt') ? 'none' : `chatgpt-${providerStatuses.state('chatgpt')}`),
+  });
+  const engineFor = (p: Provider): AgentEngine => {
+    if (p === 'chatgpt') return chatgptEngine;
+    if (p === 'claude') return claudeEngine;
+    throw new Error(`${PROVIDER_LABELS[p]} agents are coming soon.`);
+  };
   const runner = new Runner({
-    engine: pickEngine(o, paths, realHome),
+    engineFor,
     store,
     events,
     approvals,
@@ -143,7 +161,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     onTaskChanged: (taskId) => events.emit({ type: 'task.updated', task: sched().view(taskId) }),
     onRateLimit: (m) => plan.record(m),
     // An assistant rate_limit error is the plan's limit only with a good sign-in (spec §6.2).
-    signedIn: () => claude.signedIn(),
+    signedIn: (p) => (p === 'claude' ? claude.signedIn() : providerStatuses.signedIn(p)),
   });
   scheduler = new TaskScheduler({
     store,
@@ -155,7 +173,8 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
     plan,
     // Nothing starts until a sign-in is known, nor while a sign-in failure holds the queue.
-    signedIn: () => signInHold.open(),
+    // A provider's work starts only once its sign-in is known good: Claude's through the sign-in hold (R13, R22).
+    signedIn: (p) => (p === 'claude' ? signInHold.open() : providerStatuses.signedIn(p)),
     onSignInFailed: (message) => signInHold.failed(message),
   });
 

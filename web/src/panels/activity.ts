@@ -4,11 +4,17 @@ import { usageText } from './budget';
 /** The one-line text of a timeline entry; `finished` shows the outcome, cost and turns. */
 export function eventLine(e: TaskEvent): string {
   if (e.kind !== 'finished') return e.summary;
-  const d = (e.detail ?? {}) as { costUsd?: unknown; numTurns?: unknown; subtype?: unknown };
+  const d = (e.detail ?? {}) as { costUsd?: unknown; numTurns?: unknown; subtype?: unknown; provider?: unknown };
   const head = d.subtype === 'success' || d.subtype === undefined ? 'Done' : e.summary;
-  const cost = typeof d.costUsd === 'number' ? ` · ${usageText(d.costUsd)}` : '';
+  // Only Claude reports a cost; another provider's run (its detail names the provider) has none to show.
+  const cost = typeof d.costUsd === 'number' && d.provider === undefined ? ` · ${usageText(d.costUsd)}` : '';
   const turns = typeof d.numTurns === 'number' ? ` · ${d.numTurns} ${d.numTurns === 1 ? 'turn' : 'turns'}` : '';
   return `${head}${cost}${turns}`;
+}
+
+/** An action another provider took inside its sandbox, with nothing asked (spec §7). */
+export function isSandboxed(e: TaskEvent): boolean {
+  return e.kind === 'action' && (e.detail as { sandboxed?: unknown } | null)?.sandboxed === true;
 }
 
 /** One approval card: `decided` means it just left the pending list and its outcome has not loaded yet. */

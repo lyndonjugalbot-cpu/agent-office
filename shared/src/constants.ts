@@ -16,7 +16,7 @@ export const DEFAULT_MODELS: Record<Provider, string> = { claude: DEFAULT_MODEL,
 /** Providers whose engine exists. The others can be seen but not hired yet. */
 /** Tool steps per run for providers that report no cost (ChatGPT, Gemini): their size cap (spec §5). */
 export const PROVIDER_TURN_CAP = 60;
-export const RUNNABLE_PROVIDERS: readonly Provider[] = ['claude'];
+export const RUNNABLE_PROVIDERS: readonly Provider[] = ['claude', 'chatgpt'];
 export const DEFAULT_PROVIDER_ORDER: readonly Provider[] = ['claude', 'chatgpt', 'gemini'];
 
 export const isProvider = (v: unknown): v is Provider => (PROVIDERS as readonly unknown[]).includes(v);

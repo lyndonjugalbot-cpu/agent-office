@@ -1,6 +1,6 @@
 import type { Approval, TaskEvent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { eventLine, mergeApprovals } from '../src/panels/activity';
+import { eventLine, isSandboxed, mergeApprovals } from '../src/panels/activity';
 
 const ev = (kind: TaskEvent['kind'], summary: string, detail?: unknown): TaskEvent =>
   ({ id: 1, taskId: 1, seq: 1, at: '', kind, summary, detail });
@@ -33,4 +33,15 @@ describe('mergeApprovals', () => {
     ]));
   it('keeps one card for an approval in both, ordered by id', () =>
     expect(mergeApprovals([ap(1, 'approved'), ap(2, 'pending')], [ap(2, 'pending'), ap(3, 'pending')]).map((c) => c.approval.id)).toEqual([1, 2, 3]));
+});
+
+describe('other providers in the activity log', () => {
+  it('marks a sandboxed action, and only an action', () => {
+    expect(isSandboxed(ev('action', 'Ran ls', { toolName: 'Bash', sandboxed: true }))).toBe(true);
+    expect(isSandboxed(ev('action', 'Ran ls', { toolName: 'Bash' }))).toBe(false);
+    expect(isSandboxed(ev('said', 'hi', { sandboxed: true }))).toBe(false);
+  });
+  it('a finished run on another provider shows no cost: it reports none', () => {
+    expect(eventLine(ev('finished', 'Finished', { costUsd: 0, numTurns: 1, subtype: 'success', provider: 'chatgpt' }))).toBe('Done · 1 turn');
+  });
 });

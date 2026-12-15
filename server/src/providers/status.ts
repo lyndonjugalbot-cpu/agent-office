@@ -89,6 +89,16 @@ export class ProviderStatuses {
     return this.entry(p);
   }
 
+  /** The last reading's state ('unavailable' before the first check). */
+  state(p: OtherProvider): ProviderStatus['state'] {
+    return this.readings.get(p)?.state ?? 'unavailable';
+  }
+
+  /** True only once a check read the provider as signed in on its plan: its work may start (spec §5). */
+  signedIn(p: OtherProvider): boolean {
+    return this.state(p) === 'signed_in';
+  }
+
   private entry(p: OtherProvider): ProviderStatus {
     const r = this.readings.get(p);
     return {

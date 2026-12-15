@@ -174,9 +174,12 @@ describe('Team', () => {
     it('hires a Claude agent on Opus by default', () => {
       expect(team.hire(HireBody.parse({ slug: 'eng-a', provider: 'claude' }))).toMatchObject({ provider: 'claude', model: 'claude-opus-5-5' });
     });
+    it('hires a ChatGPT agent on the tool default model', () => {
+      expect(team.hire(HireBody.parse({ slug: 'eng-a', provider: 'chatgpt' }))).toMatchObject({ provider: 'chatgpt', model: 'default' });
+    });
     it('refuses a provider whose engine is not here yet', () => {
-      expect(() => team.hire(HireBody.parse({ slug: 'eng-a', provider: 'chatgpt' }))).toThrow(ValidationError);
-      expect(() => team.hire(HireBody.parse({ slug: 'eng-a', provider: 'chatgpt' }))).toThrow('ChatGPT agents are coming soon.');
+      expect(() => team.hire(HireBody.parse({ slug: 'eng-a', provider: 'gemini' }))).toThrow(ValidationError);
+      expect(() => team.hire(HireBody.parse({ slug: 'eng-a', provider: 'gemini' }))).toThrow('Gemini agents are coming soon.');
     });
     it('refuses switching an agent to a provider that cannot run yet', () => {
       const a = hire('eng-a');

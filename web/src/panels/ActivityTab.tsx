@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 import { ApprovalCard } from './ApprovalCard';
-import { eventLine, mergeApprovals } from './activity';
+import { eventLine, isSandboxed, mergeApprovals } from './activity';
 import { BUDGET_HINT, parseBudget, usageText } from './budget';
 import { taskControls } from './controls';
 import { ALERT_STATUSES, statusText } from './status';
@@ -151,6 +151,10 @@ function TaskActivity({ taskId }: { taskId: number }) {
           <li key={e.seq} data-testid="activity-line" data-kind={e.kind}
             className={e.kind === 'said' ? 'whitespace-pre-wrap rounded-lg bg-night-2 p-2' : e.kind === 'action_failed' ? 'text-xs text-danger' : 'text-xs text-muted'}>
             {eventLine(e)}
+            {isSandboxed(e) && (
+              <span data-testid="activity-sandboxed" title="Ran inside its sandbox: the project folder only, no internet"
+                className="ml-2 rounded-full border border-line px-1.5 text-[10px] uppercase tracking-wide">sandboxed</span>
+            )}
           </li>
         ))}
       </ul>
