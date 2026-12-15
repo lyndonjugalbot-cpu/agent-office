@@ -1,0 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'vitest';
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+test('local and release builds invoke the desktop script explicitly to avoid pnpm pack tarballs', () => {
+  const { scripts } = JSON.parse(read('../../package.json'));
+  const workflow = read('../../.github/workflows/desktop-release.yml');
+  const command = 'pnpm --filter @agent-office/desktop run pack';
+  expect(scripts['desktop:pack'].split(' && ').at(-1)).toBe(command);
+  expect(workflow.split('\n').filter(line => line.trim() === `run: ${command}`)).toHaveLength(2);
+});
