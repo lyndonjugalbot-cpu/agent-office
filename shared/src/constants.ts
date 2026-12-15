@@ -2,6 +2,27 @@ export const PORT = 7420;
 export const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
 export type Model = (typeof MODELS)[number];
 export const DEFAULT_MODEL: Model = 'claude-opus-5-5';
+
+/** The AI subscriptions an agent can run on (providers spec §4). */
+export const PROVIDERS = ['claude', 'chatgpt', 'gemini'] as const;
+export type Provider = (typeof PROVIDERS)[number];
+export const PROVIDER_LABELS: Record<Provider, string> = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini' };
+/**
+ * Each provider's models. `default` is the tool's own default model: Codex lists none and Antigravity's list is not
+ * checked yet (findings item 6), so their engines leave the model flag off for it.
+ */
+export const PROVIDER_MODELS: Record<Provider, readonly string[]> = { claude: MODELS, chatgpt: ['default'], gemini: ['default'] };
+export const DEFAULT_MODELS: Record<Provider, string> = { claude: DEFAULT_MODEL, chatgpt: 'default', gemini: 'default' };
+/** Providers whose engine exists. The others can be seen but not hired yet. */
+export const RUNNABLE_PROVIDERS: readonly Provider[] = ['claude'];
+export const DEFAULT_PROVIDER_ORDER: readonly Provider[] = ['claude', 'chatgpt', 'gemini'];
+
+export const isProvider = (v: unknown): v is Provider => (PROVIDERS as readonly unknown[]).includes(v);
+export const isModelOf = (provider: Provider, model: string): boolean => PROVIDER_MODELS[provider].includes(model);
+/** A fallback order: every provider exactly once. */
+export function isProviderOrder(v: unknown): v is Provider[] {
+  return Array.isArray(v) && v.length === PROVIDERS.length && PROVIDERS.every((p) => v.includes(p));
+}
 export const CHEAP_TEST_MODEL: Model = 'claude-haiku-5-5';
 export const DEFAULT_BUDGET_USD = 5;
 /** The allowed range for any budget in USD (a task's, the default, or the extra one to continue with). */
