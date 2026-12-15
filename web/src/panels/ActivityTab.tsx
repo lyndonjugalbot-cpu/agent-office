@@ -1,4 +1,4 @@
-import { ACTIVITY_PAGE, BUDGET_MAX_USD, BUDGET_MIN_USD, PROVIDER_LABELS, type Approval, type Task, type TaskEvent } from '@agent-office/shared';
+import { ACTIVE_STATUSES, ACTIVITY_PAGE, BUDGET_MAX_USD, BUDGET_MIN_USD, PROVIDER_LABELS, type Approval, type Task, type TaskEvent } from '@agent-office/shared';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
@@ -129,7 +129,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
       <div className="flex flex-wrap items-center gap-2">
         <span data-testid="task-status" className="rounded-full border border-line bg-surface px-2 py-0.5 font-medium">{statusText(task.status, limitedUntil, new Date())}</span>
         <span data-testid="task-size" className="text-xs text-muted">{sizeText(task.costUsd, task.budgetUsd, provider)}</span>
-        {provider !== own && (
+        {provider !== own && ACTIVE_STATUSES.includes(task.status) && (
           <span data-testid="task-running-on" className="rounded-full border border-warn px-2 py-0.5 text-xs text-warn">Running on {PROVIDER_LABELS[provider]}</span>
         )}
         <span className="flex-1" />
