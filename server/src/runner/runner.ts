@@ -195,6 +195,7 @@ export class Runner {
       });
       const permissions = createPermissionHandlers({ ctx, approvals: d.approvals, taskId: task.id, findings: d.findings });
       const stream = this.engineFor(provider).run({
+        taskId: task.id,
         prompt: r.prompt,
         cwd: project.folderPath,
         systemPromptAppend: buildPersonaBlock(agent, r.departmentLabel),

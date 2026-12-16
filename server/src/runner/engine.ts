@@ -7,6 +7,8 @@ export interface EnginePermissions {
 }
 
 export interface EngineRunParams {
+  /** Stable across provider handoffs. Direct engine calls may have no scheduler task. */
+  taskId?: number;
   prompt: string;
   cwd: string;
   systemPromptAppend: string;
