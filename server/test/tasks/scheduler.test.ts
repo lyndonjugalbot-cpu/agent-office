@@ -1075,6 +1075,42 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
     });
     const lastProviderEvent = (id: number) => store.events.list(id).filter((e) => e.kind === 'provider').at(-1)?.summary;
 
+    it('recovers a handoff after sign-in checks without double charging or starting during startup', async () => {
+      wireBoth([], [COST(0)]);
+      plan.limit(new Date(E * 1000));
+      const t = row({ status: 'waiting_for_plan', costUsd: 0.75, finishedAt: null, nextPrompt: null });
+      store.events.append(t.id, 'said', 'Page edited');
+      gptSignedIn = false;
+      sched.recoverOnStartup();
+      sched.recoverOnStartup();
+      expect(store.events.list(t.id).filter((e) => e.kind === 'waiting')).toHaveLength(1);
+      expect(store.events.list(t.id).at(-1)!.summary).toContain('Waiting for your Claude plan');
+      sched.kick();
+      expect(status(t.id)).toBe('waiting_for_plan');
+      expect(gptEngine.calls).toHaveLength(0);
+      gptSignedIn = true;
+      sched.kick();
+      sched.kick();
+      await until(() => status(t.id) === 'done');
+      expect(gptEngine.calls).toHaveLength(1);
+      expect(gptEngine.calls[0]!.prompt).toContain('Agent: Page edited');
+      expect(store.tasks.get(t.id)!.costUsd).toBe(0.75);
+      expect(lastProviderEvent(t.id)).toBe('Continued on ChatGPT (Claude reached its limit)');
+    });
+
+    it('resumes the original session if the limit expired before recovery', async () => {
+      wireBoth([COST(0)], []);
+      plan.limit(new Date(E * 1000));
+      nowDate = new Date(E * 1000 + RESET_GRACE_MS);
+      const t = row({ status: 'waiting_for_plan', finishedAt: null, nextPrompt: null });
+      sched.recoverOnStartup();
+      expect(claudeEngine.calls).toHaveLength(0);
+      sched.kick();
+      await until(() => status(t.id) === 'done');
+      expect(claudeEngine.calls[0]).toMatchObject({ resumeSessionId: 's1', prompt: RESUME_PROMPT });
+      expect(store.events.list(t.id).some((e) => e.kind === 'waiting' || e.kind === 'provider')).toBe(false);
+    });
+
     it('a Claude limit moves the task to ChatGPT, from a handoff, and finishes there', async () => {
       wireBoth([[{ say: 'I edited the page' }, ...LIMIT_THEN()]], [COST(0)]);
       const a = sched.create(body(0));
