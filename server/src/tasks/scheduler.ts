@@ -305,6 +305,9 @@ export class TaskScheduler {
       const row = store.tasks.get(taskId);
       if (!row || this.active.has(taskId) || !(['queued', 'waiting_for_plan'] as TaskStatus[]).includes(row.status)) return;
       const own = this.ownProvider(row);
+      // Sign-in, limits or the agent's provider may have changed during the git read.
+      // Keep the fallback session intact so the next pump can still run the queued step.
+      if (why === 'back' && (to !== own || !this.available(to))) return;
       const prompt = buildHandoff({
         instructions: row.instructions, brief: project.brief ?? '', events: store.events.list(taskId), changes, from, to, why,
       });

@@ -1130,6 +1130,22 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       expect(sched.view(a.id).runningOn).toBeNull();
     });
 
+    it('keeps the fallback session if Claude signs out while preparing the return handoff', async () => {
+      wireBoth([], [COST(0)]);
+      const t = row({
+        status: 'queued', runProvider: 'chatgpt', sessionId: 'th_1', sessionProvider: 'chatgpt',
+        nextPrompt: 'Check the page', finishedAt: null,
+      });
+      sched.kick();
+      // The return started synchronously, but reading the project changes yields to the event loop.
+      signedIn = false;
+      await until(() => status(t.id) === 'done' || lastProviderEvent(t.id) !== undefined);
+      expect(lastProviderEvent(t.id)).toBeUndefined();
+      expect(claudeEngine.calls).toHaveLength(0);
+      expect(gptEngine.calls[0]).toMatchObject({ resumeSessionId: 'th_1', prompt: 'Check the page' });
+      expect(status(t.id)).toBe('done');
+    });
+
     it('a fallback run that is working is never interrupted to go back', async () => {
       wireBoth([LIMIT_THEN()], [HOLD]);
       const a = sched.create(body(0));
