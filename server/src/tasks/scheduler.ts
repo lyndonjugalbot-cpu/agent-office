@@ -89,13 +89,13 @@ export class TaskScheduler {
   }
 
   /**
-   * The prompt for a task: continues its session when it has one its agent's provider can resume, otherwise starts
-   * over with the first prompt (and the reply after it, if there is one).
+   * Continue a resumable session, use a stopped handoff that has not run yet, or start from the brief.
+   * An owner reply follows the saved context when there is no session.
    */
   private promptFor(row: TaskRow, text?: string): string {
     if (row.sessionId && !this.sessionElsewhere(row)) return text ?? RESUME_PROMPT;
-    const brief = this.d.store.projects.get(row.projectId)?.brief ?? '';
-    const first = buildFirstPrompt(brief, row.instructions);
+    const pending = row.status === 'stopped' && row.sessionId === null ? row.nextPrompt : null;
+    const first = pending ?? buildFirstPrompt(this.d.store.projects.get(row.projectId)?.brief ?? '', row.instructions);
     return text === undefined ? first : `${first}\n\n${text}`;
   }
 
@@ -175,7 +175,11 @@ export class TaskScheduler {
     const row = this.get(taskId);
     // A task waiting for the plan has no run: like a queued one, it just never starts.
     if (row.status === 'queued' || row.status === 'waiting_for_plan') {
-      this.d.store.tasks.update(taskId, { status: 'stopped', nextPrompt: null, finishedAt: this.now().toISOString() });
+      // Both directions of a handoff clear the session. Replies can follow the provider event before dispatch.
+      const pendingHandoff = row.status === 'queued' && row.sessionId === null && row.nextPrompt !== null
+        && this.d.store.events.list(taskId).findLast((e) => e.kind !== 'replied')?.kind === 'provider';
+      const nextPrompt = pendingHandoff ? row.nextPrompt : null;
+      this.d.store.tasks.update(taskId, { status: 'stopped', nextPrompt, finishedAt: this.now().toISOString() });
       this.changed(taskId);
     } else if (this.active.has(taskId)) {
       if (!this.interrupts.has(taskId)) this.ownerStops.add(taskId);
