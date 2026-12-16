@@ -930,9 +930,11 @@ test.describe('the office look', () => {
     await expect.poll(async () => (await look(page)).settled.cars).toBe('loaded');
     await expect.poll(async () => (await street(page)).cars).toBeGreaterThanOrEqual(1);
     // The building overview, every pass of one frame, within spec §7's budgets of 600 draw calls and 2.5 M triangles.
-    // 0.45 M or more shows the trees are drawn, not all culled (the island keeps 21 of the street's old 100 trees).
-    let info = { calls: 0, triangles: 0 };
-    await expect.poll(async () => (info = await renderInfo(page)).triangles).toBeGreaterThanOrEqual(450_000);
+    // Check a real leaf draw in the same frame as the budgets. Distant crowns use fewer triangles.
+    let info = await renderInfo(page);
+    await expect.poll(async () => (info = await renderInfo(page)).leavesDrawn).toBe(true);
+    expect(info.calls).toBeGreaterThan(0);
+    expect(info.triangles).toBeGreaterThan(0);
     expect(info.calls).toBeLessThanOrEqual(600);
     expect(info.triangles).toBeLessThanOrEqual(2_500_000);
   });

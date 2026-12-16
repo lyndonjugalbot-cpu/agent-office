@@ -139,13 +139,15 @@ export async function look(page: Page): Promise<LookReading> {
   return reading!;
 }
 
+interface FrameReading { calls: number; triangles: number; leavesDrawn: boolean }
+
 /** What the last whole frame drew (every pass, shadows included), from the dev hook; null until the hook exists. */
-export async function renderInfo(page: Page): Promise<{ calls: number; triangles: number }> {
-  let reading: { calls: number; triangles: number } | null = null;
+export async function renderInfo(page: Page): Promise<FrameReading> {
+  let reading: FrameReading | null = null;
   await expect
     .poll(async () => {
       reading = await page.evaluate(
-        () => (window as unknown as { __agentOfficeRenderInfo?: () => { calls: number; triangles: number } }).__agentOfficeRenderInfo?.() ?? null,
+        () => (window as unknown as { __agentOfficeRenderInfo?: () => FrameReading }).__agentOfficeRenderInfo?.() ?? null,
       );
       return reading;
     }, { message: 'the render info hook exists' })
