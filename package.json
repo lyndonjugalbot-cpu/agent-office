@@ -16,7 +16,7 @@
     "desktop:build": "pnpm --filter @agent-office/web build && pnpm --filter @agent-office/desktop build",
     "desktop:dev": "pnpm desktop:build && pnpm --filter @agent-office/desktop start",
     "desktop:pack:dir": "pnpm desktop:build && pnpm --filter @agent-office/desktop pack:dir",
-    "desktop:pack": "pnpm desktop:build && pnpm --filter @agent-office/desktop pack",
+    "desktop:pack": "pnpm desktop:build && pnpm --filter @agent-office/desktop run pack",
     "art": "bash art/blender/build.sh"
   },
   "engines": {
