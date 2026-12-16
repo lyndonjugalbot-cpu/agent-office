@@ -101,7 +101,7 @@ export class TaskScheduler {
 
   /** Starts waiting and queued tasks. Call when concurrency rises or the Claude sign-in turns up. */
   kick(): void {
-    this.pump();
+    this.pump(true);
   }
 
   view(taskId: number): Task {
@@ -216,6 +216,14 @@ export class TaskScheduler {
     for (const t of store.tasks.list({ statuses: ACTIVE_STATUSES })) {
       store.tasks.update(t.id, { status: 'interrupted', finishedAt: this.now().toISOString() });
       this.changed(t.id);
+    }
+    // A limit handoff has already booked its cost but has no next prompt until the git read completes.
+    // Leave that marker intact until provider checks run after listen, even across another restart.
+    for (const t of store.tasks.list({ statuses: ['waiting_for_plan'] })) {
+      if (t.nextPrompt !== null) continue;
+      const from = this.providerOf(t);
+      if (!this.planLimited(from) || store.events.list(t.id, { limit: 1 })[0]?.kind === 'waiting') continue;
+      this.recordWait(t.id, this.d.plan.limitedUntil(from)!, from);
     }
     this.d.approvals.cancelAllPending();
   }
@@ -339,7 +347,7 @@ export class TaskScheduler {
    * work starts only while it is signed in and before none of its limits (spec §6.2, §5): one provider's limit or
    * sign-in never holds another's work (Review Focus 2). Synchronous, so a task is marked active before another pump.
    */
-  private pump(): void {
+  private pump(retryHandoffs = false): void {
     const { store } = this.d;
     if (this.halted) return;
     const limited = PROVIDERS.filter((p) => this.planLimited(p));
@@ -347,7 +355,17 @@ export class TaskScheduler {
     // A task that fell back goes back to its agent's provider for its next step once that is available (spec §6).
     // Only tasks waiting to start: a working run is never interrupted.
     for (const t of store.tasks.list({ statuses: ['queued', 'waiting_for_plan'] })) {
-      if (t.runProvider === null || this.active.has(t.id) || this.switching.has(t.id)) continue;
+      if (this.active.has(t.id) || this.switching.has(t.id)) continue;
+      // Only retry on an external kick. The pump in switchProvider's finally must not spin on a failed read.
+      if (retryHandoffs && t.status === 'waiting_for_plan' && t.nextPrompt === null) {
+        const from = this.providerOf(t);
+        const to = limited.includes(from) ? this.nextProvider(from) : null;
+        if (to) {
+          void this.switchProvider(t.id, from, to, 'limit');
+          continue;
+        }
+      }
+      if (t.runProvider === null) continue;
       const own = this.ownProvider(t);
       if (own !== t.runProvider && this.available(own)) void this.switchProvider(t.id, asProvider(t.runProvider), own, 'back');
     }
@@ -406,14 +424,19 @@ export class TaskScheduler {
 
   /** The run reached the plan's limit: the task waits, keeping its session, to resume by itself at `until` (spec §6.2). */
   private wait(row: TaskRow, costUsd: number, until: Date, provider: Provider): void {
-    const { store, events } = this.d;
+    const { store } = this.d;
     store.tasks.update(row.id, {
       status: 'waiting_for_plan', costUsd: row.costUsd + costUsd, error: null, nextPrompt: this.promptFor(row), finishedAt: null,
     });
     this.changed(row.id);
+    this.recordWait(row.id, until, provider);
+  }
+
+  private recordWait(taskId: number, until: Date, provider: Provider): void {
+    const { store, events } = this.d;
     // P9: written after the limit is set, so it names the reset actually in force.
     const summary = `Waiting for your ${PROVIDER_LABELS[provider]} plan · resets ${formatResetTime(until, this.now())}`;
-    const event = store.events.append(row.id, 'waiting', summary, { resetsAt: until.toISOString() }, this.now().toISOString());
+    const event = store.events.append(taskId, 'waiting', summary, { resetsAt: until.toISOString() }, this.now().toISOString());
     events.emit({ type: 'task.event', event });
   }
 
