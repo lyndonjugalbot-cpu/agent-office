@@ -1088,6 +1088,24 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       expect(store.agents.get(agents[0]!)!.provider).toBe('claude'); // the agent's own provider never changes
     });
 
+    it('resumes a stopped, queued fallback with the original handoff exactly once', async () => {
+      wireBoth([[{ say: 'I edited the page' }, ...LIMIT_THEN()]], [COST(0)]);
+      const a = sched.create(body(0));
+      concurrency = 0; // Hold the next run in the queue after the first provider reaches its limit.
+      await until(() => status(a.id) === 'queued' && sched.view(a.id).runningOn === 'chatgpt');
+      const handoff = store.tasks.get(a.id)!.nextPrompt;
+      expect(handoff).toContain('Agent: I edited the page');
+      expect(sched.stop(a.id).status).toBe('stopped');
+      expect(gptEngine.calls).toHaveLength(0);
+
+      concurrency = 1;
+      sched.resume(a.id);
+      await until(() => status(a.id) === 'done');
+      expect(gptEngine.calls).toHaveLength(1);
+      expect(gptEngine.calls[0]!.prompt).toBe(handoff);
+      expect(store.tasks.get(a.id)!.nextPrompt).toBeNull();
+    });
+
     it('with ChatGPT signed out it waits for Claude', async () => {
       gptSignedIn = false;
       wireBoth([LIMIT_THEN()], []);

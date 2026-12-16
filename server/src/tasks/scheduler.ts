@@ -160,7 +160,8 @@ export class TaskScheduler {
     const budgetUsd = row.budgetUsd + (extraBudgetUsd ?? 0);
     // Only Claude's tasks have a dollar cap; another provider's continue with a fresh step cap (spec §5).
     if (this.providerOf(row) === 'claude' && !hasBudgetLeft(budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
-    return this.requeue(row, this.promptFor(row), extraBudgetUsd ? { budgetUsd } : {});
+    const pending = row.status === 'stopped' ? row.nextPrompt : null;
+    return this.requeue(row, pending ?? this.promptFor(row), extraBudgetUsd ? { budgetUsd } : {});
   }
 
   private requeue(row: TaskRow, nextPrompt: string, patch: Partial<TaskRow>): Task {
@@ -175,7 +176,9 @@ export class TaskScheduler {
     const row = this.get(taskId);
     // A task waiting for the plan has no run: like a queued one, it just never starts.
     if (row.status === 'queued' || row.status === 'waiting_for_plan') {
-      this.d.store.tasks.update(taskId, { status: 'stopped', nextPrompt: null, finishedAt: this.now().toISOString() });
+      // A queued fallback has no session until its first run. Keep the handoff until that run consumes it.
+      const nextPrompt = row.status === 'queued' && row.runProvider !== null && row.sessionId === null ? row.nextPrompt : null;
+      this.d.store.tasks.update(taskId, { status: 'stopped', nextPrompt, finishedAt: this.now().toISOString() });
       this.changed(taskId);
     } else if (this.active.has(taskId)) {
       if (!this.interrupts.has(taskId)) this.ownerStops.add(taskId);
