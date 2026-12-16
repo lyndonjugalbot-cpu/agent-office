@@ -146,11 +146,7 @@ export class TaskScheduler {
     this.activeAgent(row.agentId);
     if (!REPLYABLE_STATUSES.includes(row.status)) throw new ConflictError('Task is still running');
     if (!hasBudgetLeft(row.budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
-    const task = this.requeue(row, this.promptFor(row, text), {});
-    // Kept in the history, so a handoff to another provider carries the owner's words (spec §6).
-    const event = this.d.store.events.append(row.id, 'replied', text, undefined, this.now().toISOString());
-    this.d.events.emit({ type: 'task.event', event });
-    return task;
+    return this.requeue(row, this.promptFor(row, text), {}, text);
   }
 
   resume(taskId: number, extraBudgetUsd?: number): Task {
@@ -163,8 +159,13 @@ export class TaskScheduler {
     return this.requeue(row, this.promptFor(row), extraBudgetUsd ? { budgetUsd } : {});
   }
 
-  private requeue(row: TaskRow, nextPrompt: string, patch: Partial<TaskRow>): Task {
+  private requeue(row: TaskRow, nextPrompt: string, patch: Partial<TaskRow>, reply?: string): Task {
     this.d.store.tasks.update(row.id, { ...patch, status: 'queued', nextPrompt, error: null, finishedAt: null });
+    // Record the owner's words before clients see the queue change or a handoff reads the history.
+    if (reply !== undefined) {
+      const event = this.d.store.events.append(row.id, 'replied', reply, undefined, this.now().toISOString());
+      this.d.events.emit({ type: 'task.event', event });
+    }
     this.changed(row.id);
     this.pump();
     return this.view(row.id);

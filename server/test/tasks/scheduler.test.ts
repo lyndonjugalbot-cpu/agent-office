@@ -234,6 +234,13 @@ describe('TaskScheduler', () => {
     expect(store.events.list(done.id).find((e) => e.kind === 'replied')).toMatchObject({ summary: 'make it blue' });
   });
 
+  it('broadcasts the reply before the queue and run updates it triggers', () => {
+    const done = row();
+    sched.reply(done.id, 'Check the edits');
+    const timeline = emitted.map((e) => e.type === 'task.event' ? e.event.kind : e.type);
+    expect(timeline.slice(0, 2)).toEqual(['replied', 'task.updated']);
+  });
+
   it('reply queues while agent busy', () => {
     sched.create(body());
     const done = row();
