@@ -1089,7 +1089,7 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
     });
 
     it('resumes a stopped, queued fallback with the original handoff exactly once', async () => {
-      wireBoth([[{ say: 'I edited the page' }, ...LIMIT_THEN()]], [COST(0)]);
+      wireBoth([[{ say: 'I edited the page' }, ...LIMIT_THEN()]], [HOLD, COST(0)]);
       const a = sched.create(body(0));
       concurrency = 0; // Hold the next run in the queue after the first provider reaches its limit.
       await until(() => status(a.id) === 'queued' && sched.view(a.id).runningOn === 'chatgpt');
@@ -1100,10 +1100,49 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
 
       concurrency = 1;
       sched.resume(a.id);
-      await until(() => status(a.id) === 'done');
-      expect(gptEngine.calls).toHaveLength(1);
+      await until(() => store.tasks.get(a.id)!.sessionId !== null);
       expect(gptEngine.calls[0]!.prompt).toBe(handoff);
       expect(store.tasks.get(a.id)!.nextPrompt).toBeNull();
+      const session = store.tasks.get(a.id)!.sessionId;
+      sched.stop(a.id);
+      await until(() => status(a.id) === 'stopped');
+      sched.resume(a.id);
+      await until(() => status(a.id) === 'done');
+      expect(gptEngine.calls).toHaveLength(2);
+      expect(gptEngine.calls[1]).toMatchObject({ prompt: RESUME_PROMPT, resumeSessionId: session });
+    });
+
+    it('preserves a queued return handoff when stopped before the primary provider starts', async () => {
+      wireBoth([COST(0)], []);
+      concurrency = 0;
+      const t = row({ status: 'queued', runProvider: 'chatgpt', sessionId: 'th_1', sessionProvider: 'chatgpt', finishedAt: null });
+      store.events.append(t.id, 'said', 'The tests are ready');
+      sched.kick();
+      await until(() => lastProviderEvent(t.id) === 'Back on Claude');
+      const handoff = store.tasks.get(t.id)!.nextPrompt;
+      expect(handoff).toContain('Agent: The tests are ready');
+      expect(sched.view(t.id).runningOn).toBeNull();
+      sched.stop(t.id);
+      concurrency = 1;
+      sched.resume(t.id);
+      await until(() => status(t.id) === 'done');
+      expect(claudeEngine.calls[0]!.prompt).toBe(handoff);
+    });
+
+    it('keeps the queued fallback handoff and owner reply across another stop', async () => {
+      wireBoth([[{ say: 'I edited the page' }, ...LIMIT_THEN()]], [COST(0)]);
+      const a = sched.create(body(0));
+      concurrency = 0;
+      await until(() => status(a.id) === 'queued' && sched.view(a.id).runningOn === 'chatgpt');
+      const handoff = store.tasks.get(a.id)!.nextPrompt;
+      expect(handoff).toContain('Agent: I edited the page');
+      sched.stop(a.id);
+      sched.reply(a.id, 'Check the links');
+      sched.stop(a.id);
+      concurrency = 1;
+      sched.resume(a.id);
+      await until(() => status(a.id) === 'done');
+      expect(gptEngine.calls[0]!.prompt).toBe(`${handoff}\n\nCheck the links`);
     });
 
     it('with ChatGPT signed out it waits for Claude', async () => {
