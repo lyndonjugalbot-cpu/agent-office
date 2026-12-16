@@ -26,7 +26,7 @@ describe('pieces built above the floor keep their height (review I-2)', () => {
 
 /** Close enough not to see: the trading desk's raised tier puts it 0.03 off. */
 describe('desk models are centred on their footprint (review I-1)', () => {
-  for (const name of ['desk', 'trading-desk', 'battle-desk', 'clinic-desk', 'lab-bench']) {
+  for (const name of ['desk', 'reading-desk', 'bench-desk', 'trading-desk', 'battle-desk', 'clinic-desk', 'lab-bench', 'console-desk']) {
     it(`${name} draws on its spot`, () => {
       const b = boundsOf(readGlb(join(LOOK, `interior-${name}.glb`)));
       expect(Math.abs((b.min[0] + b.max[0]) / 2)).toBeLessThan(0.05);
