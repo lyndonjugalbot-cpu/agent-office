@@ -38,10 +38,22 @@ test('a ChatGPT agent works in its sandbox: no approval, a sandboxed tag, no cos
 // Last in this file: the ChatGPT limit it sets holds ChatGPT work for a minute after its reset.
 test('a ChatGPT limit moves the task to Claude, which finishes it', async ({ page }) => {
   await setup(page);
-  const gpt = await giveTask(page, await hire(page, SLUG, 'chatgpt'), 'Limited E2E-LIMIT');
+  const other = await giveTask(page, await hire(page, SLUG, 'claude'), 'Independent E2E-WAIT');
+  await expect.poll(async () => (await view(page, other)).task.status).toBe('working');
+
+  const agentId = await hire(page, SLUG, 'chatgpt');
+  const gpt = await giveTask(page, agentId, 'Limited E2E-LIMIT');
   await expect.poll(async () => (await view(page, gpt)).task.status).toBe('done');
   const v = await view(page, gpt);
   expect(v.events.map((e) => e.summary)).toContain('Continued on Claude (ChatGPT reached its limit)');
   expect(v.events.map((e) => e.summary)).toContain('Back after the reset');
   expect(v.task.runningOn).toBe('claude');
+  expect((await view(page, other)).task.status).toBe('working');
+
+  await enterFloorOf(page, agentId);
+  await page.getByTestId(`team-row-${agentId}`).click();
+  const panel = page.getByTestId('agent-panel');
+  await panel.getByTestId('tab-activity').click();
+  await expect(panel.getByTestId('task-status')).toHaveText('Done');
+  await expect(panel.getByTestId('task-running-on')).toHaveCount(0);
 });
