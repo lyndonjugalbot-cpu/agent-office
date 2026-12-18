@@ -10,17 +10,15 @@ import {
   AdditiveBlending, BoxGeometry, CanvasTexture, Color, Object3D, PlaneGeometry, SRGBColorSpace,
   type BufferGeometry, type Group, type InstancedMesh, type Material, type Mesh, type Texture,
 } from 'three';
+import type { InteriorName } from '../art';
 import { WALL_HIGH } from '../iso';
-import {
-  deskTop, DESK_SPAN, FURNITURE_SIZE, LiftDoor, ProjectBoard, usePrepared, useOfficeModels, WaterCooler, WINDOW_SCALE,
-  type Prepared,
-} from '../models';
+import { kitLift, LiftDoor, usePrepared, useInteriorModels, type Model, type Prepared } from '../models';
 import { FLOOR_D, FLOOR_W } from '../tiles';
 import type { Staging } from '../transition';
-import type { FloorParts, Lintel as LintelPiece, Placed } from './parts';
+import { Kind } from './Kind';
+import { isDeskModel, lightModel, type FloorParts, type Lintel as LintelPiece, type Placed, type PlacedPiece, type PlacedWall } from './parts';
 
 export const WALL_COLOUR = '#ece8e1';
-const COUNTER_COLOUR = '#f3f4f6';
 
 export interface Box { x: number; z: number; w: number; d: number; h: number; color: string }
 
@@ -75,24 +73,6 @@ export function Single({ model, at, lift = 0 }: { model: Prepared; at: Placed; l
   );
 }
 
-/** The furniture models, prepared once, and the desk top's height. */
-export function useFurnitureKit() {
-  const models = useOfficeModels();
-  const f = models.furniture;
-  return {
-    desk: usePrepared(f.desk, FURNITURE_SIZE, DESK_SPAN),
-    screen: usePrepared(f.screen, FURNITURE_SIZE),
-    keyboard: usePrepared(f.keyboard, FURNITURE_SIZE),
-    chair: usePrepared(f.chair, FURNITURE_SIZE),
-    sofa: usePrepared(f.sofa, FURNITURE_SIZE),
-    plant: usePrepared(f.plantA, FURNITURE_SIZE),
-    coffee: usePrepared(f.coffee, FURNITURE_SIZE),
-    hiringDesk: usePrepared(f.hiringDesk, FURNITURE_SIZE),
-    windowWall: usePrepared(f.windowWall, WINDOW_SCALE),
-    top: deskTop(models),
-  };
-}
-
 /** A floor quad and a wall box, both unit-sized; the wall stands on y = 0. Disposed on unmount. */
 export function useTileGeometries(): { floor: PlaneGeometry; wall: BoxGeometry } {
   const floor = useMemo(() => new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), []);
@@ -101,31 +81,12 @@ export function useTileGeometries(): { floor: PlaneGeometry; wall: BoxGeometry }
   return { floor, wall };
 }
 
-/** Window panels stand on the back wall's south face: their back flush with it, not half inside it. */
-export const onWallFace = (windows: readonly Placed[], panel: Prepared): Placed[] =>
-  windows.map((w) => ({ ...w, y: w.y + panel.size.z / 2 + 0.002 }));
-
-/** The coffee machine is a countertop model, so it stands on a small counter of desk height. */
-export function Coffee({ model, at, top }: { model: Prepared; at: Placed; top: number }): JSX.Element {
-  return (
-    <>
-      <group position={[at.x, 0, at.y]} rotation={[0, at.yaw, 0]}>
-        <mesh position={[0, top / 2, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.6, top, 0.5]} />
-          <meshStandardMaterial color={COUNTER_COLOUR} />
-        </mesh>
-      </group>
-      <Single model={model} at={at} lift={top} />
-    </>
-  );
-}
-
 /** The wall piece closing the gap between the lift door's frame and the top of the back wall. */
-function Lintel({ rect, bottom, top }: LintelPiece): JSX.Element {
+function Lintel({ rect, bottom, top, colour }: LintelPiece & { colour: string }): JSX.Element {
   return (
     <mesh position={[rect.x + rect.w / 2, (bottom + top) / 2, rect.y + rect.h / 2]} castShadow receiveShadow>
       <boxGeometry args={[rect.w, top - bottom, rect.h]} />
-      <meshStandardMaterial color={WALL_COLOUR} />
+      <meshStandardMaterial color={colour} />
     </mesh>
   );
 }
@@ -236,6 +197,107 @@ function LightPools({ at }: { at: readonly Placed[] }): JSX.Element | null {
   );
 }
 
+/** Items that share a model and tints, drawn together. */
+function groupBy<T extends { name: InteriorName; tints: Record<string, string> }>(items: readonly T[], extra = (_: T) => ''): Array<T[]> {
+  const out = new Map<string, T[]>();
+  for (const it of items) {
+    const k = `${it.name}|${JSON.stringify(it.tints)}|${extra(it)}`;
+    const list = out.get(k);
+    if (list) list.push(it); else out.set(k, [it]);
+  }
+  return [...out.values()];
+}
+
+/** One kit model in its tints at every placed point. */
+function KitGroup({ model, at, tints, lift = 0 }: {
+  model: Model; at: readonly Placed[]; tints: Record<string, string>; lift?: number;
+}): JSX.Element | null {
+  const prepared = usePrepared(model, 1, undefined, tints);
+  return <Repeated model={prepared} at={at} lift={lift} />;
+}
+
+/** A rug, or a stretched piece (a glass wall), stretched to its footprint at the height it was built at. */
+function Stretched({ model, rug }: { model: Model; rug: PlacedPiece }): JSX.Element {
+  const prepared = usePrepared(model, 1, undefined, rug.tints);
+  const sx = rug.size ? rug.size.w / prepared.size.x : 1, sz = rug.size ? rug.size.d / prepared.size.z : 1;
+  return (
+    <group position={[rug.x, kitLift(model), rug.y]} rotation={[0, rug.yaw, 0]} scale={[sx, 1, sz]}>
+      {prepared.meshes.map((m) => <primitive key={m.uuid} object={m} />)}
+    </group>
+  );
+}
+
+/** Wall pieces of one model and width, their backs on the wall's inner face. */
+function WallGroup({ model, at }: { model: Model; at: readonly PlacedWall[] }): JSX.Element {
+  const first = at[0];
+  const prepared = usePrepared(model, 1, first.along, first.tints);
+  const depth = prepared.size.z / 2 + 0.01;
+  // A mesh has one parent, so each placement gets its own (geometry-sharing) copies.
+  const copies = useMemo(() => at.map(() => prepared.meshes.map((m) => m.clone())), [at, prepared]);
+  return (
+    <>
+      {at.map((w, i) => (
+        <group key={i} position={[w.x, w.bottom, w.y]} rotation={[0, w.yaw, 0]}>
+          <group position={[0, 0, depth]}>
+            {copies[i].map((m) => <primitive key={m.uuid} object={m} />)}
+          </group>
+        </group>
+      ))}
+    </>
+  );
+}
+
+/** The pendants, lamps and chandelier, each at the height it was built at. */
+function LightModels({ kit, lights }: { kit: Record<InteriorName, Model>; lights: FloorParts['lights'] }): JSX.Element {
+  const byName = new Map<InteriorName, Placed[]>();
+  for (const l of lights) {
+    const n = lightModel(l);
+    byName.set(n, [...(byName.get(n) ?? []), { x: l.x, y: l.y, yaw: 0 }]);
+  }
+  return (
+    <>
+      {[...byName].map(([n, at]) => (
+        <KitGroup key={n} model={kit[n]} at={at} tints={{}} lift={kitLift(kit[n])} />
+      ))}
+    </>
+  );
+}
+
+/** The kit pieces of a floor: rugs, furniture, wall pieces and lights. Suspends while the kit loads. */
+function Furniture({ parts }: { parts: FloorParts }): JSX.Element {
+  const kit = useInteriorModels();
+  const pieces = useMemo(() => groupBy(parts.pieces.filter((p) => p.size === null)), [parts.pieces]);
+  const stretched = useMemo(() => parts.pieces.filter((p) => p.size !== null), [parts.pieces]);
+  const wallPieces = useMemo(() => groupBy(parts.wallPieces, (w) => String(w.along)), [parts.wallPieces]);
+  return (
+    <>
+      {wallPieces.map((g) => <WallGroup key={`${g[0].name}|${g[0].along}|${g[0].side}${g.length}`} model={kit[g[0].name]} at={g} />)}
+      {parts.rugs.map((r, i) => <Stretched key={i} model={kit[r.name]} rug={r} />)}
+      {stretched.map((p, i) => <Stretched key={`s${i}`} model={kit[p.name]} rug={p} />)}
+      {pieces.map((g) => (
+        <KitGroup key={`${g[0].name}|${JSON.stringify(g[0].tints)}`} model={kit[g[0].name]} at={g} tints={g[0].tints} lift={kitLift(kit[g[0].name])} />
+      ))}
+      <LightModels kit={kit} lights={parts.lights} />
+    </>
+  );
+}
+
+const PLAIN_DESK = '#b9a58c';
+/** While the kit loads, and for good if it fails: a plain box for each desk, so the office still reads. */
+function PlainDesks({ parts }: { parts: FloorParts }): JSX.Element {
+  const desks = parts.pieces.filter((p) => isDeskModel(p.name));
+  return (
+    <>
+      {desks.map((d, i) => (
+        <mesh key={i} position={[d.x, 0.375, d.y]} rotation={[0, d.yaw, 0]} castShadow receiveShadow>
+          <boxGeometry args={[1.9, 0.75, 0.9]} />
+          <meshStandardMaterial color={PLAIN_DESK} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
 export interface FloorProps {
   parts: FloorParts;
   stagingRef: { current: Staging };
@@ -244,17 +306,16 @@ export interface FloorProps {
 }
 
 export const Floor = memo(function Floor({ parts, stagingRef, children }: FloorProps): JSX.Element {
-  const kit = useFurnitureKit();
   const geometry = useTileGeometries();
 
-  const floors = useMemo(() => parts.floors.map((t): Box => ({ x: t.x + 0.5, z: t.y + 0.5, w: 1, d: 1, h: 1, color: t.color })), [parts.floors]);
+  const floors = useMemo(() => parts.floors.map((t): Box => ({ x: t.x + t.w / 2, z: t.y + t.h / 2, w: t.w, d: t.h, h: 1, color: t.color })), [parts.floors]);
   const [far, near] = useMemo(() => {
     const box = ({ rect }: FloorParts['walls'][number], h: number): Box =>
-      ({ x: rect.x + rect.w / 2, z: rect.y + rect.h / 2, w: rect.w, d: rect.h, h, color: WALL_COLOUR });
+      ({ x: rect.x + rect.w / 2, z: rect.y + rect.h / 2, w: rect.w, d: rect.h, h, color: parts.wallColour });
     // Near walls are 1 high in a group scaled to the staged height each frame.
     return [parts.walls.filter((b) => !b.near).map((b) => box(b, WALL_HIGH)), parts.walls.filter((b) => b.near).map((b) => box(b, 1))];
-  }, [parts.walls]);
-  const windows = useMemo(() => onWallFace(parts.windows, kit.windowWall), [parts.windows, kit.windowWall]);
+  }, [parts.walls, parts.wallColour]);
+  const pools = useMemo(() => parts.lights.map((l): Placed => ({ x: l.x, y: l.y, yaw: 0 })), [parts.lights]);
 
   const root = useRef<Group>(null);
   const nearWalls = useRef<Group>(null);
@@ -283,22 +344,14 @@ export const Floor = memo(function Floor({ parts, stagingRef, children }: FloorP
       <group ref={nearWalls}>
         <Tiles items={near} geometry={geometry.wall} />
       </group>
-      <Repeated model={kit.windowWall} at={windows} />
       {parts.lift && <LiftDoor {...parts.lift} />}
-      {parts.liftLintel && <Lintel {...parts.liftLintel} />}
+      {parts.liftLintel && <Lintel {...parts.liftLintel} colour={parts.wallColour} />}
       <group ref={contents}>
         <EdgeGlow accent={parts.accent} />
-        <LightPools at={parts.pools} />
-        <Repeated model={kit.desk} at={parts.desks} />
-        <Repeated model={kit.screen} at={parts.screens} lift={kit.top} />
-        <Repeated model={kit.keyboard} at={parts.keyboards} lift={kit.top} />
-        <Repeated model={kit.chair} at={parts.chairs} />
-        <Repeated model={kit.sofa} at={parts.sofas} />
-        <Repeated model={kit.plant} at={parts.plants} />
-        {parts.hiringDesk && <Single model={kit.hiringDesk} at={parts.hiringDesk} />}
-        <Coffee model={kit.coffee} at={parts.coffee} top={kit.top} />
-        <WaterCooler {...parts.water} />
-        {parts.board && <ProjectBoard {...parts.board} />}
+        <LightPools at={pools} />
+        <Kind name="furniture" warning="The office furniture failed to load; plain desks stand in:" fallback={<PlainDesks parts={parts} />}>
+          <Furniture parts={parts} />
+        </Kind>
         {children}
       </group>
     </group>

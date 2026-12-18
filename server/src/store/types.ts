@@ -1,10 +1,28 @@
 import type { Approval, HiredAgent, Project, Task, TaskEvent, TaskEventKind, TaskStatus } from '@agent-office/shared';
 
-export type AgentRow = Omit<HiredAgent, 'personaUpdateAvailable'> & { personaSnapshot: string };
+/** `provider` is stored as text: a value the app doesn't know reads as Claude (`asProvider`). */
+export type AgentRow = Omit<HiredAgent, 'personaUpdateAvailable' | 'provider'> & { personaSnapshot: string; provider: string };
 export type ProjectRow = Omit<Project, 'folderExists' | 'hasGit'>;
-/** `sessionCostUsd`: the last cumulative cost the SDK reported for the task's session (Ruling R42). */
-export type TaskRow = Omit<Task, 'currentAction'> & { nextPrompt: string | null; sessionCostUsd: number };
-export type TaskInsert = Omit<TaskRow, 'id' | 'sessionCostUsd'> & { sessionCostUsd?: number };
+export interface DepartmentRow {
+  slug: string;
+  label: string;
+  color: string;
+  template: string;
+  sortOrder: number;
+  createdAt: string;
+}
+/**
+ * `sessionCostUsd`: the last cumulative cost the SDK reported for the task's session (Ruling R42). `sessionProvider`:
+ * whose session `sessionId` is (null: Claude's, from before providers).
+ */
+export type TaskRow = Omit<Task, 'currentAction' | 'runningOn'> & {
+  nextPrompt: string | null; sessionCostUsd: number; sessionProvider: string | null;
+  /** The provider the task runs on after a fallback (spec §6); null: its agent's own. */
+  runProvider: string | null;
+};
+export type TaskInsert = Omit<TaskRow, 'id' | 'sessionCostUsd' | 'sessionProvider' | 'runProvider'> & {
+  sessionCostUsd?: number; sessionProvider?: string | null; runProvider?: string | null;
+};
 
 export interface Store {
   settings: { get(key: string): string | null; set(key: string, value: string): void };
@@ -37,6 +55,13 @@ export interface Store {
     resolve(id: number, status: 'approved' | 'denied' | 'cancelled', note: string | null, at: string): Approval;
     list(o?: { status?: Approval['status']; taskId?: number }): Approval[];
     cancelPending(at: string, taskId?: number): Approval[];
+  };
+  departments: {
+    insert(d: DepartmentRow): DepartmentRow;
+    get(slug: string): DepartmentRow | undefined;
+    update(slug: string, patch: Partial<Omit<DepartmentRow, 'slug' | 'createdAt'>>): DepartmentRow;
+    list(): DepartmentRow[];
+    remove(slug: string): void;
   };
   close(): void;
 }

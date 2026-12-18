@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { HireBody, type RosterAgent } from '@agent-office/shared';
-import { ConflictError, NotFoundError } from '../../src/errors.js';
+import { ConflictError, NotFoundError, ValidationError } from '../../src/errors.js';
 import { EventBus } from '../../src/events/bus.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store } from '../../src/store/types.js';
@@ -168,5 +168,71 @@ describe('Team', () => {
     roster.divs = DIVS.filter((d) => d.slug !== 'engineering');
     expect(team.departments().map((d) => [d.division, d.label])).toEqual([['design', 'Design'], ['engineering', 'engineering']]);
     expect(team.departments()[1].order).toBeGreaterThan(2);
+  });
+
+  describe('providers', () => {
+    it('hires a Claude agent on Opus by default', () => {
+      expect(team.hire(HireBody.parse({ slug: 'eng-a', provider: 'claude' }))).toMatchObject({ provider: 'claude', model: 'claude-opus-5-5' });
+    });
+    it('hires a ChatGPT agent on the tool default model', () => {
+      expect(team.hire(HireBody.parse({ slug: 'eng-a', provider: 'chatgpt' }))).toMatchObject({ provider: 'chatgpt', model: 'default' });
+    });
+    it('refuses a provider whose engine is not here yet', () => {
+      expect(() => team.hire(HireBody.parse({ slug: 'eng-a', provider: 'gemini' }))).toThrow(ValidationError);
+      expect(() => team.hire(HireBody.parse({ slug: 'eng-a', provider: 'gemini' }))).toThrow('Gemini agents are coming soon.');
+    });
+    it('refuses switching an agent to a provider that cannot run yet', () => {
+      const a = hire('eng-a');
+      expect(() => team.edit(a.id, { provider: 'gemini' })).toThrow('Gemini agents are coming soon.');
+    });
+    it('refuses a model of another provider', () => {
+      const a = hire('eng-a');
+      expect(() => team.edit(a.id, { model: 'default' })).toThrow(ValidationError);
+      expect(team.edit(a.id, { model: 'claude-haiku-5-5' }).model).toBe('claude-haiku-5-5');
+    });
+    it('lists an agent with an unknown provider as Claude', () => {
+      const a = hire('eng-a');
+      store.agents.update(a.id, { provider: 'llama' });
+      expect(team.list().find((x) => x.id === a.id)!.provider).toBe('claude');
+    });
+  });
+
+  describe('custom departments', () => {
+    it('creates empty departments with unique slugs and lists them with template', () => {
+      const a = team.createDepartment({ label: 'Growth Lab', template: 'marketing', color: '#c65d7b' });
+      const b = team.createDepartment({ label: 'Growth Lab', template: 'default' });
+      expect(a).toMatchObject({ division: 'growth-lab', label: 'Growth Lab', template: 'marketing', color: '#c65d7b', agentIds: [] });
+      expect(b.division).toBe('growth-lab-2');
+      expect(team.departments().map((d) => d.division)).toEqual(['growth-lab', 'growth-lab-2']);
+    });
+
+    it('hires an agent into a custom department when specified', () => {
+      team.createDepartment({ label: 'Growth Lab', template: 'marketing', color: '#c65d7b' });
+      const agent = team.hire(HireBody.parse({ slug: 'eng-a', department: 'growth-lab' }));
+      expect(agent.division).toBe('growth-lab');
+      expect(agent.deskIndex).toBe(0);
+      expect(team.departments().find((d) => d.division === 'growth-lab')?.agentIds).toEqual([agent.id]);
+    });
+
+    it('edits and removes departments, requiring force when agents are inside', () => {
+      team.createDepartment({ label: 'Lab', template: 'default' });
+      const edited = team.editDepartment('lab', { label: 'AI Lab', template: 'engineering' });
+      expect(edited).toMatchObject({ division: 'lab', label: 'AI Lab', template: 'engineering' });
+
+      const agent = team.hire(HireBody.parse({ slug: 'eng-a', department: 'lab' }));
+      expect(() => team.removeDepartment('lab')).toThrow(ConflictError);
+
+      const stopped: number[] = [];
+      team.removeDepartment('lab', { force: true, onBeforeFire: (id) => stopped.push(id) });
+      expect(stopped).toEqual([agent.id]);
+      expect(team.departments().find((d) => d.division === 'lab')).toBeUndefined();
+      expect(team.list()).toEqual([]);
+    });
+
+    it('reserves the lobby slug and rejects hiring into a nonexistent explicit department', () => {
+      const d = team.createDepartment({ label: 'Lobby', template: 'default' });
+      expect(d.division).toBe('lobby-2');
+      expect(() => team.hire(HireBody.parse({ slug: 'eng-a', department: 'does-not-exist' }))).toThrow(NotFoundError);
+    });
   });
 });

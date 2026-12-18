@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isLimitText, LIMIT_FALLBACK_MS, LIMIT_PHRASES, limitResetAt } from '../../src/claude/limits.js';
+import { isLimitText, LIMIT_FALLBACK_MS, LIMIT_PHRASES, limitResetAt, otherResetAt } from '../../src/claude/limits.js';
 
 const now = new Date('2026-12-09T12:00:00Z');
 
@@ -95,4 +95,22 @@ describe('isLimitText', () => {
       'hit your session limit', 'hit your weekly limit', 'hit your Opus limit', 'hit your Sonnet limit', 'hit your limit',
       'usage limit', 'limit reached',
     ]));
+});
+
+describe('otherResetAt: Codex and Antigravity wording', () => {
+  const now = new Date(2026, 11, 1, 10, 0); // local time, as Codex states it
+  it('reads "try again at H:MM AM/PM" as the next such local time', () => {
+    expect(otherResetAt("You've hit your usage limit. Try again at 3:00 PM.", now)).toEqual(new Date(2026, 11, 1, 15, 0));
+    expect(otherResetAt('Try again at 9:15 am', now)).toEqual(new Date(2026, 11, 2, 9, 15));
+  });
+  it('reads "in N days/hours/minutes", also combined and in short form', () => {
+    expect(otherResetAt('Try again in 2 hours.', now)).toEqual(new Date(now.getTime() + 2 * 3_600_000));
+    expect(otherResetAt('try again in 1 day 3 hours', now)).toEqual(new Date(now.getTime() + 27 * 3_600_000));
+    expect(otherResetAt('Resets in 91h1m37s', now)).toEqual(new Date(now.getTime() + (91 * 3600 + 60 + 37) * 1000));
+    expect(otherResetAt('try again in 45 minutes', now)).toEqual(new Date(now.getTime() + 45 * 60_000));
+  });
+  it('gives null when no time is named, or one beyond the weekly window', () => {
+    expect(otherResetAt('usage limit reached', now)).toBeNull();
+    expect(otherResetAt('try again in 30 days', now)).toBeNull();
+  });
 });

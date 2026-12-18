@@ -1,7 +1,8 @@
-import { DEFAULT_MODEL, MODELS, type Model, type RosterAgent, type RosterCard } from '@agent-office/shared';
+import { DEFAULT_MODELS, type Provider, type RosterAgent, type RosterCard } from '@agent-office/shared';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
+import { ProviderModelFields } from './ProviderModelFields';
 import { RosterCardView } from './RosterCardView';
 
 const SEARCH_DEBOUNCE_MS = 200;
@@ -17,7 +18,9 @@ export function HiringScreen() {
   const [reload, setReload] = useState(0);
   const [picked, setPicked] = useState<RosterAgent | null>(null);
   const [nickname, setNickname] = useState('');
-  const [model, setModel] = useState<Model>(DEFAULT_MODEL);
+  const [department, setDepartment] = useState('');
+  const [provider, setProvider] = useState<Provider>('claude');
+  const [model, setModel] = useState<string>(DEFAULT_MODELS.claude);
   const [extra, setExtra] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -64,7 +67,9 @@ export function HiringScreen() {
       if (mine !== pickSeq.current) return; // a later click owns the form
       setPicked(agent);
       setNickname(agent.name);
-      setModel(DEFAULT_MODEL);
+      setDepartment('');
+      setProvider('claude');
+      setModel(DEFAULT_MODELS.claude);
       setExtra('');
     } catch (e) {
       if (mine === pickSeq.current) setError(errText(e, 'Could not load that persona'));
@@ -77,7 +82,14 @@ export function HiringScreen() {
     setBusy(true);
     setError(null);
     try {
-      await api.hire({ slug: picked.slug, nickname: nickname.trim() || picked.name, model, extraInstructions: extra });
+      await api.hire({
+        slug: picked.slug,
+        nickname: nickname.trim() || picked.name,
+        ...(department ? { department } : {}),
+        provider,
+        model,
+        extraInstructions: extra,
+      });
       setScreen('office');
     } catch (err) {
       setError(errText(err, 'Could not hire'));
@@ -130,12 +142,18 @@ export function HiringScreen() {
             <input data-testid="hire-nickname" value={nickname} onChange={(e) => setNickname(e.target.value)}
               className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1" />
           </label>
-          <label className="block">Model
-            <select data-testid="hire-model" value={model} onChange={(e) => setModel(e.target.value as Model)}
+          <label className="block">Department
+            <select data-testid="hire-department" value={department} onChange={(e) => setDepartment(e.target.value)}
               className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1">
-              {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+              <option value="">Default ({snapshot.divisions.find((d) => d.slug === picked.division)?.label ?? picked.division})</option>
+              {snapshot.departments.map((d) => (
+                <option key={d.division} value={d.division}>{d.label}</option>
+              ))}
             </select>
           </label>
+          <ProviderModelFields prefix="hire" provider={provider} model={model} statuses={snapshot.settings.providers}
+            className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1"
+            onChange={(p, m) => { setProvider(p); setModel(m); }} />
           <label className="block">Extra instructions
             <textarea data-testid="hire-extra" value={extra} onChange={(e) => setExtra(e.target.value)} rows={3}
               className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1" />

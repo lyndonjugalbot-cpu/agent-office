@@ -5,24 +5,24 @@ import { stagingAt } from '../src/office/transition';
 
 const hex = (h: HemisphereLight, m: DirectionalLight) => ({
   sky: `#${h.color.getHexString()}`, ground: `#${h.groundColor.getHexString()}`, fill: h.intensity,
-  moon: `#${m.color.getHexString()}`, moonIntensity: m.intensity,
+  sun: `#${m.color.getHexString()}`, sunIntensity: m.intensity,
 });
 
-describe('dusk lights', () => {
+describe('sunset lights', () => {
   it('are the building values at 0 and the floor values at 1', () => {
     const h = new HemisphereLight(), m = new DirectionalLight();
     setDusk(h, m, 0);
-    expect(hex(h, m)).toEqual({ sky: '#6f6fb8', ground: '#ff9e6b', fill: 0.9, moon: '#c7d2fe', moonIntensity: 1.2 });
+    expect(hex(h, m)).toEqual({ sky: '#a99be6', ground: '#ffb08a', fill: 1.4, sun: '#ffd2a1', sunIntensity: 1.8 });
     setDusk(h, m, 1);
-    expect(hex(h, m)).toMatchObject({ sky: '#c9c6ff', ground: '#ffc89a', moon: '#e0e4ff' });
-    expect(h.intensity).toBeCloseTo(1.1);
-    expect(m.intensity).toBeCloseTo(1.5);
+    expect(hex(h, m)).toMatchObject({ sky: '#e6d9ff', ground: '#ffd2a8', sun: '#ffe2c2' });
+    expect(h.intensity).toBeCloseTo(1.3);
+    expect(m.intensity).toBeCloseTo(1.8);
   });
   it('blend between them', () => {
     const h = new HemisphereLight(), m = new DirectionalLight();
     setDusk(h, m, 0.5);
-    expect(h.intensity).toBeCloseTo(1.0);
-    expect(m.intensity).toBeCloseTo(1.35);
+    expect(h.intensity).toBeCloseTo(1.35);
+    expect(m.intensity).toBeCloseTo(1.8);
   });
   it('follow the floor contents through an enter and a leave, and stay the floor\'s through a change of floor', () => {
     expect(duskLight(stagingAt(null, false, 0))).toBe(0);
@@ -36,5 +36,17 @@ describe('dusk lights', () => {
     const change = stagingAt({ kind: 'change', dir: 1, start: 0 }, true, 300);
     expect(change.contents).toBeLessThan(0.5);
     expect(duskLight(change)).toBe(1);
+  });
+});
+
+describe('the sunset is brighter than the old dusk', () => {
+  it('lights the building about half again as much, and a floor about a fifth more', () => {
+    const h = new HemisphereLight(), m = new DirectionalLight();
+    setDusk(h, m, 0);
+    expect((h.intensity + m.intensity) / (0.9 + 1.2)).toBeGreaterThanOrEqual(1.45);
+    setDusk(h, m, 1);
+    const floor = (h.intensity + m.intensity) / (1.1 + 1.5);
+    expect(floor).toBeGreaterThanOrEqual(1.15);
+    expect(floor).toBeLessThanOrEqual(1.3);
   });
 });

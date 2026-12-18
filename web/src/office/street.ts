@@ -1,9 +1,14 @@
 // The street around the tower: layout, traffic lights, cars and people.
 // Pure: every position is a function of time alone. No three.js imports.
 // Tile x is world x, tile y is world z. Heading 0 faces +y (south): heading = atan2(dx, dy).
-import { FLOOR_D, FLOOR_W, type TileRect } from './tiles';
+import type { TileRect } from './tiles';
 import { CHARACTERS } from './art';
+import { onIsland, onLand, roadSpan } from './island';
 
+/**
+ * The old square of ground. Nothing draws it since the island (spec 2026-12-14); it still sets the lanes' and routes'
+ * loops, which keep their timing, and the size of the old Blender base.
+ */
 export const GROUND: TileRect = { x: -24, y: -24, w: 70, h: 70 };
 export const FRONT_ROAD: TileRect = { x: -24, y: 17, w: 70, h: 6 };
 export const SIDE_ROAD: TileRect = { x: 24, y: -24, w: 6, h: 70 };
@@ -93,6 +98,13 @@ const STRIPS: { fixed: number; horizontal: boolean; from: number; to: number; ya
  */
 export const AVENUE_IN = 0.1;
 
+/** A post on a kerb line: within its road's span on the island with a tile to spare at each end, and on land. */
+function lampOnIsland(x: number, y: number, horizontal: boolean): boolean {
+  const [lo, hi] = horizontal ? roadSpan('x', y) : roadSpan('y', x);
+  const a = horizontal ? x : y;
+  return a >= lo + 1 && a <= hi - 1 && onLand(x, y, 1);
+}
+
 function buildProps(): StreetProp[] {
   const props: StreetProp[] = [];
   for (const s of STRIPS) {
@@ -103,6 +115,7 @@ function buildProps(): StreetProp[] {
       // keep the lobby doorway (x 10-13 on the front pavement) clear
       if (s.horizontal && s.fixed === 16.7 && x >= 9 && x <= 14) continue;
       if (i % 2 === 1) continue; // odd slots are the avenue trees (see treeSpots)
+      if (!lampOnIsland(x, y, s.horizontal)) continue;
       props.push({ kind: 'lamp', x, y, yaw: s.yaw, variant: 0 });
     }
   }
@@ -115,6 +128,19 @@ function buildProps(): StreetProp[] {
 }
 const PROPS: readonly StreetProp[] = buildProps();
 export function streetProps(): readonly StreetProp[] { return PROPS; }
+
+/**
+ * The lawn trees, where the Island 5 board draws them (spec 2026-12-14; the board wins over the old groves, which stood
+ * mostly where the sea and the sky are now): two by the west beach, two behind the tower, two on the east lawn and
+ * four on the south lawn. Species are the board's round crowns (oak, maple, birch) and its two pines.
+ */
+export const LAWN_TREES: readonly { species: TreeSpecies; x: number; y: number }[] = [
+  { species: 'maple', x: -2.7, y: 5.2 }, { species: 'pine', x: -1.8, y: 6.6 },
+  { species: 'oak', x: 8.9, y: -3.2 }, { species: 'birch', x: 15.2, y: -2.5 },
+  { species: 'maple', x: 33.3, y: 4.9 }, { species: 'pine', x: 34.3, y: 8.8 },
+  { species: 'oak', x: 3.8, y: 28.2 }, { species: 'maple', x: 7.7, y: 28.6 },
+  { species: 'oak', x: 12.8, y: 27.0 }, { species: 'birch', x: 14.8, y: 27.6 },
+];
 
 export type LookPropKind = 'bench' | 'bollard' | 'flowerBedRound' | 'flowerBedLong' | 'hedge' | 'rockA' | 'rockB' | 'crossing';
 /** A Blender-made prop (heading 0 faces +y; -PI/2 faces west). */
@@ -129,7 +155,7 @@ const at = (kind: LookPropKind, yaw: number, spots: readonly (readonly [number, 
  * crossings) keep 2+ tiles from roads and pavements, 1.5+ from trees and from other groups, and out of the tower and
  * its doorway; bollards stand on the pavements; each crossing is on road just outside the crossroads, one per arm.
  */
-const LOOK_PROPS: readonly LookProp[] = [
+const ALL_LOOK_PROPS: readonly LookProp[] = [
   ...at('bench', 0, [[-6, 12.5], [-18, 12.5]]),
   ...at('bench', PI, [[-8, 27.5], [12, 27.5]]),
   ...at('bench', -PI / 2, [[34.5, 0], [34.5, 31]]),
@@ -145,6 +171,11 @@ const LOOK_PROPS: readonly LookProp[] = [
   ...at('crossing', 0, [[27, 16], [27, 24]]),
   ...at('crossing', PI / 2, [[23, 20], [31, 20]]),
 ];
+/** Land props stand on the island's grass, a tile in from the rim; bollards and crossings anywhere on the island. */
+const LOOK_PROPS: readonly LookProp[] = ALL_LOOK_PROPS.filter((p) =>
+  (p.kind === 'bollard' || p.kind === 'crossing'
+    ? onIsland(p.x, p.y, 1)
+    : onLand(p.x, p.y, 1) && LAWN_TREES.every((l) => Math.hypot(l.x - p.x, l.y - p.y) >= 1.5)));
 export function lookProps(): readonly LookProp[] { return LOOK_PROPS; }
 
 /** mulberry32: a small seeded generator, 0 <= value < 1. */
@@ -162,37 +193,9 @@ export function seeded(seed: number): () => number {
 /** One tree: scale multiplies the species' size, yaw is radians in [0, 2π), variant picks one of two models. */
 export interface TreeSpot { species: TreeSpecies; variant: 0 | 1; x: number; y: number; yaw: number; scale: number; avenue: boolean }
 
-/**
- * The groves: centre, radius, tree count and species mix. All eleven fill under the rules in treeSpots; no centre
- * had to move from the planned table.
- */
-export const GROVES: readonly { x: number; y: number; r: number; count: number; mix: readonly TreeSpecies[] }[] = [
-  { x: -14, y: -12, r: 5, count: 9, mix: ['oak', 'maple', 'birch'] },
-  { x: 6, y: -11, r: 4.5, count: 7, mix: ['pine', 'birch'] },
-  { x: 17, y: -17, r: 3.5, count: 5, mix: ['maple', 'oak'] },
-  { x: -3, y: -19, r: 3.5, count: 6, mix: ['birch', 'pine'] },
-  { x: -13, y: 6, r: 4, count: 6, mix: ['birch', 'maple'] },
-  { x: 39, y: -10, r: 4, count: 6, mix: ['pine', 'oak'] },
-  { x: 36, y: -19, r: 3, count: 4, mix: ['pine'] },
-  { x: 40, y: 4, r: 3.5, count: 5, mix: ['maple', 'birch'] },
-  { x: -14, y: 36, r: 5, count: 9, mix: ['oak', 'maple', 'birch'] },
-  { x: 6, y: 38, r: 4.5, count: 7, mix: ['pine', 'birch'] },
-  { x: 39, y: 36, r: 4, count: 7, mix: ['oak', 'maple', 'pine'] },
-];
 
 const rectDist = (x: number, y: number, r: TileRect): number =>
   Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.y - y, 0, y - (r.y + r.h)));
-/** The base is the ground rect with 3-tile rounded corners (art/blender/dimensions.json `base`). */
-const BASE_R = 3;
-function insideBase(x: number, y: number, margin: number): boolean {
-  const x0 = GROUND.x + margin, y0 = GROUND.y + margin, x1 = GROUND.x + GROUND.w - margin, y1 = GROUND.y + GROUND.h - margin;
-  if (x < x0 || x > x1 || y < y0 || y > y1) return false;
-  const r = Math.max(BASE_R - margin, 0);
-  const cx = Math.min(Math.max(x, x0 + r), x1 - r), cy = Math.min(Math.max(y, y0 + r), y1 - r);
-  return Math.hypot(x - cx, y - cy) <= r + 1e-9;
-}
-const TOWER: TileRect = { x: 0, y: 0, w: FLOOR_W, h: FLOOR_D };
-const LAND_KINDS: readonly LookPropKind[] = ['bench', 'flowerBedRound', 'flowerBedLong', 'hedge', 'rockA', 'rockB'];
 const TAU = 2 * Math.PI;
 
 function buildTreeSpots(): TreeSpot[] {
@@ -207,11 +210,16 @@ function buildTreeSpots(): TreeSpot[] {
   for (const s of STRIPS) {
     const line = s.fixed + (LAMP_IN - AVENUE_IN) * (s.horizontal ? Math.cos(s.yaw) : Math.sin(s.yaw));
     for (let a = s.from + 3; a <= s.to; a += 6) {
+      // Each avenue tree stands 3 along from one lamp (the strip's even slots): it stays only while that lamp does.
+      const slot = Math.round((a - 3 - s.from) / 6);
+      const partner = s.from + 6 * (slot % 2 === 0 ? slot : slot + 1);
+      const px = s.horizontal ? partner : s.fixed, py = s.horizontal ? s.fixed : partner;
+      if (!PROPS.some((p) => p.kind === 'lamp' && Math.abs(p.x - px) < 1e-9 && Math.abs(p.y - py) < 1e-9)) continue;
       let spot: { x: number; y: number } | null = null;
       for (let d = 0; d <= 1.5 + 1e-9 && !spot; d = Math.round((d + 0.1) * 10) / 10) {
         for (const sign of d === 0 ? [0] : [-1, 1]) {
           const x = s.horizontal ? a + sign * d : line, y = s.horizontal ? line : a + sign * d;
-          if (avenueOk(x, y)) { spot = { x, y }; break; }
+          if (avenueOk(x, y) && onLand(x, y, 1)) { spot = { x, y }; break; }
         }
       }
       if (!spot) continue;
@@ -219,27 +227,11 @@ function buildTreeSpots(): TreeSpot[] {
       out.push({ species: 'plane', variant: (out.length % 2) as 0 | 1, x: spot.x, y: spot.y, yaw, scale, avenue: true });
     }
   }
-  // Groves: candidates from seeded(100 + index), kept only if every spacing rule holds.
-  const land = LOOK_PROPS.filter((p) => LAND_KINDS.includes(p.kind));
-  const roads = [FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS];
-  GROVES.forEach((g, gi) => {
-    const grng = seeded(100 + gi);
-    let kept = 0;
-    for (let draw = 0; draw < 500 && kept < g.count; draw++) {
-      const ang = grng() * TAU, rad = g.r * Math.sqrt(grng());
-      const species = g.mix[Math.floor(grng() * g.mix.length)];
-      const variant = Math.floor(grng() * 2) as 0 | 1;
-      const scale = 0.9 + 0.2 * grng(), yaw = grng() * TAU;
-      const x = g.x + rad * Math.cos(ang), y = g.y + rad * Math.sin(ang);
-      const crownR = (TREE_SPECIES[species].crown / 2) * scale;
-      if (roads.some((r) => rectDist(x, y, r) < 2)) continue;
-      if (!insideBase(x, y, 2.5)) continue;
-      if (land.some((p) => Math.hypot(p.x - x, p.y - y) < 1.5)) continue;
-      if (out.some((o) => Math.hypot(o.x - x, o.y - y) < 1.4)) continue;
-      if (rectDist(x, y, TOWER) < crownR + 0.3) continue;
-      out.push({ species, variant, x, y, yaw, scale, avenue: false });
-      kept++;
-    }
+  // The lawn trees: fixed spots, with their scale and yaw from seeded(200).
+  const lrng = seeded(200);
+  LAWN_TREES.forEach((l, i) => {
+    const scale = 0.9 + 0.2 * lrng(), yaw = lrng() * TAU;
+    out.push({ species: l.species, variant: (i % 2) as 0 | 1, x: l.x, y: l.y, yaw, scale, avenue: false });
   });
   return out;
 }
@@ -278,17 +270,33 @@ const LANES = [
   { x0: 28.5, y0: 46, dx: 0, dy: -1, offset: 8 },
 ] as const;
 
+/** 1 well inside [lo, hi], fading to 0 over FADE_TILES at each end, and 0 past them. */
+export const spanFade = (a: number, [lo, hi]: [number, number]): number => clamp01(Math.min(a - lo, hi - a) / FADE_TILES);
+
+/**
+ * Where a car's centre may be on its lane with all of it on the island: the narrower of the road spans along the
+ * lane's two edges (the rim runs at a slant), pulled in by half the car's length at each end.
+ */
+function carSpan(lane: typeof LANES[number], slot: number): [number, number] {
+  const { l, w } = CAR_SIZES[carKindOf(slot)];
+  const horizontal = lane.dy === 0, fixed = horizontal ? lane.y0 : lane.x0;
+  const a = roadSpan(horizontal ? 'x' : 'y', fixed - w / 2), b = roadSpan(horizontal ? 'x' : 'y', fixed + w / 2);
+  return [Math.max(a[0], b[0]) + l / 2, Math.min(a[1], b[1]) - l / 2];
+}
+
 export function carsAt(t: number): Mover[] {
   const out: Mover[] = [];
   LANES.forEach((lane, li) => {
     for (let k = 0; k < 3; k++) {
       const slot = li * 3 + k;
       const s = mod(CAR_SPEED * t + lane.offset + CAR_GAP * k, LANE_LOOP);
-      const opacity = s >= GROUND_LEN ? 0 : clamp01(Math.min(s, GROUND_LEN - s) / FADE_TILES);
+      const x = lane.x0 + lane.dx * s, y = lane.y0 + lane.dy * s;
+      const horizontal = lane.dy === 0;
+      const onRoad = spanFade(horizontal ? x : y, carSpan(lane, slot));
+      const opacity = s >= GROUND_LEN ? 0 : clamp01(Math.min(s, GROUND_LEN - s) / FADE_TILES) * onRoad;
       out.push({
         slot, model: slot % CAR_KINDS.length, travelled: s,
-        x: lane.x0 + lane.dx * s, y: lane.y0 + lane.dy * s,
-        heading: Math.atan2(lane.dx, lane.dy), opacity,
+        x, y, heading: Math.atan2(lane.dx, lane.dy), opacity,
       });
     }
   });
@@ -343,11 +351,13 @@ export function peopleAt(t: number): Mover[] {
       const len = Math.hypot(b.x - a.x, b.y - a.y);
       const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
       const along = dd - acc;
+      const x = a.x + ux * along - uy * SIDE, y = a.y + uy * along + ux * SIDE; // right of travel (y grows south)
+      const horizontal = Math.abs(uy) < 1e-9;
+      const onPavement = spanFade(horizontal ? x : y, horizontal ? roadSpan('x', y) : roadSpan('y', x));
       out.push({
-        slot, model: (slot * 3) % CHARACTERS.length,
-        x: a.x + ux * along - uy * SIDE, y: a.y + uy * along + ux * SIDE, // right of travel (y grows south)
+        slot, model: (slot * 3) % CHARACTERS.length, x, y,
         heading: Math.atan2(ux, uy), travelled: d,
-        opacity: shown ? clamp01(Math.min(d, route.length - d) / FADE_TILES) : 0,
+        opacity: shown ? clamp01(Math.min(d, route.length - d) / FADE_TILES) * onPavement : 0,
       });
     }
   });

@@ -3,9 +3,10 @@ import { describe, expect, test } from 'vitest';
 import {
   CAR_GAP, CAR_KINDS, CAR_SIZES, CAR_SPEED, CROSSROADS, FADE_TILES, FRONT_ROAD, FROZEN_T, GROUND, LANE_LOOP, PAVEMENTS,
   PERSON_GAP_S, PERSON_ROUTES, personDistance, SHADOW_BOX, SIDE_ROAD, STREET_FRAME, TREE_SPECIES, carsAt, lightAt, peopleAt,
-  streetProps, streetTime, PAINT, WHEEL_R, carKindOf, carPaint, wheelTurn, lookProps, treeSpots, AVENUE_IN, type LookProp, type Mover,
-  type TreeSpot,
+  streetProps, streetTime, PAINT, WHEEL_R, carKindOf, carPaint, wheelTurn, lookProps, treeSpots, AVENUE_IN, LAWN_TREES, spanFade,
+  type LookProp, type Mover, type TreeSpot,
 } from '../src/office/street';
+import { onIsland, onLand, roadSpan } from '../src/office/island';
 import { CHARACTERS } from '../src/office/art';
 import type { TileRect } from '../src/office/tiles';
 import { TOWER_RECT } from '../src/office/tower';
@@ -137,22 +138,51 @@ describe('cars', () => {
     }
   });
 
-  test('cars and people are fully opaque more than 2 tiles inside the ground, fading only at the ends', () => {
+  test('cars and people fade at their loop\'s ends and at their road\'s ends on the island, and are solid between', () => {
     samples((t) => {
       carsAt(t).forEach((c, i) => {
         const lane = LANES[Math.floor(i / 3)];
         const s = mod(laneS(c, lane), LANE_LOOP);
-        if (s >= 70) expect(c.opacity).toBe(0);
-        else if (s > 2 && s < 68) expect(c.opacity).toBe(1);
-        else expect(c.opacity).toBeCloseTo(Math.min(s, 70 - s) / 2, 5);
+        const loop = s >= 70 ? 0 : Math.min(1, Math.min(s, 70 - s) / 2);
+        // The car's own span: the road's span along both lane edges, less half the car at each end.
+        const { l, w } = CAR_SIZES[carKindOf(c.slot)];
+        const fixed = lane.fixed, ax = lane.axis as 'x' | 'y';
+        const e1 = roadSpan(ax, fixed - w / 2), e2 = roadSpan(ax, fixed + w / 2);
+        const span: [number, number] = [Math.max(e1[0], e2[0]) + l / 2, Math.min(e1[1], e2[1]) - l / 2];
+        const a = lane.axis === 'x' ? c.x : c.y;
+        expect(c.opacity).toBeCloseTo(loop * spanFade(a, span), 9);
+        if (a <= span[0] || a >= span[1]) expect(c.opacity).toBe(0);
+        if (loop === 1 && a >= span[0] + 2 && a <= span[1] - 2) expect(c.opacity).toBe(1);
       });
       peopleAt(t).forEach((p, i) => {
         const L = PERSON_ROUTES[Math.floor(i / 4)].length;
         const d = personDistance(i, t);
         if (d > L) expect(p.opacity).toBe(0);
-        else if (d > 2 + 1e-6 && d < L - 2 - 1e-6) expect(p.opacity).toBe(1);
-        else expect(p.opacity).toBeCloseTo(Math.min(d, L - d) / 2, 5);
+        const horizontal = Math.abs(Math.cos(p.heading)) < 1e-9;
+        const a = horizontal ? p.x : p.y;
+        const span = horizontal ? roadSpan('x', p.y) : roadSpan('y', p.x);
+        if (a <= span[0] || a >= span[1]) expect(p.opacity).toBe(0);
       });
+    });
+  });
+
+  test('a shown car is wholly on the island: all four corners of its footprint', () => {
+    samples((t) => {
+      for (const c of carsAt(t)) {
+        if (c.opacity <= 0) continue;
+        const { l, w } = CAR_SIZES[carKindOf(c.slot)];
+        const fx = Math.sin(c.heading), fy = Math.cos(c.heading); // forward, in tiles
+        for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const x = c.x + fx * a * l / 2 - fy * b * w / 2, y = c.y + fy * a * l / 2 + fx * b * w / 2;
+          expect(onIsland(x, y), `slot ${c.slot} t ${t.toFixed(2)} corner (${x.toFixed(2)}, ${y.toFixed(2)}) at ${c.opacity}`).toBe(true);
+        }
+      }
+    });
+  });
+
+  test('nothing shown is off the island', () => {
+    samples((t) => {
+      for (const m of [...carsAt(t), ...peopleAt(t)]) if (m.opacity > 0) expect(onIsland(m.x, m.y), JSON.stringify(m)).toBe(true);
     });
   });
 });
@@ -237,16 +267,17 @@ describe('people', () => {
     });
   });
 
-  test('people keep their pace and hide for the gap after a route', () => {
+  test('people keep their pace and hide for the gap after a route, and wherever their pavement is off the island', () => {
     for (let r = 0; r < 4; r++) {
       const L = PERSON_ROUTES[r].length;
-      let hidden = 0, n = 0;
       for (let t = 0; t < 2 * (L + PERSON_GAP_S); t += 0.5) {
         const p = peopleAt(t)[r * 4];
-        n++;
-        if (p.opacity === 0) hidden++;
+        const d = personDistance(r * 4, t);
+        const horizontal = Math.abs(Math.cos(p.heading)) < 1e-9;
+        const a = horizontal ? p.x : p.y;
+        const span = horizontal ? roadSpan('x', p.y) : roadSpan('y', p.x);
+        expect(p.opacity === 0).toBe(d > L || d < 1e-9 || Math.abs(d - L) < 1e-9 || spanFade(a, span) === 0);
       }
-      expect(Math.abs(hidden / n - PERSON_GAP_S / (L + PERSON_GAP_S))).toBeLessThan(0.03);
     }
   });
 });
@@ -276,7 +307,7 @@ describe('props', () => {
 
   test('no prop stands on a road, in the lobby doorway, or within 2 tiles of the crossroads (traffic lights excepted)', () => {
     const props = nonLights();
-    expect(props).toHaveLength(20);
+    expect(props).toHaveLength(7);
     for (const p of props) {
       expect(inside(p.x, p.y, FRONT_ROAD)).toBe(false);
       expect(inside(p.x, p.y, SIDE_ROAD)).toBe(false);
@@ -325,7 +356,7 @@ describe('look props', () => {
   test('the table is complete', () => {
     const count = (k: string): number => props.filter((p) => p.kind === k).length;
     expect([count('bench'), count('flowerBedRound'), count('flowerBedLong'), count('hedge'), count('rockA'), count('rockB'),
-      count('bollard'), count('crossing')]).toEqual([6, 3, 3, 13, 3, 3, 12, 4]);
+      count('bollard'), count('crossing')]).toEqual([0, 2, 0, 4, 0, 0, 12, 4]);
   });
 
   test('land props keep 2+ tiles from roads and pavements, 1.5+ from trees, and out of the tower', () => {
@@ -333,7 +364,7 @@ describe('look props', () => {
       expect(Math.min(...[FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS].map((r) => distToRect(p, r))), JSON.stringify(p)).toBeGreaterThanOrEqual(2);
       expect(Math.min(...treeSpots().map((t) => Math.hypot(p.x - t.x, p.y - t.y))), JSON.stringify(p)).toBeGreaterThanOrEqual(1.5);
       expect(p.x >= -1 && p.x <= 23 && p.y >= -1 && p.y <= 16, JSON.stringify(p)).toBe(false);
-      expect(insideBase(p, 1), JSON.stringify(p)).toBe(true);
+      expect(onLand(p.x, p.y, 1), JSON.stringify(p)).toBe(true);
     }
   });
 
@@ -379,10 +410,11 @@ describe('tree spots', () => {
   const avenue = spots.filter((s) => s.avenue), groves = spots.filter((s) => !s.avenue);
   const crownR = (s: TreeSpot) => (TREE_SPECIES[s.species].crown / 2) * s.scale;
   const posts = [...streetProps(), ...lookProps().filter((p) => p.kind === 'bollard')];
-  test('about 100 trees: 29 avenue plane trees and 71 in groves of every species', () => {
-    expect(avenue).toHaveLength(29); expect(avenue.every((s) => s.species === 'plane')).toBe(true);
-    expect(groves).toHaveLength(71);
+  test('the island keeps 11 avenue plane trees and the board\'s 10 lawn trees', () => {
+    expect(avenue).toHaveLength(11); expect(avenue.every((s) => s.species === 'plane')).toBe(true);
+    expect(groves.map((s) => [s.species, s.x, s.y])).toEqual(LAWN_TREES.map((l) => [l.species, l.x, l.y]));
     expect(new Set(groves.map((s) => s.species))).toEqual(new Set(['oak', 'birch', 'pine', 'maple']));
+    for (const s of spots) expect(onLand(s.x, s.y, 1), JSON.stringify(s)).toBe(true);
   });
   test('avenue trees stand on their kerb lines, 3 along from the lamps, clear of the doorway, crossroads and posts', () => {
     // The trees' kerb lines run AVENUE_IN in from each road's two edges: y 16.9 and 23.1 by the front road, x 23.9 and
@@ -411,7 +443,7 @@ describe('tree spots', () => {
       expect(s.x >= 9 && s.x <= 14 && s.y > 15 && s.y < 17).toBe(false);
       expect(Math.min(...posts.map((p) => Math.hypot(p.x - s.x, p.y - s.y)))).toBeGreaterThanOrEqual(0.8);
     }
-    expect(lamps).toHaveLength(20); // the lamps don't move
+    expect(lamps).toHaveLength(7); // the lamps that stay on the island don't move
   });
   test('people pass 0.45 or more from every avenue trunk', () => {
     // A figure's head reaches 0.3 to its side, and a plane trunk is up to about 0.15 round at head height. Every route
@@ -422,15 +454,13 @@ describe('tree spots', () => {
     }
     expect(least).toBeGreaterThanOrEqual(0.45);
   });
-  test('grove trunks keep the spacing rules', () => {
+  test('lawn trunks keep clear of the roads, props and each other', () => {
     const land = lookProps().filter((p) => ['bench', 'flowerBedRound', 'flowerBedLong', 'hedge', 'rockA', 'rockB'].includes(p.kind));
     for (const s of groves) {
       const msg = JSON.stringify(s);
-      for (const r of [FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS]) expect(dist(s.x, s.y, r), msg).toBeGreaterThanOrEqual(2);
-      expect(insideBase(s, 2.5), msg).toBe(true);
+      for (const r of [FRONT_ROAD, SIDE_ROAD, ...PAVEMENTS]) expect(dist(s.x, s.y, r), msg).toBeGreaterThanOrEqual(1);
       for (const p of land) expect(Math.hypot(p.x - s.x, p.y - s.y), msg).toBeGreaterThanOrEqual(1.5);
       for (const o of spots) if (o !== s) expect(Math.hypot(o.x - s.x, o.y - s.y), msg).toBeGreaterThanOrEqual(1.4);
-      expect(dist(s.x, s.y, TOWER), msg).toBeGreaterThanOrEqual(crownR(s) + 0.3);
     }
   });
   test('no crown reaches the tower, the lobby canopy or the doorway', () => {
@@ -440,12 +470,12 @@ describe('tree spots', () => {
     }
   });
   test('yaw and scale are fixed and within range', () => {
-    // Pinned: the first avenue tree, the first grove tree and the last. A change to the seeds, the draw order or the
+    // Pinned: the first avenue tree, the first lawn tree and the last. A change to the seeds, the draw order or the
     // placement rules moves them.
     const pinned: [number, Pick<TreeSpot, 'species' | 'x' | 'y' | 'yaw' | 'scale'>][] = [
-      [0, { species: 'plane', x: -18, y: 16.9, yaw: 0.017189043124, scale: 1.025414788118 }],
-      [29, { species: 'maple', x: -13.206476035766, y: -9.309117206822, yaw: 4.313571360853, scale: 1.010451150499 }],
-      [99, { species: 'maple', x: 35.605019676045, y: 35.715187350160, yaw: 0.568965719729, scale: 1.030140041886 }],
+      [0, { species: 'plane', x: 0, y: 16.9, yaw: 0.017189043124, scale: 1.025414788118 }],
+      [11, { species: 'maple', x: -2.7, y: 5.2, yaw: 3.827501360121, scale: 0.961399807781 }],
+      [20, { species: 'birch', x: 14.8, y: 27.6, yaw: 1.238644934510, scale: 1.087417741166 }],
     ];
     for (const [i, want] of pinned) {
       const s = spots[i];

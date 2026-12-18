@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { TOWER_RECT, towerHeight } from '../src/office/tower';
 import { GROUND, STREET_FRAME } from '../src/office/street';
+import { edgeDistance, inPolygon, ISLAND, ISLAND_BOUNDS, nearestOnPolygon } from '../src/office/island';
 import { OrthographicCamera, Vector3 } from 'three';
 import {
-  AGENT_PANEL_PX, clampCam, TURN_MS, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, toFloor, toScreen, zoomAt, ZOOMS, type Cam,
+  AGENT_PANEL_PX, clampCam, FRAME_MIN, TURN_MS, coveredWidth, framedBeside, frameRect, glideAt, overview, panBy, shiftForPanel, toFloor, toScreen, zoomAt, ZOOMS, type Cam,
 } from '../src/office/camera';
 import { cameraDir, floorAt, outline, project, WALL_HIGH, type Bounds } from '../src/office/iso';
 
@@ -86,13 +87,29 @@ describe('camera', () => {
     const a = toFloor(inward, view, at), b = toFloor(off, view, at);
     expect(a.x).toBeCloseTo(b.x, 9);
     expect(a.y).toBeCloseTo(b.y, 9);
-    expect(zoomAt({ ...cam, zoom: 90, turn: 0 }, view, at, 1, size).zoom).toBe(80);
-    expect(zoomAt({ ...cam, zoom: 12, turn: 0 }, view, at, -1, size).zoom).toBe(16);
+    expect(zoomAt({ ...cam, zoom: 90, turn: 0 }, view, at, 1, size).zoom).toBe(120);
+    expect(zoomAt({ ...cam, zoom: 12, turn: 0 }, view, at, -1, size).zoom).toBe(7);
   });
   it('zoomAt stops at the ends', () => {
-    expect(zoomAt({ ...cam, zoom: 80, turn: 0 }, view, at, 1, size).zoom).toBe(80);
-    expect(zoomAt({ ...cam, zoom: 16, turn: 0 }, view, at, -1, size).zoom).toBe(16);
-    expect(ZOOMS).toEqual([16, 24, 36, 54, 80]);
+    expect(zoomAt({ ...cam, zoom: 180, turn: 0 }, view, at, 1, size).zoom).toBe(180);
+    expect(zoomAt({ ...cam, zoom: 5, turn: 0 }, view, at, -1, size).zoom).toBe(5);
+    expect(ZOOMS).toEqual([5, 7, 11, 16, 24, 36, 54, 80, 120, 180]);
+  });
+  it('zooms three steps further out than the furthest framing, for the land round the building', () => {
+    const out1 = zoomAt({ ...cam, zoom: FRAME_MIN, turn: 0 }, view, at, -1, size);
+    expect(out1.zoom).toBe(11);
+    const out2 = zoomAt(out1, view, at, -1, size);
+    expect(out2.zoom).toBe(7);
+    expect(zoomAt(out2, view, at, -1, size).zoom).toBe(5);
+  });
+  it('zooms two steps closer than the closest framing', () => {
+    const in1 = zoomAt({ ...cam, zoom: 80, turn: 0 }, view, at, 1, size);
+    expect(in1.zoom).toBe(120);
+    expect(zoomAt(in1, view, at, 1, size).zoom).toBe(180);
+  });
+  it('never frames a view closer than 80, however much room there is', () => {
+    expect(overview(size, { width: 60000, height: 40000 }).zoom).toBe(80);
+    expect(frameRect({ x: 2, y: 3, w: 2, h: 2 }, { width: 60000, height: 40000 }, size).zoom).toBe(80);
   });
   it('clamps the centre to the office outline', () => {
     const b = outline(office, WALL_HIGH);
@@ -351,8 +368,8 @@ describe('a map with an origin, and a framed overview', () => {
           }
         }
       } else {
-        // no zoom fits: the fallback is the smallest zoom, centred on the frame
-        expect(cam.zoom).toBe(ZOOMS[0]);
+        // no zoom fits: the fallback is the furthest framing zoom, centred on the frame
+        expect(cam.zoom).toBe(FRAME_MIN);
       }
     }
     // every storey count 1..12 fits at 1440x900 (the smallest zoom, 16, already fits the tallest tower), so the fallback branch never runs here
@@ -361,9 +378,9 @@ describe('a map with an origin, and a framed overview', () => {
     expect(zooms[1]).toBeGreaterThanOrEqual(zooms[12]);
   });
 
-  it('overview in a small view falls back to the smallest zoom, centred on the frame', () => {
+  it('overview in a small view falls back to the furthest framing zoom, centred on the frame', () => {
     const cam = overview(sizeFor(12), { width: 400, height: 300 }, STREET_FRAME);
-    expect(cam.zoom).toBe(ZOOMS[0]);
+    expect(cam.zoom).toBe(FRAME_MIN);
     const c = boxCentre(outlineOf(STREET_FRAME, towerHeight(12)));
     expect(centreOf(cam).x).toBeCloseTo(c.x, 6);
     expect(centreOf(cam).y).toBeCloseTo(c.y, 6);
@@ -382,6 +399,47 @@ describe('a map with an origin, and a framed overview', () => {
       }
       const f = frameRect({ x: 2, y: 2, w: 10, h: 8 }, view, size, turn);
       expect(f).toEqual(frameRect({ x: 2, y: 2, w: 10, h: 8 }, view, { ...size, x: 0, y: 0 }, turn));
+    }
+  });
+});
+
+describe('the building view over the island', () => {
+  const islandSize = (n: number) => ({ ...ISLAND_BOUNDS, land: ISLAND, top: towerHeight(n), tower: TOWER_RECT });
+  const street = { width: 1440, height: 900 };
+
+  it('keeps a centre inside the island as it is', () => {
+    for (const [x, y] of [[11, 25], [27, 20], [-10, 5], [30, -10]]) {
+      const c: Cam = { cx: x, cy: y, zoom: 24, turn: 0 };
+      expect(clampCam(c, islandSize(4))).toEqual(c);
+    }
+  });
+
+  it('pulls a centre off the island to the nearest point on its outline, not to the bounds\' corner', () => {
+    // South and east of the island (where the tower's roof limit is not nearer), the bounds' corners are off the island
+    // and the clamp lands on the outline itself.
+    for (const [x, y] of [[37, 30], [-20, 30], [45, 10], [10, 40], [500, 500]]) {
+      const c = clampCam({ cx: x, cy: y, zoom: 24, turn: 0 }, islandSize(4));
+      const want = nearestOnPolygon(ISLAND, x, y);
+      expect(c.cx, `(${x}, ${y})`).toBeCloseTo(want.x, 6);
+      expect(c.cy, `(${x}, ${y})`).toBeCloseTo(want.y, 6);
+    }
+  });
+
+  it('still lets the roof of a 12-storey tower be centred at zoom 180', () => {
+    const top = towerHeight(12), f = floorAt(project({ x: 11, y: 7.5, h: top }));
+    const c: Cam = { cx: f.x, cy: f.y, zoom: 180, turn: 0 };
+    expect(clampCam(c, islandSize(12))).toEqual(c);
+  });
+
+  it.each([0, 1, 2, 3])('at turn %s, dragging to any extreme keeps the centre over the island or the tower', (turn) => {
+    const g = islandSize(4);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+      let c: Cam = { cx: 15, cy: 11.5, zoom: 24, turn };
+      for (let i = 0; i < 200; i++) c = panBy(c, dx * 40, dy * 40, street, g);
+      const onIsland = inPolygon(ISLAND, c.cx, c.cy) || edgeDistance(ISLAND, c.cx, c.cy) < 1e-6;
+      const b = outline(TOWER_RECT, towerHeight(4), turn), s = project({ x: c.cx, y: c.cy, h: 0 }, turn);
+      const onTower = s.x >= b.minX - 1e-6 && s.x <= b.maxX + 1e-6 && s.y >= b.minY - 1e-6 && s.y <= b.maxY + 1e-6;
+      expect(onIsland || onTower, `drag ${dx},${dy}: (${c.cx}, ${c.cy})`).toBe(true);
     }
   });
 });

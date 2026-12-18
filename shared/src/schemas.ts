@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_MODEL, MODELS, TASK_STATUSES } from './constants.js';
+import { BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, PROVIDERS, TASK_STATUSES, isModelOf, isProviderOrder } from './constants.js';
 
-const ModelSchema = z.enum(MODELS);
+const ProviderSchema = z.enum(PROVIDERS);
 const TaskStatusSchema = z.enum(TASK_STATUSES);
 
 export const Division = z.object({ slug: z.string(), label: z.string(), color: z.string(), order: z.number() });
@@ -35,7 +35,8 @@ export const HiredAgent = z.object({
   nickname: z.string(),
   emoji: z.string(),
   color: z.string(),
-  model: ModelSchema,
+  provider: ProviderSchema,
+  model: z.string(),
   personaHash: z.string(),
   extraInstructions: z.string(),
   deskIndex: z.number(),
@@ -49,6 +50,7 @@ export const Department = z.object({
   division: z.string(),
   label: z.string(),
   color: z.string(),
+  template: z.string().optional(),
   order: z.number(),
   agentIds: z.array(z.number()),
 });
@@ -79,11 +81,13 @@ export const Task = z.object({
   startedAt: z.string().nullable(),
   finishedAt: z.string().nullable(),
   currentAction: z.string().nullable(),
+  /** The provider the task runs on when it fell back from its agent's (spec §6); null on the agent's own. */
+  runningOn: z.string().nullable().optional(),
 });
 export type Task = z.infer<typeof Task>;
 
 /** `waiting`: the task waits for the Claude plan's reset (P9). */
-export const TaskEventKind = z.enum(['said', 'action', 'action_failed', 'approval', 'finished', 'waiting']);
+export const TaskEventKind = z.enum(['said', 'action', 'action_failed', 'approval', 'finished', 'waiting', 'replied', 'provider']);
 export type TaskEventKind = z.infer<typeof TaskEventKind>;
 
 export const TaskEvent = z.object({
@@ -127,10 +131,23 @@ export type ClaudeStatus = z.infer<typeof ClaudeStatus>;
 export const ClaudeView = ClaudeStatus.extend({ held: z.string().nullable() });
 export type ClaudeView = z.infer<typeof ClaudeView>;
 
+/** One provider's card in Settings: installed, signed in, and whether its engine exists yet. */
+export const ProviderStatus = z.object({
+  provider: ProviderSchema,
+  installed: z.boolean(),
+  state: z.enum(CLAUDE_STATES),
+  detail: z.string().nullable(),
+  checkedAt: z.string().nullable(),
+  runnable: z.boolean(),
+});
+export type ProviderStatus = z.infer<typeof ProviderStatus>;
+
 export const SettingsView = z.object({
   defaultBudgetUsd: z.number(),
   concurrency: z.number(),
   claude: ClaudeView,
+  providers: z.array(ProviderStatus),
+  providerOrder: z.array(ProviderSchema),
 });
 export type SettingsView = z.infer<typeof SettingsView>;
 
@@ -165,14 +182,37 @@ const money = z.number().min(BUDGET_MIN_USD).max(BUDGET_MAX_USD);
 export const HireBody = z.object({
   slug: z.string(),
   nickname: z.string().min(1).optional(),
-  model: ModelSchema.default(DEFAULT_MODEL),
+  department: z.string().trim().min(1).max(60).optional(),
+  provider: ProviderSchema.default('claude'),
+  /** Left out, the server takes the provider's default model. */
+  model: z.string().optional(),
   extraInstructions: z.string().default(''),
-});
+}).refine((b) => b.model === undefined || isModelOf(b.provider, b.model), { message: "That model isn't one of the provider's", path: ['model'] });
 export type HireBody = z.infer<typeof HireBody>;
+
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Color must be a 6-digit hex code');
+const DepartmentTemplateSchema = z.enum(DEPARTMENT_TEMPLATES);
+
+export const CreateDepartmentBody = z.object({
+  label: z.string().trim().min(1).max(40),
+  template: DepartmentTemplateSchema.default('default'),
+  color: hexColor.optional(),
+});
+export type CreateDepartmentBody = z.infer<typeof CreateDepartmentBody>;
+
+export const EditDepartmentBody = z.object({
+  label: z.string().trim().min(1).max(40).optional(),
+  template: DepartmentTemplateSchema.optional(),
+  color: hexColor.optional(),
+  order: z.number().int().min(0).optional(),
+});
+export type EditDepartmentBody = z.infer<typeof EditDepartmentBody>;
 
 export const EditAgentBody = z.object({
   nickname: z.string().min(1).optional(),
-  model: ModelSchema.optional(),
+  provider: ProviderSchema.optional(),
+  /** Checked against the provider the agent ends up with, on the server. */
+  model: z.string().optional(),
   extraInstructions: z.string().optional(),
 });
 export type EditAgentBody = z.infer<typeof EditAgentBody>;
@@ -216,6 +256,7 @@ export const SettingsPutBody = z
   .object({
     defaultBudgetUsd: money.optional(),
     concurrency: z.number().int().min(CONCURRENCY_MIN).max(CONCURRENCY_MAX).optional(),
+    providerOrder: z.array(ProviderSchema).refine(isProviderOrder, 'Name every provider exactly once').optional(),
   })
   .strict();
 export type SettingsPutBody = z.infer<typeof SettingsPutBody>;

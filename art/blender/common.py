@@ -63,6 +63,7 @@ def material(name, colour, emission=None, strength=0, alpha=1, roughness=0.6, me
     if mat:
         return mat
     mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
     mat.use_backface_culling = True  # exported as single-sided: every part is a closed solid or an outward-facing pane
     bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Base Color"].default_value = (*linear(colour), 1)

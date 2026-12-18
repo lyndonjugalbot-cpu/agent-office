@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { claudeBinaryCandidates, resolveClaudeBinary } from '../../src/claude/binary.js';
+import { asUnpackedPath, claudeBinaryCandidates, resolveClaudeBinary } from '../../src/claude/binary.js';
 
 const P = '@anthropic-ai/claude-agent-sdk-';
 
@@ -32,5 +32,17 @@ describe('resolveClaudeBinary', () => {
     const p = resolveClaudeBinary();
     expect(p).toMatch(new RegExp(`claude-agent-sdk-${process.platform}-${process.arch}(-musl)?/claude(\\.exe)?$`));
     expect(existsSync(p as string)).toBe(true);
+  });
+  it('rewrites Electron app.asar paths to app.asar.unpacked for child_process.spawn', () => {
+    expect(asUnpackedPath('/App/Resources/app.asar/node_modules/pkg/claude')).toBe('/App/Resources/app.asar.unpacked/node_modules/pkg/claude');
+    expect(asUnpackedPath('C:\\App\\resources\\app.asar\\node_modules\\pkg\\claude.exe')).toBe('C:\\App\\resources\\app.asar.unpacked\\node_modules\\pkg\\claude.exe');
+    expect(asUnpackedPath('/usr/local/bin/claude')).toBe('/usr/local/bin/claude');
+    const got = resolveClaudeBinary({
+      platform: 'darwin',
+      arch: 'arm64',
+      resolve: (id) => `/App/Resources/app.asar/node_modules/${id}`,
+      exists: (p) => p.includes('app.asar.unpacked'),
+    });
+    expect(got).toBe(`/App/Resources/app.asar.unpacked/node_modules/${P}darwin-arm64/claude`);
   });
 });

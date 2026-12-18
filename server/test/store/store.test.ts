@@ -42,8 +42,8 @@ describe('migrations', () => {
     const { default: Database } = await import('better-sqlite3');
     const db = new Database(file);
     const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
-    expect(names).toEqual(['approvals', 'hired_agents', 'projects', 'settings', 'task_events', 'tasks']);
-    expect(db.pragma('user_version', { simple: true })).toBe(2);
+    expect(names).toEqual(['approvals', 'departments', 'hired_agents', 'projects', 'settings', 'task_events', 'tasks']);
+    expect(db.pragma('user_version', { simple: true })).toBe(6);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     db.close();
   });
@@ -61,6 +61,40 @@ describe('migrations', () => {
     const up = openStore(file);
     expect(up.tasks.get(1)!.sessionCostUsd).toBe(0);
     up.close();
+  });
+  it('003 makes every existing agent a Claude agent', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ao-db-')), 'o.db');
+    const { default: Database } = await import('better-sqlite3');
+    const { readFileSync } = await import('node:fs');
+    const v2 = new Database(file);
+    for (const m of ['001_init.sql', '002_session_cost.sql']) v2.exec(readFileSync(new URL(`../../migrations/${m}`, import.meta.url), 'utf8'));
+    v2.pragma('user_version = 2');
+    v2.exec("INSERT INTO hired_agents (roster_slug, division, nickname, emoji, color, model, persona_snapshot, persona_hash, desk_index, hired_at) VALUES ('a','d','n','e','c','claude-opus-5-5','p','h',0,'t')");
+    v2.close();
+    const up = openStore(file);
+    expect(up.agents.get(1)!.provider).toBe('claude');
+    up.close();
+  });
+  it('004 adds tasks.session_provider; older tasks read as null (their sessions are Claude\'s)', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ao-db-')), 'o.db');
+    const { default: Database } = await import('better-sqlite3');
+    const { readFileSync } = await import('node:fs');
+    const v3 = new Database(file);
+    for (const m of ['001_init.sql', '002_session_cost.sql', '003_agent_provider.sql']) v3.exec(readFileSync(new URL(`../../migrations/${m}`, import.meta.url), 'utf8'));
+    v3.pragma('user_version = 3');
+    v3.exec("INSERT INTO hired_agents (roster_slug, division, nickname, emoji, color, model, persona_snapshot, persona_hash, desk_index, hired_at) VALUES ('a','d','n','e','c','claude-opus-5-5','p','h',0,'t')");
+    v3.exec("INSERT INTO projects (name, folder_path, created_at) VALUES ('p','/p','t')");
+    v3.exec("INSERT INTO tasks (project_id, agent_id, instructions, status, budget_usd, session_id, created_at) VALUES (1,1,'i','done',1,'s1','t')");
+    v3.close();
+    const up = openStore(file);
+    expect(up.tasks.get(1)!.sessionProvider).toBeNull();
+    expect(up.tasks.update(1, { sessionProvider: 'chatgpt' }).sessionProvider).toBe('chatgpt');
+    up.close();
+  });
+  it('005 adds tasks.run_provider; older tasks run on their agent\'s provider (null)', () => {
+    s.tasks.insert(task());
+    expect(s.tasks.get(1)!.runProvider).toBeNull();
+    expect(s.tasks.update(1, { runProvider: 'chatgpt' }).runProvider).toBe('chatgpt');
   });
   it('enforces foreign keys', () => {
     expect(() => s.tasks.insert(task({ projectId: 99 }))).toThrow();
@@ -208,5 +242,20 @@ describe('approvals', () => {
     s.approvals.insert(approval({ taskId: 2 }));
     expect(s.approvals.cancelPending('t', 2)).toHaveLength(1);
     expect(s.approvals.list({ status: 'pending' }).map((a) => a.taskId)).toEqual([1]);
+  });
+});
+
+describe('departments', () => {
+  it('insert/get/update/list/remove round-trip', () => {
+    const d = s.departments.insert({
+      slug: 'growth-lab', label: 'Growth Lab', color: '#c65d7b', template: 'marketing', sortOrder: 0, createdAt: '2026-12-15T00:00:00.000Z',
+    });
+    expect(s.departments.get('growth-lab')).toEqual(d);
+    expect(s.departments.list()).toEqual([d]);
+    const updated = s.departments.update('growth-lab', { label: 'Growth Studio', template: 'design' });
+    expect(updated).toMatchObject({ slug: 'growth-lab', label: 'Growth Studio', template: 'design' });
+    s.departments.remove('growth-lab');
+    expect(s.departments.get('growth-lab')).toBeUndefined();
+    expect(() => s.departments.update('missing', { label: 'x' })).toThrow(NotFoundError);
   });
 });

@@ -16,9 +16,9 @@ const API_HEADERS = { origin: 'http://localhost:7421', 'content-type': 'applicat
 const hiredByThisTest = new Set<number>();
 
 /** Hires an agent through the API (nickname defaults to the persona name) and returns its id. */
-export async function hire(from: Page | APIRequestContext, slug: string): Promise<number> {
+export async function hire(from: Page | APIRequestContext, slug: string, provider?: 'claude' | 'chatgpt'): Promise<number> {
   const request = 'request' in from ? from.request : from;
-  const res = await request.post('/api/team', { headers: API_HEADERS, data: { slug } });
+  const res = await request.post('/api/team', { headers: API_HEADERS, data: provider ? { slug, provider } : { slug } });
   expect(res.ok()).toBeTruthy();
   const id = (await res.json()).id as number;
   hiredByThisTest.add(id);
@@ -83,6 +83,13 @@ export async function enterFloor(page: Page, floorId: string): Promise<void> {
   await waitUntilStill(page);
 }
 
+/** Escape back to the building view from a floor, and wait until nothing is moving. */
+export async function leaveToBuilding(page: Page): Promise<void> {
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('office-map')).toHaveAttribute('data-place', 'building');
+  await waitUntilStill(page);
+}
+
 /** Clicks the agent's floor sign and waits until data-place is that floor and nothing is moving. */
 export async function enterFloorOf(page: Page, agentId: number): Promise<string> {
   const floor = await floorOf(page, agentId);
@@ -112,7 +119,7 @@ export async function street(page: Page): Promise<StreetReading> {
 
 export type LookKind = 'tower' | 'windows' | 'base' | 'props' | 'lamps' | 'trees' | 'cars';
 export interface LookReading {
-  loaded: boolean; fallback: boolean; bloom: boolean; storeys: number; bands: number[];
+  loaded: boolean; fallback: boolean; bloom: boolean; storeys: number; trims: number[];
   /** Each storey's drawn alpha. */
   shown: number[];
   settled: Record<LookKind, 'loading' | 'loaded' | 'failed'>;
@@ -132,18 +139,30 @@ export async function look(page: Page): Promise<LookReading> {
   return reading!;
 }
 
+interface FrameReading { calls: number; triangles: number; leavesDrawn: boolean }
+
 /** What the last whole frame drew (every pass, shadows included), from the dev hook; null until the hook exists. */
-export async function renderInfo(page: Page): Promise<{ calls: number; triangles: number }> {
-  let reading: { calls: number; triangles: number } | null = null;
+export async function renderInfo(page: Page): Promise<FrameReading> {
+  let reading: FrameReading | null = null;
   await expect
     .poll(async () => {
       reading = await page.evaluate(
-        () => (window as unknown as { __agentOfficeRenderInfo?: () => { calls: number; triangles: number } }).__agentOfficeRenderInfo?.() ?? null,
+        () => (window as unknown as { __agentOfficeRenderInfo?: () => FrameReading }).__agentOfficeRenderInfo?.() ?? null,
       );
       return reading;
     }, { message: 'the render info hook exists' })
     .not.toBeNull();
   return reading!;
+}
+
+/** Signs the e2e server's fake ChatGPT in or out (it reads this file on every check) and has it check now. */
+export async function setFakeChatgpt(page: Page, state: 'signed_in' | 'signed_out'): Promise<void> {
+  const dir = join(prepareE2eEnv().home, '.agent-office');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'fake-chatgpt'), state);
+  const res = await page.request.post('/api/providers/chatgpt/status', { headers: API_HEADERS, data: {} });
+  expect(res.ok()).toBeTruthy();
+  expect((await res.json()).state).toBe(state);
 }
 
 /**

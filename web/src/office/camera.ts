@@ -2,10 +2,19 @@
  * The isometric camera. A Cam centres on a floor point in tiles; zoom is screen px per world unit. "Zoom-1 screen"
  * units are those of iso.project. Screen points are CSS pixels relative to the canvas top-left.
  */
+import { edgeDistance, inPolygon, nearestOnPolygon } from './island';
 import { floorAt, outline, project, WALL_HIGH, type Bounds, type ScreenPt, type WorldPt } from './iso';
 import type { Pt, TileRect } from './tiles';
 
-export const ZOOMS = [16, 24, 36, 54, 80] as const;
+/**
+ * Wheel zoom levels. Framing only picks those from FRAME_MIN to FRAME_MAX: the three below are for looking further out
+ * by hand, at the land round the building, and the two above for looking closer.
+ */
+export const ZOOMS = [5, 7, 11, 16, 24, 36, 54, 80, 120, 180] as const;
+/** The furthest zoom that overview and frameRect pick, and their fallback when nothing fits. */
+export const FRAME_MIN = 16;
+/** The closest zoom that overview and frameRect pick. */
+const FRAME_MAX = 80;
 export const GLIDE_MS = 600;
 /** A quarter turn. */
 export const TURN_MS = 400;
@@ -17,7 +26,11 @@ export interface Cam { cx: number; cy: number; zoom: number; turn: number }
  * towerHeight(n) for the building. `tower` is set for the building view only, and switches the clamp to the ground's
  * (clampCam): the map's rect is then the ground and `tower` the tower's footprint.
  */
-export interface MapSize { x?: number; y?: number; w: number; h: number; top: number; tower?: TileRect }
+export interface MapSize {
+  x?: number; y?: number; w: number; h: number; top: number; tower?: TileRect;
+  /** The building view's ground outline (the island): when set, the clamp keeps the centre over it, not the rect. */
+  land?: readonly Pt[];
+}
 
 /** 0-3, for the turn a camera rests at. */
 export const normaliseTurn = (turn: number): 0 | 1 | 2 | 3 => (((Math.round(turn) % 4) + 4) % 4) as 0 | 1 | 2 | 3;
@@ -48,7 +61,8 @@ const EPS = 1e-9;
 
 /**
  * The building view's clamp. The ground is a diamond on screen, so the box clamp floors use would let the centre reach
- * the empty corners of its screen box. Here the centre's floor point stays on the ground's rect (at any turn), or inside
+ * the empty corners of its screen box. Here the centre's floor point stays on the ground (the island's outline when
+ * `land` is set, else the rect), at any turn, or inside
  * the screen box of the tower up to its roof (the pre-street building clamp), so the roof of a tall tower can still be
  * centred at the closest zoom. Outside both, it goes to whichever of the two clamped points is nearer on screen.
  * With the agent panel open the middle of the uncovered part (the centre less half the `covered` width) is what is
@@ -59,10 +73,15 @@ function clampToGround(cam: Cam, size: MapSize, tower: TileRect, covered: number
   const u = { x: c.x - shift, y: c.y };
   const f = shift === 0 ? { x: cam.cx, y: cam.cy } : floorAt(u, cam.turn);
   const x0 = size.x ?? 0, y0 = size.y ?? 0, x1 = x0 + size.w, y1 = y0 + size.h;
-  if (f.x >= x0 - EPS && f.x <= x1 + EPS && f.y >= y0 - EPS && f.y <= y1 + EPS) return cam;
+  const land = size.land;
+  const inside = land
+    ? inPolygon(land, f.x, f.y) || edgeDistance(land, f.x, f.y) <= EPS
+    : f.x >= x0 - EPS && f.x <= x1 + EPS && f.y >= y0 - EPS && f.y <= y1 + EPS;
+  if (inside) return cam;
   const b = outline(tower, size.top, cam.turn);
   if (u.x >= b.minX - EPS && u.x <= b.maxX + EPS && u.y >= b.minY - EPS && u.y <= b.maxY + EPS) return cam;
-  const onGround = project({ x: clamp(f.x, x0, x1), y: clamp(f.y, y0, y1), h: 0 }, cam.turn);
+  const g = land ? nearestOnPolygon(land, f.x, f.y) : { x: clamp(f.x, x0, x1), y: clamp(f.y, y0, y1) };
+  const onGround = project({ x: g.x, y: g.y, h: 0 }, cam.turn);
   const onTower = { x: clamp(u.x, b.minX, b.maxX), y: clamp(u.y, b.minY, b.maxY) };
   const p = dist2(u, onGround) <= dist2(u, onTower) ? onGround : onTower;
   return camAt({ x: p.x + shift, y: p.y }, cam.zoom, cam.turn);
@@ -70,6 +89,7 @@ function clampToGround(cam: Cam, size: MapSize, tower: TileRect, covered: number
 
 const largestFit = (b: Bounds, view: View): number | null => {
   for (let i = ZOOMS.length - 1; i >= 0; i--) {
+    if (ZOOMS[i] > FRAME_MAX || ZOOMS[i] < FRAME_MIN) continue;
     if ((b.maxX - b.minX) * ZOOMS[i] <= view.width && (b.maxY - b.minY) * ZOOMS[i] <= view.height) return ZOOMS[i];
   }
   return null;
@@ -84,12 +104,12 @@ const centreCam = (b: Bounds, zoom: number, turn: number): Cam =>
  */
 export function overview(size: MapSize, view: View, frame?: TileRect): Cam {
   const b = frame ? outline(frame, size.top, 0) : officeOutline(size, 0);
-  return clampCam(centreCam(b, largestFit(b, view) ?? ZOOMS[0], 0), size);
+  return clampCam(centreCam(b, largestFit(b, view) ?? FRAME_MIN, 0), size);
 }
 
 export function frameRect(rect: TileRect, view: View, size: MapSize, turn = 0): Cam {
   const b = outline({ x: rect.x - 1, y: rect.y - 1, w: rect.w + 2, h: rect.h + 2 }, WALL_HIGH, turn);
-  return clampCam(centreCam(b, largestFit(b, view) ?? ZOOMS[0], turn), size);
+  return clampCam(centreCam(b, largestFit(b, view) ?? FRAME_MIN, turn), size);
 }
 
 export function toScreen(cam: Cam, view: View, p: WorldPt): ScreenPt {

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { RosterStatus } from '@agent-office/shared';
+import { PROVIDER_LABELS, type Provider, type RosterStatus } from '@agent-office/shared';
 import { Approvals } from './approvals/approvals.js';
 import { appPaths, blockedRoots, ensureAppDirs, type AppPaths } from './config/paths.js';
 import { ClaudeAuth, binaryProbe, fakeProbe, FAKE_AUTH_FILE, type AuthProbe } from './claude/auth-status.js';
@@ -9,6 +9,9 @@ import { REMOVED_KEY_LOG, removeStoredApiKey } from './config/config-file.js';
 import { PlanUsageStore } from './claude/plan-usage.js';
 import { SignInHold } from './claude/sign-in-hold.js';
 import { createSettings, type SettingsService } from './config/settings.js';
+import { CodexEngine, realCodexClient } from './providers/codex-engine.js';
+import { ProviderAuthRunner, fakeProviderAuthRunner, type ProviderAuth } from './providers/auth.js';
+import { ProviderStatuses, fakeProviderProbes, realProviderProbes, resolveCodexBinary, type ProviderProbes } from './providers/status.js';
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS } from './gate/findings.js';
 import { execGit } from './git.js';
@@ -42,6 +45,10 @@ export interface AppDeps {
   settings: SettingsService;
   plan: PlanUsageStore;
   claude: ClaudeAuth;
+  /** ChatGPT's and Gemini's sign-in status, and all three cards for Settings. */
+  providerStatuses: ProviderStatuses;
+  /** Launches a provider's subscription login or logout CLI from Settings. */
+  providerAuth: ProviderAuth;
   /** Holds the queue after a sign-in failure; only the owner's Check again opens a latched one (R13, R22). */
   signInHold: SignInHold;
 }
@@ -76,7 +83,7 @@ function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: stri
  * `home` is the app-data base (its `.agent-office` folder; AGENT_OFFICE_HOME, else the home folder).
  * `realHome` is the owner's real home, used by the gate, Projects and the folder browser (R31).
  */
-export function createApp(o: { home?: string; realHome?: string; engine?: AgentEngine; authProbe?: AuthProbe } = {}): AppDeps {
+export function createApp(o: { home?: string; realHome?: string; bundledRosterDir?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth } = {}): AppDeps {
   const paths = appPaths(o.home);
   const realHome = o.realHome ?? homedir();
   ensureAppDirs(paths); // before openStore: the store's folder must exist, owner-only
@@ -84,7 +91,13 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   if (removeStoredApiKey(paths)) console.log(REMOVED_KEY_LOG);
   const store = openStore(paths.db);
   const events = new EventBus();
-  const roster = new Roster({ dir: paths.rosterDir, url: process.env.AGENT_OFFICE_ROSTER_URL ?? DEFAULT_ROSTER_URL, git: execGit });
+  const bundledDir = o.bundledRosterDir ?? process.env.AGENT_OFFICE_BUNDLED_ROSTER;
+  const roster = new Roster({
+    dir: paths.rosterDir,
+    url: process.env.AGENT_OFFICE_ROSTER_URL ?? DEFAULT_ROSTER_URL,
+    git: execGit,
+    ...(bundledDir ? { bundledDir } : {}),
+  });
   const team = new Team({ store, roster, events });
   const projects = new Projects({ store, events, git: execGit, blockedRoots: blockedRoots(paths, realHome), home: realHome });
 
@@ -114,17 +127,43 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
   });
   // R13, R22: from a sign-in failure until the re-check settles the queue starts nothing, and a refusal the check
   // can't see keeps it closed until the owner's Check again.
+  // Fake status checks whenever the engine is fake, as for Claude's (P3): tests and e2e start no tool.
+  const providerStatuses = new ProviderStatuses({
+    probes: o.providerProbes ?? (isFake(o) ? fakeProviderProbes(join(paths.root, 'fake-chatgpt')) : realProviderProbes()),
+    // A provider that becomes signed in may start its waiting work.
+    onChange: () => {
+      settingsRef?.announce();
+      if (scheduler) scheduler.kick();
+    },
+  });
   const signInHold = new SignInHold({ claude, announce: () => settingsRef?.announce(), kick: () => sched().kick() });
   const settings = createSettings({
     store,
     events,
     claude: () => ({ ...claude.status(), held: signInHold.held() }),
+    providers: () => providerStatuses.statuses({ ...claude.status(), held: signInHold.held() }),
     onLimitsChanged: () => sched().kick(),
   });
   settingsRef = settings;
   const plan = new PlanUsageStore({ store, events });
+  const claudeEngine = pickEngine(o, paths, realHome);
+  // With a fake engine every provider runs on it (tests, e2e: no tool is ever started). Otherwise ChatGPT runs through
+  // the `codex` on PATH, on the owner's ChatGPT sign-in only (spec §5).
+  const codexBin = isFake(o) ? null : resolveCodexBinary();
+  const providerAuth: ProviderAuth = o.providerAuth ?? (isFake(o)
+    ? fakeProviderAuthRunner()
+    : new ProviderAuthRunner({ claudeConfigDir: paths.claudeConfigDir, claudeBin: resolveClaudeBinary, codexBin: resolveCodexBinary }));
+  const chatgptEngine = isFake(o) ? claudeEngine : new CodexEngine({
+    client: () => realCodexClient(codexBin),
+    credential: () => (providerStatuses.signedIn('chatgpt') ? 'none' : `chatgpt-${providerStatuses.state('chatgpt')}`),
+  });
+  const engineFor = (p: Provider): AgentEngine => {
+    if (p === 'chatgpt') return chatgptEngine;
+    if (p === 'claude') return claudeEngine;
+    throw new Error(`${PROVIDER_LABELS[p]} agents are coming soon.`);
+  };
   const runner = new Runner({
-    engine: pickEngine(o, paths, realHome),
+    engineFor,
     store,
     events,
     approvals,
@@ -134,7 +173,7 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     onTaskChanged: (taskId) => events.emit({ type: 'task.updated', task: sched().view(taskId) }),
     onRateLimit: (m) => plan.record(m),
     // An assistant rate_limit error is the plan's limit only with a good sign-in (spec §6.2).
-    signedIn: () => claude.signedIn(),
+    signedIn: (p) => (p === 'claude' ? claude.signedIn() : providerStatuses.signedIn(p)),
   });
   scheduler = new TaskScheduler({
     store,
@@ -143,14 +182,15 @@ export function createApp(o: { home?: string; realHome?: string; engine?: AgentE
     events,
     team,
     projects,
-    settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd() }),
+    settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd(), providerOrder: settings.providerOrder() }),
     plan,
     // Nothing starts until a sign-in is known, nor while a sign-in failure holds the queue.
-    signedIn: () => signInHold.open(),
+    // A provider's work starts only once its sign-in is known good: Claude's through the sign-in hold (R13, R22).
+    signedIn: (p) => (p === 'claude' ? signInHold.open() : providerStatuses.signedIn(p)),
     onSignInFailed: (message) => signInHold.failed(message),
   });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, plan, claude, signInHold };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, plan, claude, providerStatuses, providerAuth, signInHold };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */

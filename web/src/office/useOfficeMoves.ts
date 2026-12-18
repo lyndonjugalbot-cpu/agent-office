@@ -2,18 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useOffice, type Place } from '../state/store';
 import {
   clampCam, coveredWidth, framedBeside, frameRect, GLIDE_MS, glideAt, normaliseTurn, overview, shiftForPanel, TURN_MS,
-  ZOOMS, type Cam, type Glide, type MapSize, type View,
+  FRAME_MIN, type Cam, type Glide, type MapSize, type View,
 } from './camera';
 import { WALL_HIGH } from './iso';
 import { emptyFloor, type FloorMap } from './layout';
 import { prefersReducedMotion } from './motion';
 import { FLOOR_D, FLOOR_W } from './tiles';
-import { GROUND, STREET_FRAME } from './street';
-import { TOWER_RECT, towerHeight } from './tower';
+import { ISLAND, ISLAND_BOUNDS } from './island';
+import { STREET_FRAME } from './street';
+import { STAGGER_SPAN, TOWER_RECT, towerHeight } from './tower';
 import { landTurn, MOVE_MS, pressTurn, stagingAt, type Move, type Staging, type TurnQueue } from './transition';
 
 /** The building view's map: the whole ground (the street included), as tall as the tower; panning stays on the ground. */
-const towerSize = (count: number): MapSize => ({ ...GROUND, top: towerHeight(count), tower: TOWER_RECT });
+/** The tower's footprint, grown by the most any storey is staggered. */
+const TOWER_SPAN = {
+  x: TOWER_RECT.x - STAGGER_SPAN.x, y: TOWER_RECT.y - STAGGER_SPAN.y,
+  w: TOWER_RECT.w + 2 * STAGGER_SPAN.x, h: TOWER_RECT.h + 2 * STAGGER_SPAN.y,
+};
+const towerSize = (count: number): MapSize => ({ ...ISLAND_BOUNDS, land: ISLAND, top: towerHeight(count), tower: TOWER_SPAN });
 const FLOOR_SIZE: MapSize = { w: FLOOR_W, h: FLOOR_D, top: WALL_HIGH };
 
 export const floorIndexOf = (floors: readonly FloorMap[], agentId: number): number =>
@@ -101,7 +107,7 @@ export function useOfficeMoves(input: OfficeMovesInput): OfficeMoves {
   // Floor stays mounted (hidden by its staging) in the building view, so its models load with the tower's.
   const sceneFloor = displayed ?? lastShown.current?.floor ?? floors[0];
 
-  const cam = useRef<Cam>({ cx: 0, cy: 0, zoom: ZOOMS[0], turn: partsTurn });
+  const cam = useRef<Cam>({ cx: 0, cy: 0, zoom: FRAME_MIN, turn: partsTurn });
   const glide = useRef<Glide | null>(null);
   /** The camera still shows the framing it was last sent to (no pan or wheel zoom since): the agent panel re-frames it. */
   const framed = useRef(true);
@@ -299,9 +305,17 @@ export function useOfficeMoves(input: OfficeMovesInput): OfficeMoves {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The place went back to the building without us (resetCamera inside a floor): leave as the Building button does.
+  // Sync external place changes (resetCamera inside a floor, or Visit from DepartmentsScreen) into the 3D scene.
   useEffect(() => {
-    if (place.kind === 'building' && shownRef.current !== null && move.current?.kind !== 'leave') leave();
+    if (place.kind === 'building' && shownRef.current !== null && move.current?.kind !== 'leave') {
+      leave();
+    } else if (place.kind === 'floor' && place.floorId !== shownRef.current && !busy()) {
+      const i = live.current.floors.findIndex((f) => f.id === place.floorId);
+      if (i >= 0) {
+        if (shownRef.current === null) enter(i);
+        else change(i);
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [place]);
 

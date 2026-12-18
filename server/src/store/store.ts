@@ -1,12 +1,13 @@
 import Database from 'better-sqlite3';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Approval, TaskEvent, TaskEventKind } from '@agent-office/shared';
 import { ConflictError, NotFoundError } from '../errors.js';
-import type { AgentRow, ProjectRow, Store, TaskRow } from './types.js';
+import type { AgentRow, DepartmentRow, ProjectRow, Store, TaskRow } from './types.js';
 
-const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'migrations');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const MIGRATIONS_DIR = existsSync(join(HERE, 'migrations')) ? join(HERE, 'migrations') : join(HERE, '..', '..', 'migrations');
 
 type Db = Database.Database;
 type Rec = Record<string, unknown>;
@@ -79,13 +80,13 @@ export function openStore(file: string): Store {
   migrate(db);
 
   const agentT = table<AgentRow>(db, 'hired_agents', 'Agent', [
-    'rosterSlug', 'division', 'nickname', 'emoji', 'color', 'model', 'personaSnapshot', 'personaHash',
+    'rosterSlug', 'division', 'nickname', 'emoji', 'color', 'provider', 'model', 'personaSnapshot', 'personaHash',
     'extraInstructions', 'deskIndex', 'hiredAt', 'firedAt',
   ]);
   const projectT = table<ProjectRow>(db, 'projects', 'Project', ['name', 'folderPath', 'brief', 'createdAt']);
   const taskT = table<TaskRow>(db, 'tasks', 'Task', [
     'projectId', 'agentId', 'instructions', 'status', 'budgetUsd', 'costUsd', 'sessionId', 'error',
-    'createdAt', 'startedAt', 'finishedAt', 'nextPrompt', 'sessionCostUsd',
+    'createdAt', 'startedAt', 'finishedAt', 'nextPrompt', 'sessionCostUsd', 'sessionProvider', 'runProvider',
   ]);
   const approvalT = table<Approval>(
     db,
@@ -115,6 +116,16 @@ export function openStore(file: string): Store {
     const where = conds.length ? ` WHERE ${conds.join(' AND ')}` : '';
     return (db.prepare(`SELECT * FROM ${from}${where} ${tail}`).all(...(args as never[])) as Rec[]).map((r) => tbl.read(r)!);
   };
+
+  const readDept = (r: Rec | undefined): DepartmentRow | undefined =>
+    !r ? undefined : {
+      slug: r.slug as string,
+      label: r.label as string,
+      color: r.color as string,
+      template: r.template as string,
+      sortOrder: r.sort_order as number,
+      createdAt: r.created_at as string,
+    };
 
   const store: Store = {
     settings: {
@@ -204,6 +215,33 @@ export function openStore(file: string): Store {
           for (const a of pend) db.prepare("UPDATE approvals SET status = 'cancelled', resolved_at = ? WHERE id = ?").run(at, a.id);
           return pend.map((a) => approvalT.get(a.id)!);
         })(),
+    },
+    departments: {
+      insert: (d) => {
+        db.prepare('INSERT INTO departments (slug, label, color, template, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+          d.slug, d.label, d.color, d.template, d.sortOrder, d.createdAt,
+        );
+        return readDept(db.prepare('SELECT * FROM departments WHERE slug = ?').get(d.slug) as Rec | undefined)!;
+      },
+      get: (slug) => readDept(db.prepare('SELECT * FROM departments WHERE slug = ?').get(slug) as Rec | undefined),
+      update: (slug, patch) => {
+        if (!store.departments.get(slug)) throw new NotFoundError('Department not found');
+        const cols: Array<[keyof Omit<DepartmentRow, 'slug' | 'createdAt'>, string]> = [
+          ['label', 'label'], ['color', 'color'], ['template', 'template'], ['sortOrder', 'sort_order'],
+        ];
+        const sets: string[] = [];
+        const vals: unknown[] = [];
+        for (const [k, col] of cols) {
+          if (patch[k] !== undefined) { sets.push(`${col} = ?`); vals.push(patch[k]); }
+        }
+        if (sets.length) db.prepare(`UPDATE departments SET ${sets.join(', ')} WHERE slug = ?`).run(...vals, slug);
+        return store.departments.get(slug)!;
+      },
+      list: () =>
+        (db.prepare('SELECT * FROM departments ORDER BY sort_order, slug').all() as Rec[]).map((r) => readDept(r)!),
+      remove: (slug) => {
+        db.prepare('DELETE FROM departments WHERE slug = ?').run(slug);
+      },
     },
     close: () => db.close(),
   };

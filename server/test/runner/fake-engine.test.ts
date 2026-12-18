@@ -87,6 +87,18 @@ describe('FakeEngine', () => {
     // Used once: the same resume again has no script left.
     await expect(collect(e, resumed)).rejects.toThrow('FakeEngine: no script for prompt');
   });
+  it('only the same task inherits limit steps across a provider handoff, even with identical instructions', async () => {
+    const e = new FakeEngine([{ match: 'LIM', steps: [{ limit: { resetsInS: 5 } }, { say: 'after' }, { result: { costUsd: 0 } }] }]);
+    const first = { ...params, prompt: 'Task:\nLIM', taskId: 1 };
+    const second = { ...first, taskId: 2 };
+    await collect(e, first);
+    expect((await collect(e, second)).map((m) => m.kind)).toEqual(['session', 'rate_limit']);
+    expect(texts(await collect(e, { ...first, prompt: 'Continue from the handoff' }))).toEqual(['after']);
+    await expect(collect(e, { ...first, prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-1' })).rejects.toThrow('no script');
+    expect(texts(await collect(e, { ...second, prompt: RESUME_PROMPT, resumeSessionId: 'fake-session-2' }))).toEqual(['after']);
+    expect((await collect(e, second)).map((m) => m.kind)).toEqual(['session', 'rate_limit']);
+  });
+
   it('a limit step ends the run even when the reader reads on, and takes resetsAt as given', async () => {
     const out = await collect(new FakeEngine([[{ limit: { resetsAt: 1796846400 } }, { say: 'never' }]]), params);
     expect(out.map((m) => m.kind)).toEqual(['session', 'rate_limit']);

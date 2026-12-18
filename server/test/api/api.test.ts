@@ -231,7 +231,7 @@ describe('REST', () => {
   });
 
   it('settings view has the limits and the sign-in status; an apiKey field is a 400', async () => {
-    expect((await get('/api/settings')).json()).toEqual({ defaultBudgetUsd: 5, concurrency: 3, claude: { ...auth, checkedAt: expect.any(String), held: null } });
+    expect((await get('/api/settings')).json()).toEqual({ defaultBudgetUsd: 5, concurrency: 3, claude: { ...auth, checkedAt: expect.any(String), held: null }, providers: expect.any(Array), providerOrder: ['claude', 'chatgpt', 'gemini'] });
     expect((await put('/api/settings', { apiKey: 'sk-ant-api03-' + 'x'.repeat(20) })).statusCode).toBe(400);
   });
 
@@ -380,6 +380,27 @@ describe('decisions', () => {
     auth = { state: 'signed_in', email: 'you@example.com', plan: 'max', expiresAt: null };
     expect((await post('/api/claude/status', {})).json().state).toBe('signed_in');
     await waitStatus(t, 'done');
+  });
+
+  it('a ChatGPT agent\'s task waits until ChatGPT reads signed in, then runs', async () => {
+    const r = await post('/api/team', { slug: SLUG, provider: 'chatgpt' });
+    expect(r.statusCode).toBe(201);
+    expect(r.json()).toMatchObject({ provider: 'chatgpt', model: 'default' });
+    const t = await createTask(r.json().id, await createProject(), 'QUICK');
+    await new Promise((res) => setTimeout(res, 50));
+    expect(await taskStatus(t)).toBe('queued');
+    await post('/api/providers/chatgpt/status', {});
+    await waitStatus(t, 'done');
+  });
+
+  it('POST /api/providers/:p/status checks one provider; an unknown one is a 404', async () => {
+    const r = await post('/api/providers/chatgpt/status', {});
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ provider: 'chatgpt', installed: true, state: 'signed_in', runnable: true });
+    expect((await post('/api/providers/claude/status', {})).json()).toMatchObject({ provider: 'claude', runnable: true });
+    expect((await post('/api/providers/llama/status', {})).statusCode).toBe(404);
+    const settings = (await get('/api/settings')).json();
+    expect(settings.providers.map((p: { provider: string }) => p.provider)).toEqual(['claude', 'chatgpt', 'gemini']);
   });
 
   it('a bad key (sign-in failure) fails the task and checks the sign-in again', async () => {
@@ -532,7 +553,7 @@ describe('decisions', () => {
     const fresh = createApp({ home: home2, realHome, engine: new FakeEngine(SCRIPTS), authProbe: () => Promise.resolve(auth) });
     try {
       await fresh.roster.ensureCloned();
-      const agent = fresh.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
+      const agent = fresh.team.hire({ slug: SLUG, provider: 'claude', model: 'claude-haiku-5-5', extraInstructions: '' });
       const project = fresh.projects.create({ name: 'p', folderPath: folder, brief: '' });
       const t = fresh.scheduler.create({ agentId: agent.id, projectId: project.id, instructions: 'QUICK' });
       await new Promise((r) => setTimeout(r, 50));
@@ -571,7 +592,7 @@ describe('decisions', () => {
     try {
       expect((await other.claude.check()).state).toBe('signed_in');
       await other.roster.ensureCloned();
-      const agent = other.team.hire({ slug: SLUG, model: 'claude-haiku-5-5', extraInstructions: '' });
+      const agent = other.team.hire({ slug: SLUG, provider: 'claude', model: 'claude-haiku-5-5', extraInstructions: '' });
       const project = other.projects.create({ name: 'p', folderPath: folder, brief: '' });
       const t = other.scheduler.create({ agentId: agent.id, projectId: project.id, instructions: 'FILE' });
       await waitFor(() => other.scheduler.view(t.id).status === 'done');
@@ -671,5 +692,51 @@ describe('WebSocket', () => {
     const closed = mk({ readyState: 3 });
     expect(sendEvent(closed, e)).toBe(false);
     expect(closed.sent).toEqual([]);
+  });
+});
+
+describe('provider login and logout routes', () => {
+  it('POST /api/providers/:provider/login and logout handle runnable, coming-soon, and unknown providers', async () => {
+    const loginClaude = await post('/api/providers/claude/login');
+    expect(loginClaude.statusCode).toBe(200);
+    expect(loginClaude.json().provider).toBe('claude');
+
+    const logoutChatgpt = await post('/api/providers/chatgpt/logout');
+    expect(logoutChatgpt.statusCode).toBe(200);
+    expect(logoutChatgpt.json().provider).toBe('chatgpt');
+
+    const loginGemini = await post('/api/providers/gemini/login');
+    expect(loginGemini.statusCode).toBe(400);
+    expect(loginGemini.json().error).toMatch(/coming soon/i);
+
+    const unknown = await post('/api/providers/unknown/login');
+    expect(unknown.statusCode).toBe(404);
+  });
+});
+
+describe('departments routes', () => {
+  it('GET/POST/PATCH/DELETE /api/departments manages custom departments and force-removal', async () => {
+    const created = await post('/api/departments', { label: 'Growth Lab', template: 'marketing', color: '#c65d7b' });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toMatchObject({ division: 'growth-lab', label: 'Growth Lab', template: 'marketing', color: '#c65d7b', agentIds: [] });
+
+    const list = await get('/api/departments');
+    expect(list.statusCode).toBe(200);
+    expect(list.json().map((d: { division: string }) => d.division)).toContain('growth-lab');
+
+    const edited = await patch('/api/departments/growth-lab', { label: 'Growth Studio', template: 'design' });
+    expect(edited.statusCode).toBe(200);
+    expect(edited.json()).toMatchObject({ division: 'growth-lab', label: 'Growth Studio', template: 'design' });
+
+    const hired = await post('/api/team', { slug: SLUG, department: 'growth-lab' });
+    expect(hired.statusCode).toBe(201);
+    expect(hired.json().division).toBe('growth-lab');
+
+    const conflict = await del('/api/departments/growth-lab', {});
+    expect(conflict.statusCode).toBe(409);
+
+    const forced = await del('/api/departments/growth-lab?force=1', {});
+    expect(forced.statusCode).toBe(204);
+    expect((await get('/api/departments')).json().find((d: { division: string }) => d.division === 'growth-lab')).toBeUndefined();
   });
 });

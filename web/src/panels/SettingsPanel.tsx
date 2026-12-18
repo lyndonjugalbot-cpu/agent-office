@@ -3,6 +3,8 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 import { claudeStatusView, type Segment } from './claudeStatus';
+import { providerActions } from './providers';
+import { ProvidersSection } from './ProvidersSection';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 
@@ -18,8 +20,11 @@ export function SettingsPanel() {
   const [rosterError, setRosterError] = useState<string | null>(null);
 
   const [checking, setChecking] = useState(false);
+  const [authAction, setAuthAction] = useState<'login' | 'logout' | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
   const claude = claudeStatusView(snapshot.settings.claude);
+  const claudeStatus = snapshot.settings.providers.find((p) => p.provider === 'claude');
+  const claudeActions = claudeStatus ? providerActions(claudeStatus) : { canLogin: false, canLogout: false, note: null };
 
   const checkAgain = async (): Promise<void> => {
     setChecking(true);
@@ -30,6 +35,18 @@ export function SettingsPanel() {
       setCheckError('Could not check the sign-in');
     } finally {
       setChecking(false);
+    }
+  };
+
+  const runClaudeAuth = async (action: 'login' | 'logout'): Promise<void> => {
+    setAuthAction(action);
+    setCheckError(null);
+    try {
+      await (action === 'login' ? api.loginProvider('claude') : api.logoutProvider('claude'));
+    } catch (err) {
+      setCheckError(errText(err, action === 'login' ? 'Could not sign in to Claude' : 'Could not sign out of Claude'));
+    } finally {
+      setAuthAction(null);
     }
   };
 
@@ -68,20 +85,36 @@ export function SettingsPanel() {
           <h1 className="text-lg font-semibold">Settings</h1>
           <button className="ml-auto text-muted hover:text-ink" onClick={() => setScreen('office')}>Close</button>
         </div>
+        <h2 className="text-base font-semibold">Providers</h2>
         <section className="space-y-2" aria-labelledby="claude-heading">
-          <h2 id="claude-heading" className="font-semibold">Claude</h2>
+          <h3 id="claude-heading" className="font-semibold">Claude</h3>
           <p data-testid="claude-status" data-state={snapshot.settings.claude.state}>
             {claude.line.map((part: Segment, i) => (typeof part === 'string' ? part : <code key={i}>{part.code}</code>))}
           </p>
           {claude.command && <p>Run <code data-testid="claude-command">{claude.command}</code></p>}
           <p className="text-muted">Keep extra usage turned off in your Claude account settings.</p>
           {claude.held && <p data-testid="claude-held" className="text-danger">{claude.held}</p>}
-          <button data-testid="claude-check" type="button" disabled={checking} onClick={() => void checkAgain()}
-            className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50">
-            Check again
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {claudeActions.canLogin && (
+              <button data-testid="claude-login" type="button" disabled={checking || authAction !== null} onClick={() => void runClaudeAuth('login')}
+                className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium disabled:opacity-50">
+                {authAction === 'login' ? 'Signing in… (finish in browser)' : 'Sign in'}
+              </button>
+            )}
+            {claudeActions.canLogout && (
+              <button data-testid="claude-logout" type="button" disabled={checking || authAction !== null} onClick={() => void runClaudeAuth('logout')}
+                className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50">
+                {authAction === 'logout' ? 'Signing out…' : 'Sign out'}
+              </button>
+            )}
+            <button data-testid="claude-check" type="button" disabled={checking || authAction !== null} onClick={() => void checkAgain()}
+              className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50">
+              Check again
+            </button>
+          </div>
           {checkError && <p role="alert" className="text-danger">{checkError}</p>}
         </section>
+        <ProvidersSection providers={snapshot.settings.providers} order={snapshot.settings.providerOrder} />
         <form onSubmit={save} className="space-y-3">
           <label className="block">Task size cap (API-price estimate)
             <input data-testid="settings-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" value={budget}

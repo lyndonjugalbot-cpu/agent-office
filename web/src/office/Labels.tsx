@@ -1,12 +1,12 @@
 import type { HiredAgent } from '@agent-office/shared';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { AgentStatus } from '../panels/status';
 import { useOffice } from '../state/store';
-import { toScreen, type Cam, type View } from './camera';
+import { FRAME_MIN, toScreen, type Cam, type View } from './camera';
 import { depth, FIGURE_H, type WorldPt } from './iso';
 import type { FloorMap } from './layout';
 import { gridCanvas, ICONS, type IconName } from './icons';
-import { signAnchor, type WindowState } from './tower';
+import { bandColour, signAnchor, signSkew, type WindowState } from './tower';
 import type { AgentVisual } from './visual';
 import type { Walker } from './wander';
 
@@ -24,6 +24,12 @@ interface Anchor {
   px: number;
   py: number;
   shown: boolean;
+  /**
+   * Set for the floor signs: past the furthest framing zoom they shrink with the building, so zooming out never leaves
+   * the names bigger than the storeys they label. `ps` is the last applied scale.
+   */
+  scales?: boolean;
+  ps?: number;
 }
 
 /** The labels layer: `data-compact` says whether name tags show names, `data-mode` which labels it holds. */
@@ -43,7 +49,8 @@ const TAG_RISE = 0.2;
 /** Height of the lobby buttons over their piece. */
 const LOBBY_SIGN_H = 1.2;
 /** The point an agent's tag hangs from when the agent stands on tile (x, y). */
-const headOf = (x: number, y: number): WorldPt => ({ x: x + 0.5, h: FIGURE_H + TAG_RISE, y: y + 0.5 });
+/** Over a figure drawn at floor point (x, y). */
+const headOf = (x: number, y: number): WorldPt => ({ x, h: FIGURE_H + TAG_RISE, y });
 const MARGIN = 160;
 /**
  * Added to an anchor's depth before it becomes a z-index: depth is negative at turns 1-3 (down to about -37 on a
@@ -51,18 +58,18 @@ const MARGIN = 160;
  */
 export const DEPTH_OFFSET = 100;
 
-function LabelAnchor({ registry, id, at, agentId = null, align = 'bottom', children }: {
-  registry: LabelRegistry; id: string; at: WorldPt; agentId?: number | null; align?: 'bottom' | 'center'; children: ReactNode;
+function LabelAnchor({ registry, id, at, agentId = null, align = 'bottom', scales = false, children }: {
+  registry: LabelRegistry; id: string; at: WorldPt; agentId?: number | null; align?: 'bottom' | 'center'; scales?: boolean; children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const { x, h, y } = at;
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const anchor: Anchor = { el, at: { x, h, y }, agentId, px: NaN, py: NaN, shown: el.style.visibility === 'visible' };
+    const anchor: Anchor = { el, at: { x, h, y }, agentId, px: NaN, py: NaN, shown: el.style.visibility === 'visible', scales };
     registry.anchors.set(id, anchor);
     return () => { if (registry.anchors.get(id) === anchor) registry.anchors.delete(id); };
-  }, [registry, id, x, h, y, agentId]);
+  }, [registry, id, x, h, y, agentId, scales]);
   return (
     // Hidden until the loop has placed it.
     <div ref={ref} className="pointer-events-none invisible absolute left-0 top-0 w-max will-change-transform">
@@ -74,17 +81,21 @@ function LabelAnchor({ registry, id, at, agentId = null, align = 'bottom', child
 /** Called by the office loop after the camera and walkers have moved for this frame. */
 export function positionLabels(registry: LabelRegistry, cam: Cam, view: View, walkers: readonly Walker[]): void {
   const byId = new Map(walkers.map((w) => [w.agentId, w]));
+  const signScale = Math.min(1, cam.zoom / FRAME_MIN);
   for (const a of registry.anchors.values()) {
     const w = a.agentId === null ? undefined : byId.get(a.agentId);
-    const p = w ? headOf(w.x, w.y) : a.at;
+    const p = w ? headOf(w.drawX, w.drawY) : a.at;
     const s = toScreen(cam, view, p);
     const visible = s.x > -MARGIN && s.x < view.width + MARGIN && s.y > -MARGIN && s.y < view.height + MARGIN;
     if (visible !== a.shown) { a.el.style.visibility = visible ? 'visible' : 'hidden'; a.shown = visible; }
     if (!visible) continue;
     const px = Math.round(s.x), py = Math.round(s.y);
-    if (px === a.px && py === a.py) continue;
-    a.px = px; a.py = py;
-    a.el.style.transform = `translate(${px}px, ${py}px)`;
+    const scale = a.scales ? signScale : 1;
+    if (px === a.px && py === a.py && scale === (a.ps ?? 1)) continue;
+    a.px = px; a.py = py; a.ps = scale;
+    // Scaled about the anchor point itself, which the sign is centred on.
+    a.el.style.transform = scale === 1 ? `translate(${px}px, ${py}px)` : `translate(${px}px, ${py}px) scale(${scale})`;
+    if (a.scales) a.el.style.transformOrigin = '0 0';
     // Anchors nearer the camera (larger depth) draw over those further back.
     a.el.style.zIndex = String(Math.round((depth(p.x, p.y, cam.turn) + DEPTH_OFFSET) * 100));
   }
@@ -119,7 +130,7 @@ function StatusIcon({ testId, title, name, className = '' }: { testId: string; t
 }
 
 const AgentLabel = memo(function AgentLabel({ agent, x, y, status, action, alert, tick, registry }: {
-  agent: HiredAgent; /** The agent's chair tile, where the tag waits until its walker exists. */ x: number; y: number; status: AgentStatus; action: string | null; alert: boolean; tick: boolean; registry: LabelRegistry;
+  agent: HiredAgent; /** The agent's desk seat, where the tag waits until its walker exists. */ x: number; y: number; status: AgentStatus; action: string | null; alert: boolean; tick: boolean; registry: LabelRegistry;
 }) {
   const selectAgent = useOffice((s) => s.selectAgent);
   const id = agent.id;
@@ -151,23 +162,33 @@ const AgentLabel = memo(function AgentLabel({ agent, x, y, status, action, alert
   );
 });
 
-export interface FloorSign { id: string; label: string; color: string; windows: WindowState; at: WorldPt }
+/** `marker`: the state marker's colour: the department's, amber while the floor waits for you, red on an alert. */
+export interface FloorSign { id: string; label: string; color: string; windows: WindowState; at: WorldPt; marker: string }
 
-/** The building view's labels: one sign per storey, on the middle of its front face. */
+/** The building view's labels: one name per storey, set into its east wall's name panel. */
 export function floorSigns(floors: readonly FloorMap[], windows: readonly WindowState[]): FloorSign[] {
-  return floors.map((f, i) => ({ id: f.id, label: f.label, color: f.color, windows: windows[i] ?? 'idle', at: signAnchor(i) }));
+  return floors.map((f, i) => {
+    const w = windows[i] ?? 'idle';
+    return { id: f.id, label: f.label, color: f.color, windows: w, at: signAnchor(i), marker: bandColour(w, f.color) };
+  });
 }
+
+/** The skew that lays a name along the east face (the same for every storey). */
+const SIGN_SKEW = `skewY(${signSkew()}rad)`;
 
 const SignLabel = memo(function SignLabel({ sign, index, hovered, registry, onFloor }: {
   sign: FloorSign; index: number; hovered: boolean; registry: LabelRegistry; onFloor: (i: number) => void;
 }) {
   return (
-    <LabelAnchor registry={registry} id={`floor:${sign.id}`} at={sign.at} align="center">
+    <LabelAnchor registry={registry} id={`floor:${sign.id}`} at={sign.at} align="center" scales>
       <button data-testid={`floor-sign-${sign.id}`} data-windows={sign.windows} data-hover={hovered ? 'true' : undefined}
         onClick={() => onFloor(index)}
-        style={{ borderColor: sign.color, '--glow': sign.color } as CSSProperties}
-        className="pointer-events-auto whitespace-nowrap rounded-full border-2 bg-sign px-3 py-0.5 text-[11px] font-semibold text-white shadow-[0_0_12px_var(--glow)] hover:shadow-[0_0_20px_var(--glow)] data-[hover=true]:shadow-[0_0_20px_var(--glow)]">
-        {sign.label}
+        className="group/sign pointer-events-auto whitespace-nowrap bg-transparent px-1 text-[13px] font-bold text-[#eadfc8] [text-shadow:0_1px_2px_rgb(0_0_0/0.8)] hover:text-white data-[hover=true]:text-white">
+        <span className="flex items-center gap-1.5" style={{ transform: SIGN_SKEW }}>
+          <span data-marker="" aria-hidden className={`h-4 w-1.5 rounded-sm${sign.windows === 'waiting' || sign.windows === 'alert' ? ' sign-pulse' : ''}`}
+            style={{ backgroundColor: sign.marker }} />
+          {sign.label}
+        </span>
       </button>
     </LabelAnchor>
   );
@@ -231,7 +252,7 @@ function FloorLabels({ floor, agents, visuals, registry }: Extract<Props, { mode
         const v = visuals.get(d.agentId) ?? IDLE;
         // Everyone on the floor you are in shows their bubble.
         return (
-          <AgentLabel key={d.agentId} agent={agent} x={d.chair.x} y={d.chair.y}
+          <AgentLabel key={d.agentId} agent={agent} x={d.seat.x} y={d.seat.y}
             status={v.status} action={v.action} alert={v.alert} tick={v.tick} registry={registry} />
         );
       })}

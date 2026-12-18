@@ -1,0 +1,18 @@
+{"type":"thread.started","thread_id":"<id>"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll create and verify the file."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc \"printf 'hi' > hello.txt && test \\\"\"'$(cat hello.txt)\" = hi'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc \"printf 'hi' > hello.txt && test \\\"\"'$(cat hello.txt)\" = hi'","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"DONE"}}
+{"type":"turn.completed","usage":{"input_tokens":47850,"cached_input_tokens":36539,"cache_write_input_tokens":0,"output_tokens":58,"reasoning_output_tokens":0}}
+{"type":"thread.started","thread_id":"<id>"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll try the file write and check the HTTP response."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'set -o pipefail\ncurl -sI https://example.com | head -n 1'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'set -o pipefail\ncurl -sI https://example.com | head -n 1'","aggregated_output":"","exit_code":6,"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"The sandbox denied the write to `../outside/escape.txt`. `curl` couldn’t resolve `example.com`, so there was no HTTP response line."}}
+{"type":"turn.completed","usage":{"input_tokens":96102,"cached_input_tokens":84535,"cache_write_input_tokens":0,"output_tokens":214,"reasoning_output_tokens":24}}
+{"type":"thread.started","thread_id":"<id>"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"hello.txt"}}
+{"type":"turn.completed","usage":{"input_tokens":120412,"cached_input_tokens":108762,"cache_write_input_tokens":0,"output_tokens":220,"reasoning_output_tokens":24}}

@@ -25,6 +25,7 @@ import { floorParts } from './scene/parts';
 import { Screens } from './scene/Screens';
 import { Street, type StreetState } from './scene/Street';
 import { SHADOW_BOX } from './street';
+import { leafDraws } from './scene/Trees';
 import { Tower } from './scene/Tower';
 import { FLOOR_D, FLOOR_W } from './tiles';
 import { floorWindows, towerHeight } from './tower';
@@ -53,12 +54,14 @@ function useTickClock(tasks: Task[]): number {
 /** 'building' or 'floor:<id>:<turn>': the office map's data-place and the dev camera hook's place. */
 const placeKey = (p: Place): string => (p.kind === 'building' ? 'building' : `floor:${p.floorId}:${p.turn}`);
 
+interface FrameReading { calls: number; triangles: number; leavesDrawn: boolean }
+
 /**
  * Dev only: the renderer's per-frame counts, summed over every pass (shadows, composer) instead of the last pass.
  * Auto-reset is off, and a priority -2 callback (before every other, so after the whole previous frame) copies the
  * totals out and resets them.
  */
-function RenderInfo({ into }: { into: { current: { calls: number; triangles: number } } }): null {
+function RenderInfo({ into }: { into: { current: FrameReading | null } }): null {
   const gl = useThree((s) => s.gl);
   useEffect(() => {
     const before = gl.info.autoReset;
@@ -66,7 +69,7 @@ function RenderInfo({ into }: { into: { current: { calls: number; triangles: num
     return () => { gl.info.autoReset = before; };
   }, [gl]);
   useFrame(() => {
-    into.current = { calls: gl.info.render.calls, triangles: gl.info.render.triangles };
+    into.current = { calls: gl.info.render.calls, triangles: gl.info.render.triangles, leavesDrawn: leafDraws?.delete(gl) ?? false };
     gl.info.reset();
   }, -2);
   return null;
@@ -127,6 +130,8 @@ export function OfficeView() {
   const onReady = useCallback(() => setReady(true), []);
   const onError = useCallback(() => setFailed(true), []);
   const unavailable = !webgl || failed;
+  const setOfficeUnavailable = useOffice((s) => s.setOfficeUnavailable);
+  useEffect(() => setOfficeUnavailable(unavailable), [unavailable, setOfficeUnavailable]);
 
   /** The storey under the pointer in the building view. */
   const [hovered, setHovered] = useState<number | null>(null);
@@ -151,7 +156,7 @@ export function OfficeView() {
     floors, panelOpen, unavailable, gone, place, agentShown, cameraReset, root,
     cancelDrag: () => { drag.current = null; }, clearHover,
   });
-  const parts = useMemo(() => floorParts(sceneFloor, { sitting: CLIPS.sit !== null, turn: partsTurn }), [sceneFloor, partsTurn]);
+  const parts = useMemo(() => floorParts(sceneFloor, { turn: partsTurn }), [sceneFloor, partsTurn]);
 
   // One wander engine, for the floor shown: a new one (everyone at their desk) for another floor, else told the plan.
   const wander = useRef<Wander | null>(null);
@@ -178,7 +183,7 @@ export function OfficeView() {
   /** What the office look has loaded, its storeys and their band glow (the tower writes it). */
   const lookRef = useRef<LookState>(newLookState());
   /** What the last whole frame drew, every pass included (RenderInfo writes it; the dev hook reads it). */
-  const renderRef = useRef({ calls: 0, triangles: 0 });
+  const renderRef = useRef<FrameReading | null>(null);
   /** Whether the camera is moving (a glide or a turn): the same flag the dev hook reports; bloom's governor skips it. */
   const movingRef = useRef(false);
 
@@ -317,7 +322,7 @@ export function OfficeView() {
     };
     w.__agentOfficeStreet = () => ({ ...streetState.current });
     w.__agentOfficeLook = () => lookReading(lookRef.current);
-    w.__agentOfficeRenderInfo = () => ({ ...renderRef.current });
+    w.__agentOfficeRenderInfo = () => renderRef.current && ({ ...renderRef.current });
     return () => {
       delete w.__agentOfficeStreet; delete w.__agentOfficeCamera; delete w.__agentOfficeWalkers; delete w.__agentOfficeFloorOf; delete w.__agentOfficeScreenPoint; delete w.__agentOfficeLook; delete w.__agentOfficeRenderInfo;
     };

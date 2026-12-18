@@ -60,8 +60,8 @@ export class FakeEngine implements AgentEngine {
   private readonly now: () => number;
   private sessions = 0;
   private toolIds = 0;
-  /** The steps left after a `limit` step, by session id: the next run that resumes that session takes them. */
-  private readonly afterLimit = new Map<string, FakeStep[]>();
+  /** One continuation per task, or per session for direct calls without a task id. */
+  private readonly afterLimit = new Map<number | string, FakeStep[]>();
 
   /** `o.now` is the clock in ms that `resetsInS` counts from (default `Date.now`). */
   constructor(scripts: Array<FakeStep[] | FakeScript>, o: { now?: () => number } = {}) {
@@ -87,11 +87,12 @@ export class FakeEngine implements AgentEngine {
     return next;
   }
 
-  /** The steps a resumed session left at its limit (used once), else the script for the prompt. */
   private stepsFor(p: EngineRunParams): FakeStep[] {
-    const kept = p.resumeSessionId !== undefined ? this.afterLimit.get(p.resumeSessionId) : undefined;
+    const key = p.taskId ?? p.resumeSessionId;
+    if (key === undefined) return this.pick(p.prompt);
+    const kept = this.afterLimit.get(key);
     if (kept === undefined) return this.pick(p.prompt);
-    this.afterLimit.delete(p.resumeSessionId!);
+    this.afterLimit.delete(key);
     return kept;
   }
 
@@ -137,7 +138,7 @@ export class FakeEngine implements AgentEngine {
         };
       } else if ('limit' in step) {
         // Kept before the yield (R4): the runner leaves its loop at this message, which closes the generator there.
-        this.afterLimit.set(sessionId, steps.slice(i + 1));
+        this.afterLimit.set(p.taskId ?? sessionId, steps.slice(i + 1));
         yield {
           kind: 'rate_limit', status: 'rejected', rateLimitType: 'five_hour', utilization: null,
           resetsAt: resetsAtOf(step.limit, this.now()), overage: false,

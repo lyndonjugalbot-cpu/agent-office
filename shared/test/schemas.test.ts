@@ -8,11 +8,16 @@ import {
   EditProjectBody,
   SettingsPutBody,
   ApprovalDecisionBody,
+  DEFAULT_MODELS,
+  CreateDepartmentBody,
+  EditDepartmentBody,
+  DEPARTMENT_TEMPLATES,
+  DEPARTMENT_TEMPLATE_LABELS,
 } from '../src/index.js';
 
 describe('shared schemas', () => {
   it('allows exactly three models', () => expect([...MODELS]).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']));
-  it('HireBody defaults the model', () => expect(HireBody.parse({ slug: 'x' }).model).toBe('claude-opus-5-5'));
+  it('Claude\'s default model is Opus', () => expect(DEFAULT_MODELS.claude).toBe('claude-opus-5-5'));
   it('CreateTaskBody rejects empty instructions', () =>
     expect(CreateTaskBody.safeParse({ agentId: 1, projectId: 1, instructions: '' }).success).toBe(false));
   it('M9: SettingsPutBody rejects an apiKey field', () => {
@@ -39,4 +44,22 @@ describe('shared schemas', () => {
   });
   it('ApprovalDecisionBody only takes approve|deny', () =>
     expect(ApprovalDecisionBody.safeParse({ decision: 'maybe' }).success).toBe(false));
+  it('CreateDepartmentBody validates label, template, and hex color', () => {
+    expect(CreateDepartmentBody.parse({ label: 'Growth Lab' })).toEqual({ label: 'Growth Lab', template: 'default' });
+    expect(CreateDepartmentBody.parse({ label: 'Growth Lab', template: 'marketing', color: '#c65d7b' })).toEqual({
+      label: 'Growth Lab', template: 'marketing', color: '#c65d7b',
+    });
+    expect(CreateDepartmentBody.safeParse({ label: '   ' }).success).toBe(false);
+    expect(CreateDepartmentBody.safeParse({ label: 'Lab', color: 'red' }).success).toBe(false);
+    expect(CreateDepartmentBody.safeParse({ label: 'Lab', template: 'unknown' }).success).toBe(false);
+  });
+  it('EditDepartmentBody accepts partial updates and rejects unknown templates', () => {
+    expect(EditDepartmentBody.safeParse({ label: 'Renamed', template: 'engineering' }).success).toBe(true);
+    expect(EditDepartmentBody.safeParse({ template: 'nope' }).success).toBe(false);
+    expect(DEPARTMENT_TEMPLATES.every((t) => typeof DEPARTMENT_TEMPLATE_LABELS[t] === 'string')).toBe(true);
+  });
+  it('HireBody accepts an optional department', () => {
+    expect(HireBody.safeParse({ slug: 'x', department: 'growth-lab' }).success).toBe(true);
+    expect(HireBody.safeParse({ slug: 'x', department: '   ' }).success).toBe(false);
+  });
 });

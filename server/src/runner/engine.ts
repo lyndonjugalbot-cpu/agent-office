@@ -1,4 +1,3 @@
-import type { Model } from '@agent-office/shared';
 
 export type PermissionDecision = { behavior: 'allow' } | { behavior: 'deny'; message: string };
 
@@ -8,10 +7,13 @@ export interface EnginePermissions {
 }
 
 export interface EngineRunParams {
+  /** Stable across provider handoffs. Direct engine calls may have no scheduler task. */
+  taskId?: number;
   prompt: string;
   cwd: string;
   systemPromptAppend: string;
-  model: Model;
+  /** A model id of the agent's provider (Claude's, until other engines exist). */
+  model: string;
   budgetUsd: number;
   resumeSessionId?: string;
   permissions: EnginePermissions;

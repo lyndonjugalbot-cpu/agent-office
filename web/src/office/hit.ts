@@ -1,7 +1,7 @@
 import { toFloor, toScreen, type Cam, type View } from './camera';
-import { depth, FIGURE_H, type ScreenPt } from './iso';
+import { depth, FIGURE_H, nearSides, type ScreenPt } from './iso';
 import type { FloorMap } from './layout';
-import { storeyBase, STOREY_H, TOWER_RECT, towerHeight } from './tower';
+import { storeyBase, STOREY_H, storeyOffset, TOWER_RECT, towerHeight } from './tower';
 import type { TileRect } from './tiles';
 import type { Walker } from './wander';
 
@@ -13,19 +13,25 @@ const MARGIN = 4;
 export type FloorHit = { kind: 'agent'; agentId: number } | { kind: 'hiring' } | { kind: 'board' } | null;
 
 /**
- * An agent's figure is a screen rectangle: +-0.3 tiles-worth of pixels across the foot, from the head down to the foot,
+ * An agent's figure, where it is drawn, is a screen rectangle: +-0.3 tiles-worth of pixels across the foot, from the head down to the foot,
  * grown by 4 px. The walker with the larger rotated x + y (depth) is in front and wins (a later walker wins a tie).
  */
 export function hitFloor(floor: FloorMap, walkers: readonly Walker[], cam: Cam, view: View, s: ScreenPt): FloorHit {
   let best: Walker | null = null;
   for (const w of walkers) {
-    const foot = toScreen(cam, view, { x: w.x + 0.5, h: 0, y: w.y + 0.5 });
-    const head = toScreen(cam, view, { x: w.x + 0.5, h: FIGURE_H, y: w.y + 0.5 });
+    const foot = toScreen(cam, view, { x: w.drawX, h: 0, y: w.drawY });
+    const head = toScreen(cam, view, { x: w.drawX, h: FIGURE_H, y: w.drawY });
     const half = 0.3 * cam.zoom + MARGIN;
     if (s.x < foot.x - half || s.x > foot.x + half || s.y < head.y - MARGIN || s.y > foot.y + MARGIN) continue;
-    if (!best || depth(w.x, w.y, cam.turn) >= depth(best.x, best.y, cam.turn)) best = w;
+    if (!best || depth(w.drawX, w.drawY, cam.turn) >= depth(best.drawX, best.drawY, cam.turn)) best = w;
   }
   if (best) return { kind: 'agent', agentId: best.agentId };
+  const hung = floor.plan.wall.find((w) => w.kind === 'project-board');
+  if (hung && hung.side === 'north' && !nearSides(cam.turn).includes('north')) {
+    // The board hangs on the north wall's inner face (y 1): hit its own face, not the floor behind the wall.
+    const face: TileRect = { x: hung.from, y: 1, w: hung.to - hung.from, h: 0.05 };
+    if (inBlock(face, hung.bottom, hung.top, cam, view, s)) return { kind: 'board' };
+  }
   const p = toFloor(cam, view, s);
   if (floor.hiringDesk && inTiles(floor.hiringDesk, p)) return { kind: 'hiring' };
   if (floor.projectBoard && inTiles(floor.projectBoard, p)) return { kind: 'board' };
@@ -66,13 +72,15 @@ function convexHull(points: ScreenPt[]): ScreenPt[] {
 }
 
 /**
- * The storey whose block (TOWER_RECT from storeyBase(i) to + STOREY_H; the top one up to towerHeight) contains `s`,
+ * The storey whose block (TOWER_RECT moved by its stagger, from storeyBase(i) to + STOREY_H; the top one up to
+ * towerHeight) contains `s`,
  * highest first; null if none.
  */
 export function hitStorey(count: number, cam: Cam, view: View, s: ScreenPt): number | null {
   for (let i = count - 1; i >= 0; i--) {
     const top = i === count - 1 ? towerHeight(count) : storeyBase(i) + STOREY_H;
-    if (inBlock(TOWER_RECT, storeyBase(i), top, cam, view, s)) return i;
+    const o = storeyOffset(i);
+    if (inBlock({ ...TOWER_RECT, x: TOWER_RECT.x + o.x, y: TOWER_RECT.y + o.y }, storeyBase(i), top, cam, view, s)) return i;
   }
   return null;
 }

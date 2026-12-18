@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
-import type { TaskEventKind } from '@agent-office/shared';
+import { DEFAULT_MODELS, PROVIDER_LABELS, type Provider, type TaskEventKind } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
-import { isLimitText, limitResetAt } from '../claude/limits.js';
+import { isLimitText, limitResetAt, otherResetAt } from '../claude/limits.js';
 import { blockedRoots, type AppPaths } from '../config/paths.js';
 import type { EventBus } from '../events/bus.js';
 import type { SpikeFindings } from '../gate/findings.js';
@@ -10,7 +10,9 @@ import { makeGateContext } from '../gate/types.js';
 import { redactSecrets } from '../redact.js';
 import type { AgentRow, ProjectRow, Store, TaskRow } from '../store/types.js';
 import type { AgentEngine, RateLimitMessage } from './engine.js';
-import { explainError, explainResultError, SUBSCRIPTION_ONLY_MESSAGE } from './explain-error.js';
+import { LIMIT_RE } from '../providers/codex-translate.js';
+import { asProvider } from '../team/team.js';
+import { explainError, explainResultError, subscriptionOnlyMessage } from './explain-error.js';
 import { buildPersonaBlock } from './persona.js';
 import { summarizeToolUse } from './summarize.js';
 
@@ -68,7 +70,10 @@ export class Runner {
 
   constructor(
     private d: {
-      engine: AgentEngine;
+      /** One engine for every provider (tests), or `engineFor`. */
+      engine?: AgentEngine;
+      /** The engine that runs an agent of this provider. */
+      engineFor?: (p: Provider) => AgentEngine;
       store: Store;
       events: EventBus;
       approvals: Approvals;
@@ -78,12 +83,18 @@ export class Runner {
       onTaskChanged: (taskId: number) => void;
       /** Each plan usage update a run reports, as the engine gave it. */
       onRateLimit?: (m: RateLimitMessage) => void;
-      /** Whether the Claude sign-in is known good: only then does an assistant `rate_limit` error mean the plan's limit. */
-      signedIn?: () => boolean;
+      /** Whether the provider's sign-in is known good: only then does a `rate_limit` error mean the plan's limit. */
+      signedIn?: (p: Provider) => boolean;
       now?: () => Date;
     },
   ) {
     this.now = d.now ?? (() => new Date());
+  }
+
+  private engineFor(p: Provider): AgentEngine {
+    const e = this.d.engineFor?.(p) ?? this.d.engine;
+    if (!e) throw new Error(`No engine for ${PROVIDER_LABELS[p]} agents.`);
+    return e;
   }
 
   stop(taskId: number): void {
@@ -130,8 +141,15 @@ export class Runner {
     const { task, agent, project } = r;
     const d = this.d;
 
+    // A task that fell back runs on another provider, with that provider's default model (spec §6).
+    const provider = asProvider(task.runProvider ?? agent.provider);
+    const model = provider === asProvider(agent.provider) ? agent.model : DEFAULT_MODELS[provider];
+    const claude = provider === 'claude';
     const remaining = task.budgetUsd - task.costUsd;
-    if (!hasBudgetLeft(task.budgetUsd, task.costUsd)) return { status: 'budget_reached', costUsd: 0, error: null };
+    // Only Claude reports a cost; the others stop at PROVIDER_TURN_CAP steps instead (spec §5).
+    if (claude && !hasBudgetLeft(task.budgetUsd, task.costUsd)) return { status: 'budget_reached', costUsd: 0, error: null };
+    // A session is only ever resumed on the provider that made it (Review Focus 1). NULL is Claude's.
+    const resumable = task.sessionId !== null && (task.sessionProvider ?? 'claude') === provider;
     if (this.controllers.has(task.id)) return { status: 'failed', costUsd: 0, error: 'This task is already running.' };
 
     const controller = new AbortController();
@@ -142,8 +160,8 @@ export class Runner {
     let apiError: { code: string; text: string } | null = null;
     // The SDK's total is cumulative for a session, also across resumes (Ruling R42): a run costs the difference from
     // the last total seen for the task's session. A session other than the one the task had starts from 0.
-    let lastSessionTotal = task.sessionCostUsd;
-    let sessionId = task.sessionId;
+    let lastSessionTotal = resumable ? task.sessionCostUsd : 0;
+    let sessionId = resumable ? task.sessionId : null;
     // Set when the run turned out not to be on the Claude subscription (spec §4.5): it was aborted by us, not stopped.
     let refused = false;
     // Set once a session on the Claude sign-in (apiKeySource 'none') has been seen (R14).
@@ -152,16 +170,21 @@ export class Runner {
     let limitAt: Date | null = null;
     // Set with it when that limit was paid extra usage starting (spec §4.6, R21).
     let overage = false;
-    const sdkError = (): string =>
-      explainResultError({ code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype });
+    // Claude's errors are explained in Claude's words; another provider's keep their own, never a Claude sign-in message.
+    const sdkError = (): string => claude
+      ? explainResultError({ code: apiError?.code, status: resultError?.status, text: resultError?.text ?? apiError?.text, subtype })
+      : `${PROVIDER_LABELS[provider]}: ${resultError?.text ?? apiError?.text ?? subtype ?? 'ended with an error.'}`;
+    const isLimit = (text: string): boolean => (claude ? isLimitText(text, apiError?.code) : LIMIT_RE.test(text));
+    // Another provider names its reset in its own words ("try again at 3:00 PM", "in 2 hours").
+    const resetFrom = (text: string): Date => (!claude && otherResetAt(text, this.now())) || limitResetAt({ text }, this.now());
     const waiting = (resetsAt: Date): RunOutcome => ({
       status: 'waiting_for_plan', costUsd, error: null, resetsAt, ...(overage ? { overage: true as const } : {}),
     });
     // A run that ends on one of Claude Code's limit messages waits instead of failing (P16: decided only at the end).
     // The run's error code counts too: a generic "usage limit" is a limit with a rate_limit code (R16).
     const failed = (text: string | undefined, error: string): RunOutcome =>
-      text !== undefined && isLimitText(text, apiError?.code)
-        ? waiting(limitResetAt({ text }, this.now()))
+      text !== undefined && isLimit(text)
+        ? waiting(resetFrom(text))
         : { status: 'failed', costUsd, error: redactSecrets(error) };
     try {
       const ctx = makeGateContext({
@@ -171,13 +194,14 @@ export class Runner {
         findings: d.findings,
       });
       const permissions = createPermissionHandlers({ ctx, approvals: d.approvals, taskId: task.id, findings: d.findings });
-      const stream = d.engine.run({
+      const stream = this.engineFor(provider).run({
+        taskId: task.id,
         prompt: r.prompt,
         cwd: project.folderPath,
         systemPromptAppend: buildPersonaBlock(agent, r.departmentLabel),
-        model: agent.model,
+        model,
         budgetUsd: remaining,
-        resumeSessionId: task.sessionId ?? undefined,
+        resumeSessionId: resumable ? task.sessionId! : undefined,
         permissions,
         abortSignal: controller.signal,
       });
@@ -201,7 +225,7 @@ export class Runner {
               // Saved together at once: a stop before this session's first result must not leave the old total.
               lastSessionTotal = 0;
               sessionId = m.sessionId;
-              d.store.tasks.update(task.id, { sessionId: m.sessionId, sessionCostUsd: 0 });
+              d.store.tasks.update(task.id, { sessionId: m.sessionId, sessionCostUsd: 0, sessionProvider: provider });
             }
             break;
           case 'text':
@@ -212,21 +236,22 @@ export class Runner {
             apiError = null;
             const summary = redactSecrets(summarizeToolUse(m.toolName, m.input, [project.folderPath, ctx.projectRoot], d.findings.toolNames));
             this.actions.set(task.id, summary);
-            this.emit(task.id, 'action', summary, { toolName: m.toolName, toolUseId: m.id });
+            // Nothing is asked for another provider's actions: its sandbox is the fence, and the log says so (spec §7).
+            this.emit(task.id, 'action', summary, { toolName: m.toolName, toolUseId: m.id, ...(claude ? {} : { sandboxed: true }) });
             this.notifyChanged(task.id);
             break;
           }
           case 'error':
             apiError = { code: m.code, text: m.text };
             // P16: with a good sign-in, an assistant rate_limit error is the plan's limit, and the run stops at once.
-            if (m.code === 'rate_limit' && (d.signedIn?.() ?? true)) {
-              limitAt = limitResetAt({ text: m.text }, this.now());
+            if (m.code === 'rate_limit' && (d.signedIn?.(provider) ?? true)) {
+              limitAt = resetFrom(m.text);
               controller.abort();
               break read;
             }
             break;
           case 'rate_limit':
-            this.notifyRateLimit(m);
+            if (claude) this.notifyRateLimit(m); // the usage pill is Claude's plan
             // P16, spec §4.6: the plan's limit was reached, or extra usage (paid) has started. Stop at once and wait.
             if (m.status === 'rejected' || m.overage) {
               overage = m.overage;
@@ -250,18 +275,20 @@ export class Runner {
             d.store.tasks.update(task.id, { sessionCostUsd: m.costUsd });
             this.emit(task.id, 'finished', m.subtype === 'success' ? 'Finished' : `Ended: ${m.subtype}`, {
               costUsd: runCost, sessionTotalUsd: m.costUsd, numTurns: m.numTurns, durationMs: m.durationMs, subtype: m.subtype,
+              ...(claude ? {} : { provider }),
             });
             break;
           }
         }
       }
       // Ahead of the stop check: the refusal and the limit aborted the run themselves.
-      if (refused) return { status: 'failed', costUsd, error: SUBSCRIPTION_ONLY_MESSAGE };
+      if (refused) return { status: 'failed', costUsd, error: subscriptionOnlyMessage(provider) };
       if (limitAt) return waiting(limitAt);
       if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
       // A result before any session was taken only as an error report (M3): never done, the SDK's error explains it.
       if (!sourceChecked && subtype !== null) return failed(resultError?.text ?? apiError?.text, sdkError());
-      if (subtype === 'error_max_budget_usd') return { status: 'budget_reached', costUsd, error: null };
+      // Claude's own max-turns ending stays a failure; another provider's is its step cap (PROVIDER_TURN_CAP).
+      if (subtype === 'error_max_budget_usd' || (!claude && subtype === 'error_max_turns')) return { status: 'budget_reached', costUsd, error: null };
       // Never `done` when the result is flagged as an error, whatever the subtype says. An assistant error code only
       // explains a failed run: the turn may have gone on and succeeded after it.
       if (subtype === 'success' && !resultError) return { status: 'done', costUsd, error: null };
@@ -269,13 +296,14 @@ export class Runner {
       return failed(resultError?.text ?? apiError?.text, sdkError());
     } catch (err) {
       // The engine may throw while it closes after the refusal or the limit; that is still the refusal or the limit.
-      if (refused) return { status: 'failed', costUsd, error: SUBSCRIPTION_ONLY_MESSAGE };
+      if (refused) return { status: 'failed', costUsd, error: subscriptionOnlyMessage(provider) };
       if (limitAt) return waiting(limitAt);
       // Stopped only when this run was stopped: an AbortError from anywhere else is a failure.
       if (controller.signal.aborted) return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally
       // The SDK may throw after an error result ("returned an error result: …"): the collected error explains it better.
       if (resultError || apiError) return failed(resultError?.text ?? apiError?.text ?? messageOf(err), sdkError());
-      return failed(messageOf(err), explainError(err) || 'The agent stopped with an unexpected error.');
+      const thrown = claude ? explainError(err) : messageOf(err) && `${PROVIDER_LABELS[provider]}: ${messageOf(err)}`;
+      return failed(messageOf(err), thrown || 'The agent stopped with an unexpected error.');
     } finally {
       controller.abort();
       d.approvals.cancelForTask(task.id);
