@@ -223,8 +223,12 @@ export class TaskScheduler {
     for (const t of store.tasks.list({ statuses: ['waiting_for_plan'] })) {
       if (t.nextPrompt !== null) continue;
       const from = this.providerOf(t);
-      if (!this.planLimited(from) || store.events.list(t.id, { limit: 1 })[0]?.kind === 'waiting') continue;
-      this.recordWait(t.id, this.d.plan.limitedUntil(from)!, from);
+      if (!this.planLimited(from)) continue;
+      const until = this.d.plan.limitedUntil(from)!;
+      const last = store.events.list(t.id, { limit: 1 })[0];
+      const resetsAt = (last?.detail as { resetsAt?: string } | null)?.resetsAt;
+      if (last?.kind === 'waiting' && resetsAt === until.toISOString() && last.summary.startsWith(`Waiting for your ${PROVIDER_LABELS[from]} plan`)) continue;
+      this.recordWait(t.id, until, from);
     }
     this.d.approvals.cancelAllPending();
   }
