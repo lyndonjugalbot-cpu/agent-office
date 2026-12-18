@@ -1118,6 +1118,21 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       expect(store.events.list(t.id).some((e) => e.kind === 'waiting' || e.kind === 'provider')).toBe(false);
     });
 
+    it('records the new reset time on recovery after consecutive limits with no intervening event', () => {
+      wireBoth([], []);
+      const earlier = new Date(E * 1000);
+      const later = new Date((E + 3600) * 1000);
+      plan.limit(later);
+      const t = row({ status: 'waiting_for_plan', finishedAt: null, nextPrompt: null });
+      store.events.append(t.id, 'waiting', 'Waiting for your Claude plan · resets earlier', { resetsAt: earlier.toISOString() });
+      sched.recoverOnStartup();
+      sched.recoverOnStartup();
+      const waits = store.events.list(t.id).filter((e) => e.kind === 'waiting');
+      expect(waits).toHaveLength(2);
+      expect((waits[1]!.detail as { resetsAt?: string } | null)?.resetsAt).toBe(later.toISOString());
+      expect(waits[1]!.summary).toContain('Waiting for your Claude plan');
+    });
+
     it('a Claude limit moves the task to ChatGPT, from a handoff, and finishes there', async () => {
       wireBoth([[{ say: 'I edited the page' }, ...LIMIT_THEN()]], [COST(0)]);
       const a = sched.create(body(0));
