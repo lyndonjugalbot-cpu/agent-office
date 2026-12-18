@@ -166,4 +166,59 @@ describe('classifyTool', () => {
       expect(c('Glob', { pattern: 'src/**/x..y.ts' }).decision).toBe('allow');
     });
   });
+
+  describe('F5: session tool-results read-back', () => {
+    it('allows Read and Grep on the current session tool-results file, and blocks everything else under CLAUDE_CONFIG_DIR', () => {
+      let sid: string | null = 'sess-123';
+      const claudeDir = path.join(home, '.agent-office', 'claude');
+      const trDir = path.join(claudeDir, 'projects', '-tmp-proj', 'sess-123', 'tool-results');
+      const otherDir = path.join(claudeDir, 'projects', '-tmp-proj', 'sess-other', 'tool-results');
+      fs.mkdirSync(trDir, { recursive: true });
+      fs.mkdirSync(otherDir, { recursive: true });
+      const outFile = path.join(trDir, 'big-output.txt');
+      const otherFile = path.join(otherDir, 'big-output.txt');
+      const transcript = path.join(claudeDir, 'projects', '-tmp-proj', 'sess-123.jsonl');
+      const claudeMd = path.join(claudeDir, 'CLAUDE.md');
+      fs.writeFileSync(outFile, '1\n2\n3\n');
+      fs.writeFileSync(otherFile, 'secret\n');
+      fs.writeFileSync(transcript, '{}\n');
+      fs.writeFileSync(claudeMd, 'marker\n');
+      fs.symlinkSync(path.join(home, '.agent-office', 'config.json'), path.join(trDir, 'leak.txt'));
+
+      const scoped = makeGateContext({
+        projectFolder: path.join(home, 'proj'),
+        home,
+        blockedRoots: [path.join(home, '.agent-office'), path.join(home, '.claude'), path.join(home, '.claude.json')],
+        findings: SPIKE_FINDINGS,
+        claudeConfigDir: claudeDir,
+        sessionId: () => sid,
+      });
+      const check = (toolName: string, input: Record<string, unknown>) => classifyTool({ toolName, input }, scoped);
+
+      // Allowed: Read and Grep on a file inside this session's tool-results/
+      expect(check('Read', { file_path: outFile })).toMatchObject({ decision: 'allow', rule: 2 });
+      expect(check('Grep', { path: outFile, pattern: '2' })).toMatchObject({ decision: 'allow', rule: 2 });
+
+      // Blocked: writes, edits, Glob, unknown tools even on this session's tool-results/
+      expect(check('Write', { file_path: outFile, content: 'x' })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(check('Edit', { file_path: outFile, old_string: '1', new_string: '9' })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(check('NotebookEdit', { notebook_path: outFile })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(check('Glob', { path: trDir, pattern: '*.txt' })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(check('mcp__fs__read', { path: outFile })).toMatchObject({ decision: 'block', rule: 1 });
+
+      // Blocked: other sessions, parent dirs, transcripts, CLAUDE.md, traversal, symlinks out
+      expect(check('Read', { file_path: otherFile })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(check('Read', { file_path: trDir })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(check('Read', { file_path: transcript })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(check('Read', { file_path: claudeMd })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(check('Read', { file_path: path.join(trDir, '..', '..', '..', '..', 'config.json') })).toMatchObject({ decision: 'block', rule: 1 });
+      expect(check('Read', { file_path: path.join(trDir, 'leak.txt') })).toMatchObject({ decision: 'block', rule: 1 });
+
+      // Blocked: before session id is known or if session id has path separators
+      sid = null;
+      expect(check('Read', { file_path: outFile })).toMatchObject({ decision: 'block', rule: 1 });
+      sid = '../sess-123';
+      expect(check('Read', { file_path: outFile })).toMatchObject({ decision: 'block', rule: 1 });
+    });
+  });
 });

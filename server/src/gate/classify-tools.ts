@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { blockedResult, firstBlocked } from './blocked.js';
 import { isInside, resolvePaths } from './paths.js';
 import type { Classification, GateContext, ToolCall } from './types.js';
@@ -64,6 +65,24 @@ function mayReachUp(pattern: string): boolean {
   return all === undefined || all.some((x) => /(^|\/)\.\.(\/|$)/.test(x));
 }
 
+/**
+ * True when `p` is a resolved file inside the active Claude session's `tool-results/` folder
+ * (`<claudeConfigDir>/projects/<encoded-cwd>/<sessionId>/tool-results/<file>`). Never matches
+ * other sessions, transcripts, config files, parent directories, or symlinks escaping the folder.
+ */
+function isSessionToolResult(p: string, ctx: GateContext): boolean {
+  const scope = ctx.toolResults;
+  if (!scope) return false;
+  const sid = scope.sessionId();
+  if (!sid || /[/\\]/.test(sid) || sid === '.' || sid === '..') return false;
+  if (!isInside(p, scope.projectsDir) || p === scope.projectsDir) return false;
+  const rel = path.relative(scope.projectsDir, p);
+  const segs = rel.split(/[\\/]+/).filter(Boolean);
+  if (segs.length < 4 || segs.some((s) => s === '.' || s === '..')) return false;
+  const eq = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  return eq(segs[1]!, sid) && eq(segs[2]!, 'tool-results');
+}
+
 function findBlocked(raws: string[], ctx: GateContext): string | undefined {
   return firstBlocked(raws.flatMap((r) => resolvePaths(r, ctx)), ctx);
 }
@@ -109,6 +128,15 @@ export function classifyTool(call: ToolCall, ctx: GateContext): Classification {
   }
 
   const resolved = raws.flatMap((r) => resolvePaths(r, ctx));
+
+  if ((toolName === n.read || toolName === n.grep) && resolved.length > 0 && resolved.every((p) => isSessionToolResult(p, ctx))) {
+    return {
+      decision: 'allow',
+      rule: 2,
+      reason: "Reading this session's saved tool output.",
+      summary: `Use the ${toolName} tool on saved tool output`,
+    };
+  }
 
   const blocked = firstBlocked(resolved, ctx);
   if (blocked !== undefined) return blockedResult(blocked);

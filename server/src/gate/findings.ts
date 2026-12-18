@@ -4,10 +4,8 @@
  * outside-folder tool call reached canUseTool, the Bash sandbox blocked the
  * outside write, a deny reached the agent, and a PreToolUse hook waited 90 s
  * under a 3600 s matcher timeout.
- * The owner unlocked the real engine on 2026-12-13 before every unlock condition
- * in docs/superpowers/spikes/2026-11-30-sdk-permissions.md held: `pnpm test:smoke`
- * still fails F5 (an oversized output can't be read back from the config folder),
- * and unlock condition 3 (stopped-run usage) is not yet decided.
+ * All unlock conditions in docs/superpowers/spikes/2026-11-30-sdk-permissions.md
+ * passed `pnpm test:smoke` on 2026-12-19 (including F5 oversized output read-back).
  */
 export interface ToolNames {
   read: string;

@@ -1,21 +1,21 @@
 # Agent SDK permissions spike (spec §8.4)
 
-**Status: unlocked 2026-12-13, with unlock conditions 1 and 3 still open.** The spike ran on the owner's Claude subscription
-(`apiKeySource: 'none'`, no extra usage on any run) and was conclusive: every outside-folder tool call
+**Status: unlocked and verified 2026-12-19 (all unlock conditions met).** The spike ran on the owner's Claude subscription
+(`apiKeySource: 'none'`, no extra usage on any run) on 2026-12-13 and was conclusive: every outside-folder tool call
 reached `canUseTool`, the Bash sandbox blocked the outside write, a deny reached the agent, and a
 PreToolUse hook waited 90 s under a 3600 s matcher timeout. The measured findings are recorded in
-`server/src/gate/findings.ts`, and the sanitised fixture `server/test/fixtures/sdk-messages.json` was
-reviewed (paths reduced to `/tmp/project` and `/tmp/outside`; no names or key fragments).
-The owner then set `verified: true` and un-skipped `server/test/gate/findings.test.ts`, unlocking
-the real Claude engine before every unlock condition below held:
+`server/src/gate/findings.ts`, `verified: true` is set, `server/test/gate/findings.test.ts` is enabled,
+and the sanitised fixture `server/test/fixtures/sdk-messages.json` was reviewed (paths reduced to
+`/tmp/project` and `/tmp/outside`; no names or key fragments).
 
-- **Condition 1 (F5) is open.** `pnpm test:smoke` fails on the recorded findings (two runs on
-  2026-12-13): after `seq 1 200000` the agent's read of the saved output is denied by the gate's
-  blocked-root rule ("Agents can't access the app's own data or your Claude settings."). Until it is
-  fixed, agents lose oversized tool outputs. Every other smoke assertion passed.
-- **Condition 3 is not yet decided.** In the smoke test's stop-then-resume log, the stopped run
-  reported a usage estimate of about $0.0014, not 0, and the resumed session's total rose by the
-  stopped and resumed runs together. The owner has not yet accepted or rejected this behaviour.
+- **Condition 1 (F5) resolved (2026-12-19):** Added a narrow read-only gate carve-out (`Read` and `Grep` only)
+  scoped to the active session's `<CLAUDE_CONFIG_DIR>/projects/<project>/<sessionId>/tool-results/<file>`
+  folder (writes, other sessions, transcripts, config files, and escaping symlinks stay blocked under Rule 1).
+  Verified live by `pnpm test:smoke` (`toolResultsNamingConfigDir: 1`, `readBacks` succeeded with `isError: false`).
+- **Condition 3 accepted (2026-12-19):** Confirmed in `pnpm test:smoke` that a stopped run reports `stoppedRunCost: 0`
+  and the resumed session picks up the cumulative total (`totalBeforeStop` -> `totalAfterResume`). Accepted by the owner.
+- **Conditions 2, 4, 5 verified (2026-12-19):** `pnpm test:smoke` passed end-to-end on the recorded findings
+  with `apiKeySource: 'none'` and zero overage events.
 
 ## What the defaults mean
 

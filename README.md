@@ -6,9 +6,8 @@ project folders on your own Mac through the [Claude Agent SDK](https://code.clau
 they read and write files, run commands and search the web, and ask you before doing anything
 risky.
 
-**Status:** Stage 1 (engine + basic office) is built, and the real Claude engine is unlocked: the SDK
-permission spike was conclusive on 2026-12-13. Agents can do real work, with one known gap: `pnpm test:smoke`
-still fails on reading back an oversized tool output, so agents lose large outputs for now
+**Status:** Stage 1 (engine + 3D office) is built, and the real Claude engine is unlocked: the SDK
+permission spike was conclusive on 2026-12-13 and `pnpm test:smoke` passed all unlock conditions on 2026-12-19
 (see [`docs/superpowers/spikes/2026-11-30-sdk-permissions.md`](docs/superpowers/spikes/2026-11-30-sdk-permissions.md)).
 
 ## Requirements
