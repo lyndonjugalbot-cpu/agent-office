@@ -6,10 +6,9 @@ project folders on your own Mac through the [Claude Agent SDK](https://code.clau
 they read and write files, run commands and search the web, and ask you before doing anything
 risky.
 
-**Status:** Stage 1 (engine + basic office) is built. The real Claude engine stays locked until the
-SDK permission behaviour is verified with `pnpm spike` (see the "Unlock conditions" in
-[`docs/superpowers/spikes/2026-11-30-sdk-permissions.md`](docs/superpowers/spikes/2026-11-30-sdk-permissions.md)).
-Until then the app runs, but agents cannot do real work.
+**Status:** Stage 1 (engine + 3D office) is built, and the real Claude engine is unlocked: the SDK
+permission spike was conclusive on 2026-12-13 and `pnpm test:smoke` passed all unlock conditions on 2026-12-19
+(see [`docs/superpowers/spikes/2026-11-30-sdk-permissions.md`](docs/superpowers/spikes/2026-11-30-sdk-permissions.md)).
 
 ## Requirements
 
@@ -23,12 +22,12 @@ Until then the app runs, but agents cannot do real work.
 pnpm install
 ```
 
-Set up the real engine once, before you start the app:
+Sign in once, before you start the app:
 
 1. Sign in with `pnpm claude-login`.
-2. Run `pnpm spike` and `pnpm test:smoke`, and record their findings as the "Unlock conditions" in
-   [`docs/superpowers/spikes/2026-11-30-sdk-permissions.md`](docs/superpowers/spikes/2026-11-30-sdk-permissions.md)
-   describe. That unlocks the real engine.
+
+(The real engine is already unlocked: the spike was run and recorded on 2026-12-13;
+see [`docs/superpowers/spikes/2026-11-30-sdk-permissions.md`](docs/superpowers/spikes/2026-11-30-sdk-permissions.md).)
 
 Start the app:
 

@@ -1,6 +1,11 @@
 /**
  * Results of the Agent SDK verification spike (spec §8.4).
- * Conservative defaults until the owner runs `pnpm spike` and records the real findings.
+ * Spike run 2026-12-13 (conclusive, subscription-only, no extra usage): every
+ * outside-folder tool call reached canUseTool, the Bash sandbox blocked the
+ * outside write, a deny reached the agent, and a PreToolUse hook waited 90 s
+ * under a 3600 s matcher timeout.
+ * All unlock conditions in docs/superpowers/spikes/2026-11-30-sdk-permissions.md
+ * passed `pnpm test:smoke` on 2026-12-19 (including F5 oversized output read-back).
  */
 export interface ToolNames {
   read: string;
@@ -33,7 +38,7 @@ export interface SpikeFindings {
 }
 
 export const SPIKE_FINDINGS: SpikeFindings = {
-  verified: false,
+  verified: true,
   toolNames: {
     read: 'Read',
     write: 'Write',
@@ -47,8 +52,13 @@ export const SPIKE_FINDINGS: SpikeFindings = {
     subagent: 'Agent',
   },
   toolsBypassingCanUseTool: [],
-  preToolUseCanWait: false,
-  preToolUseTimeoutS: 60,
-  sandboxEnforcesWrites: false,
-  sandboxOption: null,
+  preToolUseCanWait: true,
+  preToolUseTimeoutS: 3600,
+  sandboxEnforcesWrites: true,
+  sandboxOption: {
+    enabled: true,
+    failIfUnavailable: true,
+    autoAllowBashIfSandboxed: false,
+    allowUnsandboxedCommands: false,
+  },
 };

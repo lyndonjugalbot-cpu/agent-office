@@ -192,6 +192,7 @@ export class Runner {
         home: d.home,
         blockedRoots: blockedRoots(d.paths, d.home),
         findings: d.findings,
+        ...(claude ? { claudeConfigDir: d.paths.claudeConfigDir, sessionId: () => sessionId } : {}),
       });
       const permissions = createPermissionHandlers({ ctx, approvals: d.approvals, taskId: task.id, findings: d.findings });
       const stream = this.engineFor(provider).run({

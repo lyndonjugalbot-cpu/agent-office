@@ -908,4 +908,25 @@ describe('Runner: each agent on its own provider', () => {
     const actions = store.events.list(task.id).filter((e) => e.kind === 'action');
     expect(actions[1]!.detail).not.toHaveProperty('sandboxed');
   });
+
+  it('F5: allows reading the active Claude session tool-results file once session init arrives', async () => {
+    const claudeDir = appPaths(home).claudeConfigDir;
+    const outFile = join(claudeDir, 'projects', '-tmp-proj', 'sess-live', 'tool-results', 'big.txt');
+    const otherFile = join(claudeDir, 'projects', '-tmp-proj', 'sess-other', 'tool-results', 'big.txt');
+    mkdirSync(join(claudeDir, 'projects', '-tmp-proj', 'sess-live', 'tool-results'), { recursive: true });
+    writeFileSync(outFile, '1\n2\n');
+    const decisions: string[] = [];
+    buildBoth([], []);
+    claudeEngine.run = async function* (p) {
+      decisions.push((await p.permissions.canUseTool('Read', { file_path: outFile }, { signal: p.abortSignal })).behavior);
+      yield { kind: 'session', sessionId: 'sess-live', apiKeySource: 'none' };
+      decisions.push((await p.permissions.canUseTool('Read', { file_path: outFile }, { signal: p.abortSignal })).behavior);
+      decisions.push((await p.permissions.canUseTool('Read', { file_path: otherFile }, { signal: p.abortSignal })).behavior);
+      decisions.push((await p.permissions.canUseTool('Write', { file_path: outFile, content: 'x' }, { signal: p.abortSignal })).behavior);
+      yield { kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: 1, isError: false };
+    };
+    const t = store.tasks.update(task.id, { sessionId: null, sessionProvider: null });
+    expect((await runner.run({ ...req, task: t })).status).toBe('done');
+    expect(decisions).toEqual(['deny', 'allow', 'deny', 'deny']);
+  });
 });

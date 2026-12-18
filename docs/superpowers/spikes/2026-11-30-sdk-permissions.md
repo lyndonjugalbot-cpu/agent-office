@@ -1,9 +1,21 @@
 # Agent SDK permissions spike (spec §8.4)
 
-**Status: not run yet.** The owner has not run it on their Claude subscription yet. It needs no API key: it uses the
-app's own Claude sign-in and refuses to start without one. `server/src/gate/findings.ts`
-keeps its conservative defaults (`verified: false`) and `server/test/gate/findings.test.ts` stays
-skipped until it runs.
+**Status: unlocked and verified 2026-12-19 (all unlock conditions met).** The spike ran on the owner's Claude subscription
+(`apiKeySource: 'none'`, no extra usage on any run) on 2026-12-13 and was conclusive: every outside-folder tool call
+reached `canUseTool`, the Bash sandbox blocked the outside write, a deny reached the agent, and a
+PreToolUse hook waited 90 s under a 3600 s matcher timeout. The measured findings are recorded in
+`server/src/gate/findings.ts`, `verified: true` is set, `server/test/gate/findings.test.ts` is enabled,
+and the sanitised fixture `server/test/fixtures/sdk-messages.json` was reviewed (paths reduced to
+`/tmp/project` and `/tmp/outside`; no names or key fragments).
+
+- **Condition 1 (F5) resolved (2026-12-19):** Added a narrow read-only gate carve-out (`Read` and `Grep` only)
+  scoped to the active session's `<CLAUDE_CONFIG_DIR>/projects/<project>/<sessionId>/tool-results/<file>`
+  folder (writes, other sessions, transcripts, config files, and escaping symlinks stay blocked under Rule 1).
+  Verified live by `pnpm test:smoke` (`toolResultsNamingConfigDir: 1`, `readBacks` succeeded with `isError: false`).
+- **Condition 3 accepted (2026-12-19):** Confirmed in `pnpm test:smoke` that a stopped run reports `stoppedRunCost: 0`
+  and the resumed session picks up the cumulative total (`totalBeforeStop` -> `totalAfterResume`). Accepted by the owner.
+- **Conditions 2, 4, 5 verified (2026-12-19):** `pnpm test:smoke` passed end-to-end on the recorded findings
+  with `apiKeySource: 'none'` and zero overage events.
 
 ## What the defaults mean
 
