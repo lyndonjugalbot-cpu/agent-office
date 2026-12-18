@@ -1,4 +1,4 @@
-import { DEFAULT_MODELS, type Provider, type RosterAgent, type RosterCard } from '@agent-office/shared';
+import { DEFAULT_MODELS, LOBBY_DIVISION, LOBBY_MAX_AGENTS, type Provider, type RosterAgent, type RosterCard } from '@agent-office/shared';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
@@ -19,6 +19,7 @@ export function HiringScreen() {
   const [picked, setPicked] = useState<RosterAgent | null>(null);
   const [nickname, setNickname] = useState('');
   const [department, setDepartment] = useState('');
+  const [worksInLobby, setWorksInLobby] = useState(false);
   const [provider, setProvider] = useState<Provider>('claude');
   const [model, setModel] = useState<string>(DEFAULT_MODELS.claude);
   const [extra, setExtra] = useState('');
@@ -68,6 +69,7 @@ export function HiringScreen() {
       setPicked(agent);
       setNickname(agent.name);
       setDepartment('');
+      setWorksInLobby(false);
       setProvider('claude');
       setModel(DEFAULT_MODELS.claude);
       setExtra('');
@@ -82,10 +84,11 @@ export function HiringScreen() {
     setBusy(true);
     setError(null);
     try {
+      const targetDepartment = worksInLobby && !lobbyFull ? LOBBY_DIVISION : department;
       await api.hire({
         slug: picked.slug,
         nickname: nickname.trim() || picked.name,
-        ...(department ? { department } : {}),
+        ...(targetDepartment ? { department: targetDepartment } : {}),
         provider,
         model,
         extraInstructions: extra,
@@ -99,6 +102,8 @@ export function HiringScreen() {
   };
 
   const unavailable = !snapshot.roster.available || rosterError !== null;
+  const lobbyCount = snapshot.team.filter((a) => a.firedAt === null && a.division === LOBBY_DIVISION).length;
+  const lobbyFull = lobbyCount >= LOBBY_MAX_AGENTS;
   const groups = snapshot.divisions
     .map((d) => ({ division: d, cards: cards.filter((c) => c.division === d.slug) }))
     .filter((g) => g.cards.length > 0);
@@ -142,9 +147,22 @@ export function HiringScreen() {
             <input data-testid="hire-nickname" value={nickname} onChange={(e) => setNickname(e.target.value)}
               className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1" />
           </label>
+          <label className="flex items-center gap-2 select-none">
+            <input
+              data-testid="hire-lobby"
+              type="checkbox"
+              checked={worksInLobby && !lobbyFull}
+              disabled={lobbyFull}
+              onChange={(e) => setWorksInLobby(e.target.checked)}
+              className="h-4 w-4 rounded border-line accent-accent disabled:opacity-50"
+            />
+            <span className={lobbyFull ? 'text-muted' : undefined}>
+              Works in the lobby ({lobbyCount}/{LOBBY_MAX_AGENTS} seats{lobbyFull ? ' · full' : ''})
+            </span>
+          </label>
           <label className="block">Department
-            <select data-testid="hire-department" value={department} onChange={(e) => setDepartment(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1">
+            <select data-testid="hire-department" value={department} disabled={worksInLobby && !lobbyFull} onChange={(e) => setDepartment(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1 disabled:opacity-50">
               <option value="">Default ({snapshot.divisions.find((d) => d.slug === picked.division)?.label ?? picked.division})</option>
               {snapshot.departments.map((d) => (
                 <option key={d.division} value={d.division}>{d.label}</option>

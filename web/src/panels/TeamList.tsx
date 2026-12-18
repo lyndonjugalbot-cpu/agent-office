@@ -3,8 +3,9 @@ import { agentStatus, currentAction, statusText } from './status';
 import { floorLabel, teamOnFloor } from './teamOnFloor';
 
 /**
- * The people on the floor you are looking at; clicking a row selects them. Hidden in the building view, in the lobby
- * and on a floor with no one on it. When the office can't be drawn it lists everyone, since it is then the only way in.
+ * The people on the floor you are looking at; clicking a row selects them. Hidden in the building view and on a floor
+ * with no one on it (including an unstaffed lobby). When the office can't be drawn it lists everyone, since it is then
+ * the only way in.
  */
 export function TeamList() {
   const snapshot = useOffice((s) => s.snapshot)!;

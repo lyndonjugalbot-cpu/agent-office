@@ -89,3 +89,5 @@ export const DEPARTMENT_TEMPLATE_LABELS: Record<DepartmentTemplate, string> = {
   support: 'Support (help desk)',
 };
 export const DEFAULT_DEPARTMENT_COLOR = '#8b5cf6';
+export const LOBBY_DIVISION = 'lobby';
+export const LOBBY_MAX_AGENTS = 3;

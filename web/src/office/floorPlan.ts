@@ -233,10 +233,11 @@ export const LOBBY_PLAN: FloorPlan = {
   pieces: [
     // 1 Reception.
     piece('reception', area(9.5, 2.6, 4.0, 0.7)),
-    plant(8.4, 1.6),
+    piece('office-chair', area(11.2, 1.55, 0.6, 0.6), 'up', 'chair'),
+    plant(7.5, 1.6),
     // 2 Hiring nook.
     piece('hiring-desk', area(3.0, 3.4, 2.9, 1.2)),
-    piece('office-chair', area(4.15, 2.4, 0.6, 0.6)),
+    piece('office-chair', area(4.15, 2.4, 0.6, 0.6), 'up', 'chair'),
     inAccent2(piece('armchair', area(2.6, 5.6, 1.4, 0.9), 'up', 'chair')),
     inAccent2(piece('armchair', area(4.5, 5.6, 1.3, 0.9), 'up', 'chair')),
     piece('bookshelf', area(4.4, 1.05, 2.2, 0.5)),

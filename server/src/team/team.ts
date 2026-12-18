@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createPatch } from 'diff';
 import {
-  DEFAULT_DEPARTMENT_COLOR, DEFAULT_MODELS, DEPARTMENT_TEMPLATES, PROVIDER_LABELS, RUNNABLE_PROVIDERS, isModelOf, isProvider,
+  DEFAULT_DEPARTMENT_COLOR, DEFAULT_MODELS, DEPARTMENT_TEMPLATES, LOBBY_DIVISION, LOBBY_MAX_AGENTS, PROVIDER_LABELS, RUNNABLE_PROVIDERS, isModelOf, isProvider,
   type CreateDepartmentBody, type Department, type EditAgentBody, type EditDepartmentBody, type HireBody, type HiredAgent, type Provider,
 } from '@agent-office/shared';
 import { ConflictError, NotFoundError, ValidationError } from '../errors.js';
@@ -74,6 +74,7 @@ export class Team {
       }
     }
     for (const r of rows) {
+      if (r.division === LOBBY_DIVISION) continue;
       if (!bySlug.has(r.division)) {
         bySlug.set(r.division, { slug: r.division, label: r.division, color: r.color, order: nextOrder++, explicit: false });
       }
@@ -99,7 +100,7 @@ export class Team {
 
   createDepartment(b: CreateDepartmentBody): Department {
     const existing = new Set([
-      'lobby',
+      LOBBY_DIVISION,
       ...this.store.departments.list().map((d) => d.slug),
       ...this.store.agents.list().map((a) => a.division),
     ]);
@@ -121,6 +122,7 @@ export class Team {
   }
 
   editDepartment(slug: string, b: EditDepartmentBody): Department {
+    if (slug === LOBBY_DIVISION) throw new NotFoundError('Department not found');
     const existing = this.store.departments.get(slug);
     if (!existing) {
       const current = this.departments().find((d) => d.division === slug);
@@ -146,6 +148,7 @@ export class Team {
   }
 
   removeDepartment(slug: string, o: { force?: boolean; onBeforeFire?: (agentId: number) => void } = {}): void {
+    if (slug === LOBBY_DIVISION) throw new NotFoundError('Department not found');
     const stored = this.store.departments.get(slug);
     const active = this.store.agents.list().filter((a) => a.division === slug);
     if (!stored && active.length === 0) throw new NotFoundError('Department not found');
@@ -184,7 +187,12 @@ export class Team {
     const model = b.model ?? DEFAULT_MODELS[b.provider];
     mustMatch(b.provider, model);
     const targetDivision = b.department ?? r.division;
-    if (b.department !== undefined) {
+    if (targetDivision === LOBBY_DIVISION) {
+      const lobbyCount = this.store.agents.list().filter((a) => a.division === LOBBY_DIVISION).length;
+      if (lobbyCount >= LOBBY_MAX_AGENTS) {
+        throw new ConflictError(`The lobby already has ${LOBBY_MAX_AGENTS} agents (all seats are taken).`);
+      }
+    } else if (b.department !== undefined) {
       const known =
         this.store.departments.get(b.department) !== undefined ||
         this.roster.divisions().some((d) => d.slug === b.department) ||

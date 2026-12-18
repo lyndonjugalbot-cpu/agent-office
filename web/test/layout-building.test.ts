@@ -186,6 +186,35 @@ describe('layoutBuilding', () => {
     expect(floors[1].plan.stations[0].model).toBe('bench-desk');
     expect(themeFor(floors[1]).name).toBe('engineering');
   });
+
+  it('seats up to 3 lobby agents at reception, hiring desk and project board table, all reachable from the lift', () => {
+    const lobbyAgent = (id: number, deskIndex: number, firedAt: string | null = null): HiredAgent => ({
+      ...agent(id, firedAt), division: 'lobby', deskIndex,
+    });
+    const lobby = layoutBuilding([], [
+      lobbyAgent(10, 0),
+      lobbyAgent(11, 1),
+      lobbyAgent(12, 2),
+      lobbyAgent(13, 0, '2026-02-01T00:00:00Z'),
+    ])[0];
+    expect(lobby.stations).toEqual([]);
+    expect(lobby.desks).toHaveLength(3);
+    expect(lobby.desks.map((d) => [d.agentId, d.deskIndex, d.chair, d.facing])).toEqual([
+      [10, 0, { x: 11, y: 1 }, 'down'],
+      [11, 1, { x: 4, y: 2 }, 'down'],
+      [12, 2, { x: 19, y: 4 }, 'up'],
+    ]);
+    for (const d of lobby.desks) {
+      expect(tileAt(lobby, d.chair)).toBe('chair');
+      expect(findPath(lobby, lobby.lift, d.chair), `path to seat ${d.deskIndex}`).not.toBeNull();
+    }
+    // Firing seat 0 keeps seats 1 and 2 at their original posts.
+    const afterFire = layoutBuilding([], [lobbyAgent(11, 1), lobbyAgent(12, 2)])[0];
+    expect(afterFire.desks.map((d) => [d.agentId, d.deskIndex, d.chair])).toEqual([
+      [11, 1, { x: 4, y: 2 }],
+      [12, 2, { x: 19, y: 4 }],
+    ]);
+  });
 });
 
 describe('besideTile', () => {

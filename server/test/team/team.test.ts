@@ -234,5 +234,22 @@ describe('Team', () => {
       expect(d.division).toBe('lobby-2');
       expect(() => team.hire(HireBody.parse({ slug: 'eng-a', department: 'does-not-exist' }))).toThrow(NotFoundError);
     });
+
+    it('hires up to 3 lobby agents, reuses freed seats, and keeps lobby out of departments', () => {
+      const a1 = team.hire(HireBody.parse({ slug: 'eng-a', nickname: 'Reception', department: 'lobby' }));
+      const a2 = team.hire(HireBody.parse({ slug: 'eng-a', nickname: 'Hiring', department: 'lobby' }));
+      const a3 = team.hire(HireBody.parse({ slug: 'eng-a', nickname: 'Board', department: 'lobby' }));
+      expect([a1.division, a2.division, a3.division]).toEqual(['lobby', 'lobby', 'lobby']);
+      expect([a1.deskIndex, a2.deskIndex, a3.deskIndex]).toEqual([0, 1, 2]);
+      expect(team.departments().some((d) => d.division === 'lobby')).toBe(false);
+      expect(() => team.editDepartment('lobby', { label: 'Hall' })).toThrow(NotFoundError);
+      expect(() => team.removeDepartment('lobby', { force: true })).toThrow(NotFoundError);
+      expect(() => team.hire(HireBody.parse({ slug: 'eng-a', nickname: 'Fourth', department: 'lobby' }))).toThrow(ConflictError);
+
+      team.fire(a2.id);
+      const a4 = team.hire(HireBody.parse({ slug: 'eng-a', nickname: 'Replacement', department: 'lobby' }));
+      expect(a4.division).toBe('lobby');
+      expect(a4.deskIndex).toBe(1);
+    });
   });
 });
