@@ -8,5 +8,7 @@ test('local and release builds invoke the desktop script explicitly to avoid pnp
   const workflow = read('../../.github/workflows/desktop-release.yml');
   const command = 'pnpm --filter @agent-office/desktop run pack';
   expect(scripts['desktop:pack'].split(' && ').at(-1)).toBe(command);
-  expect(workflow.split('\n').filter(line => line.trim() === `run: ${command}`)).toHaveLength(2);
+  expect(workflow.split('\n').filter(line => line.trim().startsWith(command))).toHaveLength(2);
+  expect(workflow.split('\n').filter(line => line.includes('CSC_IDENTITY_AUTO_DISCOVERY=false'))).toHaveLength(2);
+  expect(workflow.split('\n').filter(line => line.includes('--publish never'))).toHaveLength(2);
 });
