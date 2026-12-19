@@ -18,6 +18,9 @@ coverage/
 *.sqlite
 *.sqlite-*
 
+# Python bytecode (the Blender scripts in art/blender/ import common.py)
+__pycache__/
+
 # Test output
 playwright-report/
 test-results/
@@ -29,3 +32,10 @@ test-results/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Agent SDK spike output (local only)
+server/spike/out/
+
+# Electron desktop packaging output & build-time roster snapshot
+desktop/release/
+desktop/resources/roster/

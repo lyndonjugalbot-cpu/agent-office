@@ -1,0 +1,445 @@
+/**
+ * The street around the tower, on the main island (Island.tsx): roads, pavements and their markings cut to the island,
+ * lamp posts, trees and traffic lights, and the cars and people moving through it. The look adds benches, flower beds,
+ * hedges, rocks, bollards and crossings and its own lamps. Every position comes from street.ts as a function of the clock; staging and
+ * the clock are read every frame, without re-rendering. The street fades (and sinks) with the tower's other storeys,
+ * as the plot it replaces did. Each kind of model loads, and may fail, on its own: a failure drops only that kind.
+ */
+import { useGLTF } from '@react-three/drei';
+import { useFrame } from '@react-three/fiber';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
+import {
+  BoxGeometry, Color, ExtrudeGeometry, Group, MeshStandardMaterial, Object3D, PlaneGeometry, ShapeGeometry, Vector3,
+  type InstancedMesh, type Material,
+} from 'three';
+import { CHARACTERS, LOOK, STREET_PROPS } from '../art';
+import { FALLBACK_COLOUR } from '../colour';
+import { boxOf, cloneCharacter, useOfficeModels, type CharacterRig, type Model } from '../models';
+import type { LookState } from '../lookState';
+import { prefersReducedMotion } from '../motion';
+import { dashCentres, kerbPolys, roadPolys } from '../islandTop';
+import {
+  carsAt, FRONT_ROAD, lightAt, lookProps, peopleAt, SIDE_ROAD, streetProps, streetTime,
+  type LightState, type LookPropKind, type Mover, type Road, type StreetProp,
+} from '../street';
+import type { Staging } from '../transition';
+import { KenneyCars, LookCars } from './Cars';
+import { setOpacity } from './Floor';
+import { Kind, type Outcome } from './Kind';
+import {
+  GRASS_Y, Instanced, ownMaterials, PAVEMENT_H, ROAD_Y, spot, standOn, useBakedLook, usePreparedProp,
+  type DrawnRef, type Frame, type FrameRef, type LiveRef, type Spot,
+} from './streetModels';
+import { Archipelago, Clouds, IslandUnder, Waterfalls } from './Archipelago';
+import { Island, shapeOf } from './Island';
+import { KenneyTrees, LookTrees } from './Trees';
+
+const ASPHALT_COLOUR = '#5b6370';
+const PAVEMENT_COLOUR = '#d9d6d0';
+const MARKING_COLOUR = '#f4f1e8';
+
+/** The lines on the roads. */
+const MARKING_Y = 0;
+/** Centre-line dashes: 1 tile long with 1-tile gaps, this wide. */
+const DASH = 1, DASH_W = 0.15;
+
+/** Heights once scaled (a figure is 0.9 tall, a storey 3). */
+const LAMP_H = 2.2;
+const TRAFFIC_LIGHT_H = 1.8;
+
+/** The lamp's arm reaches toward the kit's -z: turned so it reaches over the road at the prop's yaw. */
+const LAMP_FORWARD_YAW = Math.PI;
+/** The traffic light's lamps face the kit's -x: turned to face +z at yaw 0, toward the cars it stops. */
+const TRAFFIC_LIGHT_FORWARD_YAW = Math.PI / 2;
+/**
+ * traffic-light.glb is one mesh with one texture, so its lamps can't be recoloured: lit boxes go over them. Measured
+ * from the model (its units): the lamps are discs of radius 0.0154 on the head's face at x -0.05, centred on z 0.
+ */
+const KIT_LAMP_Y: Record<LightState, number> = { red: 0.4776, amber: 0.4366, green: 0.3955 };
+const KIT_LAMP_FACE = 0.05, KIT_LAMP_R = 0.0154;
+/** The lit boxes are a little bigger than the kit's discs, so they show under the visors from above. */
+const LAMP_GROW = 1.3, LAMP_DEPTH = 0.04;
+const LIGHTS: readonly LightState[] = ['red', 'amber', 'green'];
+const LAMP_COLOURS: Record<LightState, string> = { red: '#ff3b30', amber: '#ffb020', green: '#2ee66b' };
+const LAMP_DARK = '#16181c';
+/** trafficLight variant 0 controls the front road, 1 the side road. */
+const ROADS: readonly Road[] = ['front', 'side'];
+
+/** What the street drew last frame, for the dev hook. */
+export interface StreetState {
+  opacity: number; cars: number; people: number; frozen: boolean; t: number; wind: number | null; wheels: number[];
+  /** How many of today's trees stand in for the look's: 0 unless the look's trees failed. */
+  standInTrees: number;
+}
+
+const NO_WHEELS: number[] = [];
+/**
+ * A copy of the wheels the look's cars drew, frozen for the dev hook, which is the only reader. In production there is
+ * no hook, so the copy is skipped and the state keeps an empty list.
+ */
+const wheelsForHook = (wheels: readonly number[]): number[] => (import.meta.env.DEV ? [...wheels] : NO_WHEELS);
+
+/** A flat rect (or a box standing on its base) per instance: x/z centre, scaled to w x h (x depth d). */
+interface Slab { x: number; z: number; w: number; d: number; h: number; y: number }
+
+function useSlabs(ref: { current: InstancedMesh | null }, slabs: readonly Slab[]): void {
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const o = new Object3D();
+    slabs.forEach((s, i) => {
+      o.position.set(s.x, s.y, s.z);
+      o.scale.set(s.w, s.h, s.d);
+      o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [ref, slabs]);
+}
+
+/** The centre-line dashes within each road's span on the island (islandTop.ts). */
+const MARKINGS: readonly Slab[] = (() => {
+  const frontZ = FRONT_ROAD.y + FRONT_ROAD.h / 2, sideX = SIDE_ROAD.x + SIDE_ROAD.w / 2;
+  const { front, side } = dashCentres();
+  return [
+    ...front.map((x): Slab => ({ x, z: frontZ, w: DASH, d: DASH_W, h: 1, y: MARKING_Y })),
+    ...side.map((z): Slab => ({ x: sideX, z, w: DASH_W, d: DASH, h: 1, y: MARKING_Y })),
+  ];
+})();
+
+/**
+ * Asphalt, pavements and centre lines, cut to the island: the roads and pavements are shapes, the dashes instanced
+ * planes, one material each. The island's own top is the grass, the beach and the sea.
+ */
+function Ground(): JSX.Element {
+  const geo = useMemo(() => ({
+    plane: new PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    roads: new ShapeGeometry(roadPolys().map(shapeOf)).rotateX(-Math.PI / 2),
+    kerbs: new ExtrudeGeometry(kerbPolys().map(shapeOf), { depth: PAVEMENT_H - GRASS_Y, bevelEnabled: false })
+      .rotateX(-Math.PI / 2),
+  }), []);
+  const mats = useMemo(() => ({
+    asphalt: new MeshStandardMaterial({ color: ASPHALT_COLOUR }),
+    pavement: new MeshStandardMaterial({ color: PAVEMENT_COLOUR }),
+    marking: new MeshStandardMaterial({ color: MARKING_COLOUR }),
+  }), []);
+  useEffect(() => () => {
+    Object.values(geo).forEach((g) => g.dispose());
+    Object.values(mats).forEach((m) => m.dispose());
+  }, [geo, mats]);
+  const lines = useRef<InstancedMesh>(null);
+  useSlabs(lines, MARKINGS);
+  return (
+    <>
+      <mesh geometry={geo.roads} material={mats.asphalt} position-y={ROAD_Y} receiveShadow />
+      <mesh geometry={geo.kerbs} material={mats.pavement} position-y={GRASS_Y} receiveShadow />
+      <instancedMesh ref={lines} args={[geo.plane, mats.marking, MARKINGS.length]} receiveShadow />
+    </>
+  );
+}
+
+const PROPS = streetProps();
+const LAMP_SPOTS: readonly Spot[] = PROPS.filter((p) => p.kind === 'lamp').map(spot);
+const LIGHT_PROPS: readonly StreetProp[] = PROPS.filter((p) => p.kind === 'trafficLight');
+const LIGHT_SPOTS: readonly Spot[] = LIGHT_PROPS.map(spot);
+
+/** Today's lamps (the Nature Kit's), which stand in if the look's fail to load. */
+function Lamps(): JSX.Element | null {
+  return STREET_PROPS.lamp ? <LampModel path={STREET_PROPS.lamp} /> : null;
+}
+
+function LampModel({ path }: { path: string }): JSX.Element {
+  const model = useGLTF(path) as unknown as Model;
+  const prepared = usePreparedProp(model, LAMP_H, LAMP_FORWARD_YAW, true);
+  return <Instanced model={prepared} at={LAMP_SPOTS} />;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The look: the Blender base and props. Their models are in tiles, origin at the centre of the footprint on the ground,
+// front toward +z (heading 0), so they are placed as they are, without the kit models' scaling.
+
+/** The look's prop kinds: the model's file stem, and the height its spots stand at. */
+const LOOK_FILES: Record<LookPropKind, string> = {
+  bench: 'bench', bollard: 'bollard', flowerBedRound: 'flower-bed-round', flowerBedLong: 'flower-bed-long', hedge: 'hedge',
+  rockA: 'rock-a', rockB: 'rock-b', crossing: 'crossing',
+};
+/** Crossings are painted on the road (their bars are 0.005 thick). */
+const lookHeight = (k: LookPropKind, x: number, y: number): number => (k === 'crossing' ? ROAD_Y : standOn(x, y));
+const LOOK_KINDS = Object.keys(LOOK_FILES) as LookPropKind[];
+const LOOK_SPOTS: Record<LookPropKind, readonly Spot[]> = Object.fromEntries(LOOK_KINDS.map((k) => [
+  k, lookProps().filter((p) => p.kind === k).map((p): Spot => ({ x: p.x, y: p.y, h: lookHeight(k, p.x, p.y), yaw: p.yaw })),
+])) as unknown as Record<LookPropKind, readonly Spot[]>;
+
+function LookProps(): JSX.Element {
+  const models = useGLTF(LOOK_KINDS.map((k) => LOOK[LOOK_FILES[k]])) as unknown as Model[];
+  return <>{LOOK_KINDS.map((k, i) => <LookProp key={k} model={models[i]} at={LOOK_SPOTS[k]} />)}</>;
+}
+
+function LookProp({ model, at }: { model: Model; at: readonly Spot[] }): JSX.Element {
+  return <Instanced model={useBakedLook(model)} at={at} />;
+}
+
+/** The look's lamps, at today's lamp spots; the lamp's arm reaches +y at yaw 0, so each turns to its spot's yaw. */
+function LookLamps(): JSX.Element {
+  const model = useGLTF(LOOK.lamp) as unknown as Model;
+  return <Instanced model={useBakedLook(model)} at={LAMP_SPOTS} />;
+}
+
+/** Where a traffic light's three lamps sit at yaw 0 (facing +z): their heights, their front, their size. */
+interface LampLayout { y: Record<LightState, number>; z: number; size: number }
+
+/** The four traffic lights: the kit's model (or simple shapes) with three lamp boxes each, lit from lightAt. */
+function TrafficLights({ frame }: { frame: FrameRef }): JSX.Element {
+  const lampBox = useMemo(() => new BoxGeometry(1, 1, 1), []);
+  // One material per road per colour: a road's lights always show the same state.
+  const lamps = useMemo(() => ROADS.map(() => LIGHTS.map(() => new MeshStandardMaterial({ color: LAMP_DARK }))), []);
+  useEffect(() => () => {
+    lampBox.dispose();
+    lamps.flat().forEach((m) => m.dispose());
+  }, [lampBox, lamps]);
+  const shown = useRef<(LightState | null)[]>(ROADS.map(() => null));
+  const on = useMemo(() => new Color(), []), off = useMemo(() => new Color(LAMP_DARK), []), black = useMemo(() => new Color(0), []);
+
+  useFrame(() => {
+    const f = frame.current;
+    if (f.alpha <= 0) return;
+    ROADS.forEach((road, r) => {
+      const state = lightAt(road, f.t);
+      if (shown.current[r] === state) return;
+      shown.current[r] = state;
+      LIGHTS.forEach((c, i) => {
+        const m = lamps[r][i];
+        const lit = c === state;
+        on.set(LAMP_COLOURS[c]);
+        m.color.copy(lit ? on : off);
+        m.emissive.copy(lit ? on : black);
+        m.emissiveIntensity = lit ? 1.4 : 0;
+      });
+    });
+  });
+
+  const lampsAt = (layout: LampLayout): JSX.Element[] => LIGHT_PROPS.map((p, i) => (
+    <group key={i} position={[p.x, standOn(p.x, p.y), p.y]} rotation={[0, p.yaw, 0]}>
+      {LIGHTS.map((c, j) => (
+        <mesh key={c} geometry={lampBox} material={lamps[p.variant === 1 ? 1 : 0][j]}
+          position={[0, layout.y[c], layout.z]} scale={[layout.size, layout.size, LAMP_DEPTH]} />
+      ))}
+    </group>
+  ));
+  const path = STREET_PROPS.trafficLight;
+  return path ? <TrafficLightModel path={path} lampsAt={lampsAt} /> : <TrafficLightShapes lampsAt={lampsAt} />;
+}
+
+type LampsAt = (layout: LampLayout) => JSX.Element[];
+
+function TrafficLightModel({ path, lampsAt }: { path: string; lampsAt: LampsAt }): JSX.Element {
+  const model = useGLTF(path) as unknown as Model;
+  const prepared = usePreparedProp(model, TRAFFIC_LIGHT_H, TRAFFIC_LIGHT_FORWARD_YAW, true);
+  const layout = useMemo((): LampLayout => {
+    const box = boxOf(model);
+    const s = TRAFFIC_LIGHT_H / box.getSize(new Vector3()).y;
+    const y = (c: LightState): number => (KIT_LAMP_Y[c] - box.min.y) * s;
+    return { y: { red: y('red'), amber: y('amber'), green: y('green') }, z: KIT_LAMP_FACE * s + LAMP_DEPTH / 2, size: 2 * KIT_LAMP_R * s * LAMP_GROW };
+  }, [model]);
+  return <><Instanced model={prepared} at={LIGHT_SPOTS} />{lampsAt(layout)}</>;
+}
+
+/** No model: a grey post and a dark head, the lamps on its front. */
+const POST_W = 0.08, HEAD = { w: 0.26, h: 0.62, d: 0.18 };
+function TrafficLightShapes({ lampsAt }: { lampsAt: LampsAt }): JSX.Element {
+  const top = TRAFFIC_LIGHT_H, mid = top - HEAD.h / 2, step = HEAD.h / 3.2;
+  return (
+    <>
+      {LIGHT_PROPS.map((p, i) => (
+        <group key={i} position={[p.x, standOn(p.x, p.y), p.y]} rotation={[0, p.yaw, 0]}>
+          <mesh position={[0, (top - HEAD.h) / 2, 0]} castShadow>
+            <boxGeometry args={[POST_W, top - HEAD.h, POST_W]} />
+            <meshStandardMaterial color="#6b7280" />
+          </mesh>
+          <mesh position={[0, mid, 0]} castShadow>
+            <boxGeometry args={[HEAD.w, HEAD.h, HEAD.d]} />
+            <meshStandardMaterial color="#2a2d33" />
+          </mesh>
+        </group>
+      ))}
+      {lampsAt({ y: { red: mid + step, amber: mid, green: mid - step }, z: HEAD.d / 2 + LAMP_DEPTH / 2, size: 0.14 })}
+    </>
+  );
+}
+
+interface Person { rig: CharacterRig; owned: Material[]; shown: number }
+/** How far apart the people's walk cycles start, in seconds, so they don't step in time. */
+const STEP_STAGGER = 0.37;
+
+/** A pool of one walking figure per slot, ring hidden, materials its own. Built in an effect (StrictMode-safe). */
+function People({ frame, live }: { frame: FrameRef; live: LiveRef }): JSX.Element {
+  const models = useOfficeModels();
+  const holder = useRef<Group>(null);
+  const pool = useRef<Person[] | null>(null);
+
+  useEffect(() => {
+    const parent = holder.current;
+    if (!parent) return;
+    const people: Person[] = [];
+    for (const mover of peopleAt(0)) {
+      const rig = cloneCharacter(models, CHARACTERS[mover.model], FALLBACK_COLOUR);
+      if (rig.ring) rig.ring.visible = false;
+      const owned = ownMaterials(rig.root, rig.ring);
+      const walk = rig.actions.walk;
+      walk.play();
+      walk.time = (mover.slot * STEP_STAGGER) % Math.max(walk.getClip().duration, 1e-3);
+      rig.mixer.update(0);
+      rig.root.visible = false;
+      parent.add(rig.root);
+      people[mover.slot] = { rig, owned, shown: 1 };
+    }
+    pool.current = people;
+    live.current.people = true;
+    return () => {
+      live.current.people = false;
+      pool.current = null;
+      for (const p of people) {
+        p.rig.dispose();
+        p.owned.forEach((m) => m.dispose());
+      }
+    };
+  }, [models, live]);
+
+  useFrame((_, delta) => {
+    const f = frame.current, people = pool.current;
+    if (f.alpha <= 0 || !people) return;
+    const dt = Math.min(Math.max(delta, 0), 0.1);
+    for (const m of f.people) {
+      const p = people[m.slot];
+      if (!p) continue;
+      const a = m.opacity * f.alpha;
+      const root = p.rig.root;
+      root.visible = a > 0;
+      if (a <= 0) continue;
+      root.position.set(m.x, PAVEMENT_H, m.y);
+      root.rotation.y = m.heading;
+      if (a !== p.shown) {
+        setOpacity(root, a);
+        p.shown = a;
+      }
+      if (!f.frozen) p.rig.mixer.update(dt);
+    }
+  });
+
+  return <group ref={holder} />;
+}
+
+/** Memoised: its props are refs, so the office's re-renders (hover, staging) leave it alone. */
+export const Street = memo(function Street({ stagingRef, stateRef, lookRef }: {
+  stagingRef: { current: Staging };
+  stateRef: { current: StreetState };
+  /** What the look has loaded, for the dev hook. */
+  lookRef: { current: LookState };
+}): JSX.Element {
+  const root = useRef<Group>(null);
+  const statics = useRef<Group>(null);
+  const frame = useRef<Frame>({ alpha: 0, t: 0, frozen: false, cars: [], people: [] });
+  const live = useRef({ cars: false, people: false });
+  // What the look's trees and cars drew, and how many of today's trees stand in, for the dev hook.
+  const drawn = useRef<DrawnRef['current']>({ wind: null, wheels: [] });
+  const standInTrees = useRef(0);
+  const shown = useRef(1);
+  // The look's lamps, trees and cars give way to today's if they fail.
+  const [lampsFailed, setLampsFailed] = useState(false);
+  const [treesFailed, setTreesFailed] = useState(false);
+  const [carsFailed, setCarsFailed] = useState(false);
+  // The island's Blender rock replaces the plain slab under it once it has loaded.
+  const [underLoaded, setUnderLoaded] = useState(false);
+  const onBase = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.base = outcome;
+    setUnderLoaded(outcome === 'loaded');
+  }, [lookRef]);
+  const onProps = useCallback((outcome: Outcome) => { lookRef.current.settled.props = outcome; }, [lookRef]);
+  const onLamps = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.lamps = outcome;
+    setLampsFailed(outcome === 'failed');
+  }, [lookRef]);
+  const onTrees = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.trees = outcome;
+    setTreesFailed(outcome === 'failed');
+  }, [lookRef]);
+  const onCars = useCallback((outcome: Outcome) => {
+    lookRef.current.settled.cars = outcome;
+    setCarsFailed(outcome === 'failed');
+  }, [lookRef]);
+
+  // Priority -0.5: after the Driver's -1 (which sets this frame's staging), whatever the mount order, and before the
+  // kinds' 0, which read the frame worked out here. Negative, so R3F still renders on its own.
+  useFrame(() => {
+    const g = root.current, flat = statics.current;
+    if (!g || !flat) return;
+    const s = stagingRef.current;
+    const alpha = Math.min(1, Math.max(0, s.others));
+    const frozen = prefersReducedMotion();
+    const t = streetTime(performance.now(), frozen);
+    g.visible = alpha > 0;
+    if (alpha <= 0) {
+      frame.current = { alpha: 0, t, frozen, cars: [], people: [] };
+      stateRef.current = {
+        opacity: 0, cars: 0, people: 0, frozen, t, wind: drawn.current.wind, wheels: wheelsForHook(drawn.current.wheels), standInTrees: 0,
+      };
+      return;
+    }
+    // Like the plot it replaces, the street sinks with the tower, so the tower stays standing on it.
+    g.position.y = s.drop;
+    // Every frame while fading (a kind may load mid-fade); once more on reaching 1, to put the materials back.
+    if (alpha < 1 || shown.current !== 1) {
+      setOpacity(flat, alpha);
+      shown.current = alpha;
+    }
+    const cars = carsAt(t), people = peopleAt(t);
+    frame.current = { alpha, t, frozen, cars, people };
+    const count = (ms: readonly Mover[]): number => ms.reduce((n, m) => n + (m.opacity > 0 ? 1 : 0), 0);
+    stateRef.current = {
+      opacity: alpha,
+      cars: live.current.cars ? count(cars) : 0,
+      people: live.current.people ? count(people) : 0,
+      frozen,
+      t,
+      wind: drawn.current.wind,
+      wheels: wheelsForHook(drawn.current.wheels),
+      standInTrees: standInTrees.current,
+    };
+  }, -0.5);
+
+  return (
+    <group ref={root} visible={false}>
+      <group ref={statics}>
+        <Island slab={!underLoaded} />
+        <Kind name="base" warning="The island's rock failed to load; a plain slab stands in:" onSettle={onBase}><IslandUnder /></Kind>
+        <Ground />
+        <Kind name="islets" warning="The islets, lighthouse and boats failed to load and are left out:"><Archipelago frame={frame} /></Kind>
+        <Waterfalls frame={frame} />
+        <Clouds frame={frame} />
+        <Kind name="props" warning="The street's benches, beds, bollards and crossings failed to load and are left out:" onSettle={onProps}>
+          <LookProps />
+        </Kind>
+        {lampsFailed
+          ? <Kind key="today" name="lamps"><Lamps /></Kind>
+          : <Kind key="look" name="lamps" warning="The street's lamps failed to load; today's lamps stand in:" onSettle={onLamps}><LookLamps /></Kind>}
+        {treesFailed
+          ? <Kind key="today-trees" name="trees"><KenneyTrees placed={standInTrees} /></Kind>
+          : (
+            <Kind key="look-trees" name="trees" warning="The street's trees failed to load; today's trees stand in:" onSettle={onTrees}>
+              <LookTrees frame={frame} drawn={drawn} />
+            </Kind>
+          )}
+        <Kind name="traffic lights"><TrafficLights frame={frame} /></Kind>
+      </group>
+      {carsFailed
+        ? <Kind key="today-cars" name="cars"><KenneyCars frame={frame} live={live} /></Kind>
+        : (
+          <Kind key="look-cars" name="cars" warning="The street's cars failed to load; today's cars stand in:" onSettle={onCars}>
+            <LookCars frame={frame} live={live} drawn={drawn} />
+          </Kind>
+        )}
+      <Kind name="people"><People frame={frame} live={live} /></Kind>
+    </group>
+  );
+});

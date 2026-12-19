@@ -1,0 +1,39 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-night: #0e0e1f;
+  --color-night-2: #17163a;
+  --color-surface: rgb(255 255 255 / 0.06);
+  --color-line: rgb(255 255 255 / 0.10);
+  --color-ink: #f4f4fb;
+  --color-muted: #a3a6c4;
+  --color-accent: #8b5cf6;
+  --color-accent-strong: #7c3aed;
+  --color-money: #4ade80;
+  --color-money-bg: rgb(20 83 45 / 0.6);
+  --color-warn: #f59e0b;
+  --color-danger: #f87171;
+  --color-sign: rgb(21 21 48 / 0.85);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: linear-gradient(160deg, #0e0e1f, #17163a);
+  color: var(--color-ink);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* A floor sign's marker pulses while the floor waits for you or has an alert (Garden stack, spec 2026-12-14). */
+@keyframes sign-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sign-pulse { animation: sign-pulse 2s ease-in-out infinite; }
+}

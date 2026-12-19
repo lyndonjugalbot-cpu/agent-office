@@ -1,0 +1,93 @@
+export const PORT = 7420;
+export const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
+export type Model = (typeof MODELS)[number];
+export const DEFAULT_MODEL: Model = 'claude-opus-5-5';
+
+/** The AI subscriptions an agent can run on (providers spec §4). */
+export const PROVIDERS = ['claude', 'chatgpt', 'gemini'] as const;
+export type Provider = (typeof PROVIDERS)[number];
+export const PROVIDER_LABELS: Record<Provider, string> = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini' };
+/**
+ * Each provider's models. `default` is the tool's own default model: Codex lists none and Antigravity's list is not
+ * checked yet (findings item 6), so their engines leave the model flag off for it.
+ */
+export const PROVIDER_MODELS: Record<Provider, readonly string[]> = { claude: MODELS, chatgpt: ['default'], gemini: ['default'] };
+export const DEFAULT_MODELS: Record<Provider, string> = { claude: DEFAULT_MODEL, chatgpt: 'default', gemini: 'default' };
+/** Providers whose engine exists. The others can be seen but not hired yet. */
+/** Tool steps per run for providers that report no cost (ChatGPT, Gemini): their size cap (spec §5). */
+export const PROVIDER_TURN_CAP = 60;
+export const RUNNABLE_PROVIDERS: readonly Provider[] = ['claude', 'chatgpt'];
+export const DEFAULT_PROVIDER_ORDER: readonly Provider[] = ['claude', 'chatgpt', 'gemini'];
+
+export const isProvider = (v: unknown): v is Provider => (PROVIDERS as readonly unknown[]).includes(v);
+export const isModelOf = (provider: Provider, model: string): boolean => PROVIDER_MODELS[provider].includes(model);
+/** A fallback order: every provider exactly once. */
+export function isProviderOrder(v: unknown): v is Provider[] {
+  return Array.isArray(v) && v.length === PROVIDERS.length && PROVIDERS.every((p) => v.includes(p));
+}
+export const CHEAP_TEST_MODEL: Model = 'claude-haiku-5-5';
+export const DEFAULT_BUDGET_USD = 5;
+/** The allowed range for any budget in USD (a task's, the default, or the extra one to continue with). */
+export const BUDGET_MIN_USD = 0.1;
+export const BUDGET_MAX_USD = 100;
+export const DEFAULT_CONCURRENCY = 3;
+export const CONCURRENCY_MIN = 1;
+export const CONCURRENCY_MAX = 4;
+export const TASK_STATUSES = [
+  'queued',
+  'working',
+  'waiting_for_you',
+  /** The Claude plan's limit was reached: the task resumes by itself, in its own session, at the reset (spec §6.2). */
+  'waiting_for_plan',
+  'done',
+  'failed',
+  'stopped',
+  'budget_reached',
+  'interrupted',
+] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+export const ACTIVE_STATUSES: TaskStatus[] = ['working', 'waiting_for_you'];
+export const RESUMABLE_STATUSES: TaskStatus[] = ['failed', 'stopped', 'budget_reached', 'interrupted'];
+export const REPLYABLE_STATUSES: TaskStatus[] = ['done', ...RESUMABLE_STATUSES];
+export const RESUME_PROMPT = 'Continue the task from where you stopped.';
+export const DENY_DEFAULT_MESSAGE = 'The owner denied this action.';
+export const FALLBACK_EMOJI = '🤖';
+export const DESKS_PER_ROW = 4;
+export const ROOMS_PER_ROW = 2;
+export const DONE_TICK_MS = 10_000;
+export const CAMERA_FLY_MS = 600;
+export const ACTIVITY_PAGE = 500;
+
+/** The state of the app's own Claude sign-in. */
+export const CLAUDE_STATES = ['signed_in', 'signed_out', 'wrong_method', 'unavailable'] as const;
+export type ClaudeState = (typeof CLAUDE_STATES)[number];
+
+/** Floor layout & theme templates a user can pick when creating or editing a department. */
+export const DEPARTMENT_TEMPLATES = [
+  'default',
+  'academic',
+  'design',
+  'engineering',
+  'finance',
+  'game-development',
+  'healthcare',
+  'marketing',
+  'paid-media',
+  'support',
+] as const;
+export type DepartmentTemplate = (typeof DEPARTMENT_TEMPLATES)[number];
+export const DEPARTMENT_TEMPLATE_LABELS: Record<DepartmentTemplate, string> = {
+  default: 'Standard office',
+  academic: 'Academic (reading room)',
+  design: 'Design (art studio)',
+  engineering: 'Engineering (dev lab)',
+  finance: 'Finance (trading floor)',
+  'game-development': 'Game Development (game room)',
+  healthcare: 'Healthcare (clinic)',
+  marketing: 'Marketing (campaign studio)',
+  'paid-media': 'Paid Media (control room)',
+  support: 'Support (help desk)',
+};
+export const DEFAULT_DEPARTMENT_COLOR = '#8b5cf6';
+export const LOBBY_DIVISION = 'lobby';
+export const LOBBY_MAX_AGENTS = 3;
