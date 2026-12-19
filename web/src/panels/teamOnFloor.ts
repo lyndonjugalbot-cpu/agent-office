@@ -5,7 +5,7 @@ import { layoutBuilding } from '../office/layout';
 const floorFor = (floorId: string, departments: Department[], team: HiredAgent[]) =>
   layoutBuilding(departments, team).find((f) => f.id === floorId);
 
-/** The hired agents who sit on floor `floorId`, in desk order. No one for the lobby or a floor that is gone. */
+/** The hired agents who sit on floor `floorId`, in desk order (including lobby staff). Empty when unstaffed or gone. */
 export function teamOnFloor(floorId: string, departments: Department[], team: HiredAgent[]): HiredAgent[] {
   const byId = new Map(team.map((a) => [a.id, a]));
   return (floorFor(floorId, departments, team)?.desks ?? []).flatMap((d) => byId.get(d.agentId) ?? []);

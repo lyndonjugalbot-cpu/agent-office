@@ -1,4 +1,4 @@
-import type { Department, HiredAgent } from '@agent-office/shared';
+import { LOBBY_DIVISION, type Department, type HiredAgent } from '@agent-office/shared';
 import { coveredTiles, LOBBY_PLAN, type FloorPlan, type SpotKind, type StationPlan } from './floorPlan';
 import type { Facing } from './iso';
 import { planFor } from './plans';
@@ -47,9 +47,9 @@ export interface FloorMap extends Grid {
   inner: TileRect;
   /** What stands on this floor (floorPlan.ts). */
   plan: FloorPlan;
-  /** Department floors: all twelve desks, owned or not. The lobby: none. */
+  /** Department floors: all twelve desks, owned or not. The lobby: none (uses bespoke furniture). */
   stations: Station[];
-  /** Occupied desks only; deskIndex is 0-11 on this floor. */
+  /** Occupied desks only; deskIndex is 0-11 on department floors, 0-2 in the lobby. */
   desks: DeskMap[];
   /** A 'door' tile in the back wall. */
   lift: Pt;
@@ -102,13 +102,38 @@ function pieceRect(plan: FloorPlan, kind: string): TileRect {
   return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + 1, h: Math.max(...ys) - Math.min(...ys) + 1 };
 }
 
-function lobbyFloor(): FloorMap {
+/** The three lobby seats: 0 = reception counter, 1 = hiring desk, 2 = table by the project board. */
+const LOBBY_SEATS: ReadonlyArray<{ pieceKind: string; chair: Pt; seat: { x: number; y: number }; facing: Facing }> = [
+  { pieceKind: 'reception', chair: { x: 11, y: 1 }, seat: { x: 11.5, y: 1.9 }, facing: 'down' },
+  { pieceKind: 'hiring-desk', chair: { x: 4, y: 2 }, seat: { x: 4.45, y: 2.7 }, facing: 'down' },
+  { pieceKind: 'standing-table', chair: { x: 19, y: 4 }, seat: { x: 19.4, y: 4.8 }, facing: 'up' },
+];
+
+function lobbyFloor(lobbyAgents: HiredAgent[]): FloorMap {
   const f = floorShell({ id: 'lobby', kind: 'lobby', division: null, number: 0, label: 'Lobby', color: LOBBY_COLOUR });
   f.entrance = { x: 11, y: FLOOR_D - 1 };
   setTile(f, f.entrance, 'door');
   placePlan(f, LOBBY_PLAN);
+  for (const s of LOBBY_SEATS) setTile(f, s.chair, 'chair');
   f.hiringDesk = pieceRect(LOBBY_PLAN, 'hiring-desk');
   f.projectBoard = pieceRect(LOBBY_PLAN, 'credenza');
+
+  const taken = new Set<number>();
+  const desks: DeskMap[] = [];
+  for (const a of [...lobbyAgents].sort((x, y) => x.deskIndex - y.deskIndex)) {
+    let idx = a.deskIndex >= 0 && a.deskIndex < LOBBY_SEATS.length && !taken.has(a.deskIndex) ? a.deskIndex : -1;
+    if (idx === -1) {
+      for (let i = 0; i < LOBBY_SEATS.length; i++) if (!taken.has(i)) { idx = i; break; }
+    }
+    if (idx === -1) break;
+    taken.add(idx);
+    const s = LOBBY_SEATS[idx];
+    desks.push({
+      agentId: a.id, deskIndex: idx, desk: pieceRect(LOBBY_PLAN, s.pieceKind),
+      chair: s.chair, seat: s.seat, facing: s.facing,
+    });
+  }
+  f.desks = desks.sort((a, b) => a.deskIndex - b.deskIndex);
   return f;
 }
 
@@ -169,9 +194,12 @@ export function besideTiles(f: Grid, s: { chair: Pt; facing: Facing }): Pt[] {
  * (an overflow floor sits directly above its department's previous one). `number` is the index in the list.
  */
 export function layoutBuilding(departments: Department[], agents: HiredAgent[]): FloorMap[] {
-  const present = new Set(agents.filter((a) => a.firedAt === null).map((a) => a.id));
-  const floors: FloorMap[] = [lobbyFloor()];
+  const presentAgents = agents.filter((a) => a.firedAt === null);
+  const present = new Set(presentAgents.map((a) => a.id));
+  const lobbyAgents = presentAgents.filter((a) => a.division === LOBBY_DIVISION);
+  const floors: FloorMap[] = [lobbyFloor(lobbyAgents)];
   [...departments].sort((a, b) => a.order - b.order).forEach((d) => {
+    if (d.division === LOBBY_DIVISION) return;
     const ids = d.agentIds.filter((id) => present.has(id));
     const count = d.template !== undefined ? Math.max(1, Math.ceil(ids.length / DESKS_PER_FLOOR)) : Math.ceil(ids.length / DESKS_PER_FLOOR);
     for (let n = 1; n <= count; n++) {

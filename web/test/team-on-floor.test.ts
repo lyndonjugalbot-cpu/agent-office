@@ -22,6 +22,15 @@ describe('teamOnFloor', () => {
     expect(teamOnFloor('lobby', departments, team)).toEqual([]);
     expect(teamOnFloor('marketing', departments, team)).toEqual([]);
   });
+  it('lists active lobby staff in seat order for the lobby', () => {
+    const lobbyTeam = [
+      ...team,
+      { ...agent(20, 'lobby'), deskIndex: 2 },
+      { ...agent(21, 'lobby'), deskIndex: 0 },
+      { ...agent(22, 'lobby', '2026-12-14T01:00:00Z'), deskIndex: 1 },
+    ];
+    expect(teamOnFloor('lobby', departments, lobbyTeam).map((a) => a.id)).toEqual([21, 20]);
+  });
   it('splits a big department across its overflow floors', () => {
     const big = Array.from({ length: 14 }, (_, i) => agent(i + 10, 'engineering'));
     const d = [dept('engineering', 0, big.map((a) => a.id))];

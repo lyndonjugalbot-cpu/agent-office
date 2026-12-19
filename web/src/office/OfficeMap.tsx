@@ -111,7 +111,10 @@ export function OfficeView() {
     return new Map<number, AgentVisual>(ids.map((id) => [id, agentVisual(id, tasks, seen, now)]));
   }, [floors, tasks, seen, now]);
   const windows = useMemo(
-    () => floors.map((f) => floorWindows(f.kind === 'lobby' ? null : f.desks.map((d) => d.agentId), tasks, seen, now)),
+    () => floors.map((f) => {
+      const w = floorWindows(f.desks.map((d) => d.agentId), tasks, seen, now);
+      return f.kind === 'lobby' && w === 'idle' ? 'working' : w;
+    }),
     [floors, tasks, seen, now],
   );
   // Keyed on the ids, so the wander engine is only told when someone starts or stops being busy.

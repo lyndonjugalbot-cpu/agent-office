@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import {
-  ACTIVE_STATUSES, PROVIDERS, PROVIDER_LABELS, REPLYABLE_STATUSES, RUNNABLE_PROVIDERS, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
+  ACTIVE_STATUSES, LOBBY_DIVISION, PROVIDERS, PROVIDER_LABELS, REPLYABLE_STATUSES, RUNNABLE_PROVIDERS, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
   formatResetTime, type CreateTaskBody, type Provider, type Task, type TaskStatus,
 } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
@@ -408,6 +408,7 @@ export class TaskScheduler {
   }
 
   private departmentLabel(division: string): string {
+    if (division === LOBBY_DIVISION) return 'Lobby';
     return this.d.team.departments().find((x) => x.division === division)?.label ?? division;
   }
 
