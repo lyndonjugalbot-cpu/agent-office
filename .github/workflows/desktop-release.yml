@@ -64,8 +64,8 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    name: Build Windows (x64, opt-in)
-    if: github.event_name == 'workflow_dispatch' && inputs.include_windows
+    name: Build Windows (x64)
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.include_windows)
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -110,3 +110,44 @@ jobs:
           name: agent-office-windows-x64
           path: desktop/release/*.exe
           if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish release with installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -lh release-assets
+          NOTES=$(cat <<'EOF'
+          ## Agent Office Installers
+
+          - **macOS (Apple Silicon, arm64):** `.dmg` disk image
+          - **Windows (x64):** NSIS `.exe` installer
+
+          ### First-launch notes (unsigned builds)
+          - **macOS:** If Gatekeeper blocks opening an unsigned app, move **Agent Office.app** to Applications and run:
+            `xattr -cr "/Applications/Agent Office.app"`
+          - **Windows:** If SmartScreen displays an unknown publisher warning, choose **More info → Run anyway**.
+
+          ### Requirements
+          - Runs on your own **Claude** and/or **ChatGPT (Codex)** subscription — no API keys required.
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* --title "Agent Office $TAG" --notes "$NOTES"
+          fi
