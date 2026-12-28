@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -11,4 +11,18 @@ test('local and release builds invoke the desktop script explicitly to avoid pnp
   expect(workflow.split('\n').filter(line => line.trim().startsWith(command))).toHaveLength(2);
   expect(workflow.split('\n').filter(line => line.includes('CSC_IDENTITY_AUTO_DISCOVERY=false'))).toHaveLength(2);
   expect(workflow.split('\n').filter(line => line.includes('--publish never'))).toHaveLength(2);
+});
+
+test('desktop packaging ships custom macOS and Windows icons and publishes both on v* tag releases', () => {
+  for (const icon of ['../build/icon.png', '../build/icon.icns', '../build/icon.ico']) {
+    expect(existsSync(new URL(icon, import.meta.url)), icon).toBe(true);
+  }
+  const builder = read('../electron-builder.yml');
+  expect(builder).toContain('icon: build/icon.icns');
+  expect(builder).toContain('icon: build/icon.ico');
+
+  const workflow = read('../../.github/workflows/desktop-release.yml');
+  expect(workflow).toContain("startsWith(github.ref, 'refs/tags/v')");
+  expect(workflow).toContain('publish-release:');
+  expect(workflow).toContain('gh release create');
 });
