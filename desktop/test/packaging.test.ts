@@ -24,5 +24,5 @@ test('desktop packaging ships custom macOS and Windows icons and publishes both 
   const workflow = read('../../.github/workflows/desktop-release.yml');
   expect(workflow).toContain("startsWith(github.ref, 'refs/tags/v')");
   expect(workflow).toContain('publish-release:');
-  expect(workflow).toContain('gh release create');
+  expect(workflow).toContain('gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY"');
 });
