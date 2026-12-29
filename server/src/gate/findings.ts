@@ -6,6 +6,7 @@
  * under a 3600 s matcher timeout.
  * All unlock conditions in docs/superpowers/spikes/2026-11-30-sdk-permissions.md
  * passed `pnpm test:smoke` on 2026-12-19 (including F5 oversized output read-back).
+ * Checked again on SDK 0.3.358 on 2026-12-30: the gate still asks before an outside write, and the sandbox stops it.
  */
 export interface ToolNames {
   read: string;
