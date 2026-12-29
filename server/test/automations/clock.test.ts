@@ -1,4 +1,5 @@
 import { rmSync } from 'node:fs';
+import { SHARE_ENV, Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutomationClock, CLOCK_MS, SLEEP_GAP_MS, WAKE_FAILURE_MS, WAKE_PAUSE_MS } from '../../src/automations/clock.js';
 import { DONE, FAIL, Harness, HOLD } from './harness.js';
@@ -29,6 +30,23 @@ afterEach(async () => { vi.restoreAllMocks(); clock.stop(); await h.close(); });
 it('has the agreed timings', () => expect([CLOCK_MS, SLEEP_GAP_MS, WAKE_PAUSE_MS, WAKE_FAILURE_MS]).toEqual([30_000, 90_000, 60_000, 300_000]));
 
 describe('starting on time', () => {
+  it('notices a new time zone without a restart', async () => {
+    const before = process.env.TZ;
+    // Another thread changes the process's zone: this one keeps the old zone, just as when the computer's zone changes.
+    const move = (zone: string) => new Promise((done) => new Worker(`process.env.TZ = '${zone}'`, { eval: true, env: SHARE_ENV }).once('exit', done));
+    try {
+      process.env.TZ = 'America/New_York';
+      const nine = new Date('2026-12-29T14:00:00.000Z');
+      expect(nine.getHours()).toBe(9);
+      await move('America/Los_Angeles');
+      expect(nine.getHours()).toBe(9);
+      clock.tick();
+      expect(nine.getHours()).toBe(6);
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
   it('starts a due automation once', () => {
     const { id } = h.automations.create(h.body());
     h.now = local(29, 8, 58);

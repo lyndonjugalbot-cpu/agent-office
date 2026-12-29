@@ -16,6 +16,16 @@ export const WAKE_FAILURE_MS = 5 * 60_000;
 /** The endings a run may be resumed from by itself. */
 const BROKEN: TaskStatus[] = ['interrupted', 'failed'];
 
+/**
+ * Has this process look up the computer's time zone again. It otherwise keeps the one it started with, so after a flight
+ * "every day at 9:00" would go on meaning 9:00 at home. Writing TZ, even to what it was, is what makes Node look again.
+ */
+function rereadTimeZone(): void {
+  const { TZ } = process.env;
+  if (TZ === undefined) delete process.env.TZ;
+  else process.env.TZ = TZ;
+}
+
 /** Starts automations when they are due, and resumes runs that a restart or sleep broke (automations spec §5.2, §6.2). */
 export class AutomationClock {
   private readonly now: () => number;
@@ -66,6 +76,7 @@ export class AutomationClock {
   /** One check. Runs in a timer, so it never throws. */
   tick(): void {
     try {
+      rereadTimeZone();
       this.noticeSleep();
       if (this.now() < this.pauseUntil) return;
       // Broken runs go first: a run that is due meanwhile is then skipped behind them, not started beside them.
