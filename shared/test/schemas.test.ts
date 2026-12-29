@@ -77,10 +77,13 @@ describe('automation bodies', () => {
 
   it('trims the name, and is on unless told otherwise', () =>
     expect(CreateAutomationBody.parse(body)).toEqual({ ...body, name: 'Daily report', enabled: true }));
-  it('takes exactly one step', () => {
+  it('takes 1 to 6 steps, all in one project, each checked or not', () => {
     expect(CreateAutomationBody.safeParse({ ...body, steps: [] }).success).toBe(false);
-    expect(CreateAutomationBody.safeParse({ ...body, steps: [step, step] }).success).toBe(false);
-    expect(EditAutomationBody.safeParse({ steps: [step, step] }).success).toBe(false);
+    expect(CreateAutomationBody.safeParse({ ...body, steps: [step, step] }).success).toBe(true);
+    expect(CreateAutomationBody.safeParse({ ...body, steps: Array.from({ length: 7 }, () => step) }).success).toBe(false);
+    expect(CreateAutomationBody.safeParse({ ...body, steps: [step, { ...step, projectId: 2 }] }).success).toBe(false);
+    expect(EditAutomationBody.safeParse({ steps: [step, { ...step, projectId: 2 }] }).success).toBe(false);
+    expect(EditAutomationBody.parse({ steps: [{ ...step, checkAfter: true }, step] }).steps![0]!.checkAfter).toBe(true);
   });
   it('takes a name of 1 to 80 characters', () => {
     expect(CreateAutomationBody.safeParse({ ...body, name: 'x'.repeat(80) }).success).toBe(true);

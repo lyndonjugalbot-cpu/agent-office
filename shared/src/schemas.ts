@@ -172,46 +172,6 @@ export const PlanUsage = z.object({
 });
 export type PlanUsage = z.infer<typeof PlanUsage>;
 
-export const AutomationStep = z.object({ agentId: z.number(), projectId: z.number(), instructions: z.string(), budgetUsd: z.number() });
-export type AutomationStep = z.infer<typeof AutomationStep>;
-
-/** One start of an automation. A skipped run has a `skipReason` and no task; otherwise `status` is its task's. */
-export const AutomationRun = z.object({
-  id: z.number(),
-  automationId: z.number(),
-  trigger: z.enum(['schedule', 'manual']),
-  /** When it should have started. */
-  dueAt: z.string(),
-  createdAt: z.string(),
-  skipReason: z.enum(SKIP_REASONS).nullable(),
-  /** How many skips in a row this run stands for. */
-  skipCount: z.number(),
-  taskId: z.number().nullable(),
-  status: TaskStatusSchema.nullable(),
-  costUsd: z.number(),
-  /** Risky steps that were declined. */
-  declined: z.number(),
-  /** The agent's last message, shortened. */
-  result: z.string().nullable(),
-});
-export type AutomationRun = z.infer<typeof AutomationRun>;
-
-export const Automation = z.object({
-  id: z.number(),
-  name: z.string(),
-  enabled: z.boolean(),
-  schedule: Schedule,
-  steps: z.array(AutomationStep),
-  nextRunAt: z.string().nullable(),
-  offReason: z.enum(['agent_fired']).nullable(),
-  lastRun: AutomationRun.nullable(),
-  /** The newest task any of its runs created. */
-  lastTaskId: z.number().nullable(),
-  /** One plain sentence about what needs the owner's attention, or null. */
-  problem: z.string().nullable(),
-});
-export type Automation = z.infer<typeof Automation>;
-
 const money = z.number().min(BUDGET_MIN_USD).max(BUDGET_MAX_USD);
 const words = (max?: number) => (max === undefined ? z.string() : z.string().max(max)).refine((v) => v.trim().length > 0, 'Write something');
 
@@ -237,6 +197,52 @@ export const JobStepView = JobStep.extend({
   result: z.string().nullable(),
 });
 export type JobStepView = z.infer<typeof JobStepView>;
+
+/** One step of an automation. Every step works in the automation's one project (CEO spec §8). */
+export const AutomationStep = z.object({ agentId: z.number(), projectId: z.number(), instructions: z.string(), budgetUsd: z.number(), checkAfter: z.boolean() });
+export type AutomationStep = z.infer<typeof AutomationStep>;
+
+/** One start of an automation. A skipped run has a `skipReason` and no task; otherwise `status` is its task's. */
+export const AutomationRun = z.object({
+  id: z.number(),
+  automationId: z.number(),
+  trigger: z.enum(['schedule', 'manual']),
+  /** When it should have started. */
+  dueAt: z.string(),
+  createdAt: z.string(),
+  skipReason: z.enum(SKIP_REASONS).nullable(),
+  /** How many skips in a row this run stands for. */
+  skipCount: z.number(),
+  taskId: z.number().nullable(),
+  status: TaskStatusSchema.nullable(),
+  costUsd: z.number(),
+  /** Risky steps that were declined. */
+  declined: z.number(),
+  /** The agent's last message, shortened. */
+  result: z.string().nullable(),
+  /** A multi-step run's job, its status and its steps; null, null and empty for a one-step run. */
+  jobId: z.number().nullable(),
+  jobStatus: z.enum(JOB_STATUSES).nullable(),
+  steps: z.array(JobStepView),
+});
+export type AutomationRun = z.infer<typeof AutomationRun>;
+
+export const Automation = z.object({
+  id: z.number(),
+  name: z.string(),
+  enabled: z.boolean(),
+  schedule: Schedule,
+  steps: z.array(AutomationStep),
+  nextRunAt: z.string().nullable(),
+  offReason: z.enum(['agent_fired']).nullable(),
+  lastRun: AutomationRun.nullable(),
+  /** The newest task any of its runs created. */
+  lastTaskId: z.number().nullable(),
+  /** One plain sentence about what needs the owner's attention, or null. */
+  problem: z.string().nullable(),
+});
+export type Automation = z.infer<typeof Automation>;
+
 
 export const Job = z.object({
   id: z.number(),
@@ -347,8 +353,14 @@ export const CreateTaskBody = z.object({
 export type CreateTaskBody = z.infer<typeof CreateTaskBody>;
 
 const automationName = z.string().trim().min(1).max(AUTOMATION_NAME_MAX);
-/** Exactly one step until pipelines exist. */
-const automationSteps = z.array(CreateTaskBody).length(1);
+/** A step of an automation: a task, and whether the owner checks it before the next one (never after the last). */
+export const AutomationStepBody = CreateTaskBody.extend({ checkAfter: z.boolean().optional() });
+/** 1 to 6 steps, all in one project (CEO spec §8). */
+const automationSteps = z
+  .array(AutomationStepBody)
+  .min(1)
+  .max(JOB_STEPS_MAX)
+  .refine((steps) => steps.every((x) => x.projectId === steps[0]!.projectId), 'Every step works in one project.');
 
 export const CreateAutomationBody = z.object({
   name: automationName,

@@ -29,6 +29,12 @@ interface OfficeActions {
   showAgent(id: number): void;
   /** The owner opened this failed, over-budget or interrupted task: its red marker goes until it ends that way again. */
   markAlertSeen(taskId: number, finishedAt: string | null): void;
+  /** A form on screen gained (1) or lost (-1) changes not saved yet (CEO spec §9.4): leaving it asks first. */
+  formUnsaved(delta: 1 | -1): void;
+  /** Runs `go` now, or, with a form's changes unsaved, keeps it as `pendingLeave` until the owner decides. */
+  guard(go: () => void): void;
+  keepEditing(): void;
+  discardAndLeave(): void;
 }
 
 interface ClientState {
@@ -43,9 +49,13 @@ interface ClientState {
   /** The 3D office can't be drawn (no WebGL, or the scene failed): the Team list then lists everyone. */
   officeUnavailable: boolean;
   setOfficeUnavailable(unavailable: boolean): void;
+  /** How many forms on screen have changes not saved yet. */
+  unsavedForms: number;
+  /** Where the owner asked to go while a form had unsaved changes. */
+  pendingLeave: (() => void) | null;
 }
 
-export const useOffice = create<OfficeState & OfficeActions & ClientState>((set) => ({
+export const useOffice = create<OfficeState & OfficeActions & ClientState>((set, get) => ({
   ...initialState,
   loadFailed: false,
   seenAlerts: loadSeen(),
@@ -53,6 +63,8 @@ export const useOffice = create<OfficeState & OfficeActions & ClientState>((set)
   place: { kind: 'building' },
   agentShown: null,
   officeUnavailable: false,
+  unsavedForms: 0,
+  pendingLeave: null,
   setSnapshot: (snapshot) => set({ snapshot, loadFailed: false }),
   setLoadFailed: (loadFailed) => set({ loadFailed }),
   applyEvent: (e) => set((s) => reduce(s, e)),
@@ -61,12 +73,12 @@ export const useOffice = create<OfficeState & OfficeActions & ClientState>((set)
   selectAgent: (selectedAgentId) => set({ selectedAgentId }),
   selectProject: (selectedProjectId) => set({ selectedProjectId }),
   resetCamera: () => set((s) => ({ place: { kind: 'building' }, cameraReset: s.cameraReset + 1 })),
-  setScreen: (screen) => set({ screen }),
+  setScreen: (screen) => get().guard(() => set({ screen })),
   setOfficeUnavailable: (officeUnavailable) => set({ officeUnavailable }),
   enterFloor: (floorId) => set((s) => ({ place: { kind: 'floor', floorId, turn: s.place.kind === 'floor' ? s.place.turn : 0 } })),
   leaveFloor: () => set({ place: { kind: 'building' } }),
   setTurn: (turn) => set((s) => (s.place.kind === 'floor' ? { place: { ...s.place, turn } } : s)),
-  showAgent: (id) => set((s) => ({ selectedAgentId: id, screen: 'office', agentShown: { id, n: (s.agentShown?.n ?? 0) + 1 } })),
+  showAgent: (id) => get().guard(() => set((s) => ({ selectedAgentId: id, screen: 'office', agentShown: { id, n: (s.agentShown?.n ?? 0) + 1 } }))),
   markAlertSeen: (taskId, finishedAt) =>
     set((s) => {
       const key = finishedAt ?? '';
@@ -75,4 +87,16 @@ export const useOffice = create<OfficeState & OfficeActions & ClientState>((set)
       saveSeen(seenAlerts);
       return { seenAlerts };
     }),
+  formUnsaved: (delta) => set((s) => {
+    const unsavedForms = Math.max(0, s.unsavedForms + delta);
+    return unsavedForms > 0 ? { unsavedForms } : { unsavedForms, pendingLeave: null };
+  }),
+  guard: (go) => (get().unsavedForms > 0 ? set({ pendingLeave: go }) : go()),
+  keepEditing: () => set({ pendingLeave: null }),
+  // The forms go away as the owner leaves, and take their counts with them.
+  discardAndLeave: () => {
+    const go = get().pendingLeave;
+    set({ pendingLeave: null });
+    go?.();
+  },
 }));

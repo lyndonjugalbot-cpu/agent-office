@@ -1,12 +1,12 @@
 import {
   CEO_PLAN_BUDGET_USD, JOBS_PAGE, JOBS_RECENT, JOB_STEPS_MAX, LOBBY_DIVISION, REPLYABLE_STATUSES, RESUMABLE_STATUSES, isCeo,
-  type CreateJobBody, type Job, type JobHold, type JobPlan, type JobStatus, type JobStep, type TaskStatus,
+  type AutomationStep, type CreateJobBody, type Job, type JobHold, type JobPlan, type JobStatus, type JobStep, type TaskStatus,
 } from '@agent-office/shared';
 import { buildCeoBriefing, parsePlan, type TeamLine } from '../ceo/plan.js';
 import { ConflictError, NotFoundError, ValidationError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
-import type { JobRow, Store, TaskRow } from '../store/types.js';
+import type { AutomationRunRow, JobRow, Store, TaskRow } from '../store/types.js';
 import { FIRED_MESSAGE, LIVE, type TaskScheduler } from '../tasks/scheduler.js';
 import { asProvider, type RosterLike, type Team } from '../team/team.js';
 import { buildHandover, isBlocked } from './handover.js';
@@ -166,6 +166,69 @@ export class Jobs {
 
   private changed(id: number): void {
     this.d.events.emit({ type: 'job.updated', job: this.view(id) });
+  }
+
+  /**
+   * A multi-step automation's run (CEO spec §8): an approved job with the automation's steps and no CEO, started when
+   * its project is free. Once per run: a second call, after a restart say, does nothing.
+   */
+  startPipeline(run: AutomationRunRow, steps: AutomationStep[]): void {
+    const { store } = this.d;
+    if (store.jobs.list({ automationRunId: run.id }).length > 0) return;
+    const at = this.now().toISOString();
+    const job = store.jobs.insert({
+      projectId: steps[0]!.projectId, text: null, automationRunId: run.id, phase: 'approved', planJson: null, planError: null,
+      stepsJson: JSON.stringify(this.lastNoCheck(steps.map(({ agentId, instructions, budgetUsd, checkAfter }) => ({ agentId, instructions, budgetUsd, checkAfter })))),
+      hold: null, autoReplied: false, createdAt: at, approvedAt: at, endedAt: null,
+    });
+    this.startNext(job.projectId);
+    this.changed(job.id);
+  }
+
+  /** Whether a job of one of the automation's runs is still going: waiting for its turn, running, or held for a check (§6.1). */
+  pipelineGoing(automationId: number): boolean {
+    const { store } = this.d;
+    return store.jobs.list({ phases: ['approved'] }).some((j) => {
+      if (j.automationRunId === null || store.automationRuns.get(j.automationRunId)?.automationId !== automationId) return false;
+      const cur = this.current(j.id);
+      if (j.hold !== null) return j.hold === 'check';
+      // An interrupted step keeps its place, as a one-step run's interrupted task does.
+      return cur === null || !RELEASES.includes(cur.task.status);
+    });
+  }
+
+  /**
+   * Ends the open jobs of the automation's runs (but `exceptRunId`'s) that aren't going: stopped, or held other than for
+   * a check. A newer run, or deleting the automation, replaces them.
+   */
+  endStale(automationId: number, exceptRunId?: number): void {
+    const { store } = this.d;
+    for (const j of store.jobs.list({ phases: ['approved'] })) {
+      if (j.automationRunId === null || j.automationRunId === exceptRunId) continue;
+      if (store.automationRuns.get(j.automationRunId)?.automationId !== automationId) continue;
+      const cur = this.current(j.id);
+      const stale = j.hold !== null ? j.hold !== 'check' : cur !== null && RELEASES.includes(cur.task.status);
+      if (stale) this.end(j.id);
+    }
+  }
+
+  /** The run's job, if it has one. */
+  ofRun(runId: number): Job | null {
+    const row = this.d.store.jobs.list({ automationRunId: runId })[0];
+    return row ? this.view(row.id) : null;
+  }
+
+  /**
+   * Turning an automation off (CEO spec §8): ends the run's job while its first step hasn't started. True when the run
+   * has a job, whatever became of it.
+   */
+  endUnstarted(runId: number): boolean {
+    const row = this.d.store.jobs.list({ automationRunId: runId })[0];
+    if (!row) return false;
+    if (row.phase !== 'approved') return true;
+    const cur = this.current(row.id);
+    if (cur === null || (cur.index === 0 && cur.task.startedAt === null && LIVE.includes(cur.task.status))) this.end(row.id);
+    return true;
   }
 
   /** The hired agents the CEO can plan with: not the CEO, not fired. */
@@ -385,6 +448,8 @@ export class Jobs {
       return { agent: (t && store.agents.get(t.agentId)?.nickname) ?? 'An agent', message: t ? store.events.lastSaid(t.id) : null };
     });
     const handover = buildHandover({ text: job.text, results, index, total: steps.length });
+    // Each step of a scheduled pipeline gets its own 15 minutes and its own automatic resume (CEO spec §8).
+    if (job.automationRunId !== null) store.automationRuns.update(job.automationRunId, { resumed: false, unattended: true, asksClosed: false });
     try {
       this.d.scheduler.create(
         { agentId: step.agentId, projectId: job.projectId, instructions: step.instructions, budgetUsd: step.budgetUsd },

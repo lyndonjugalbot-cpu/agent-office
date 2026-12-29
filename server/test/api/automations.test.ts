@@ -93,7 +93,7 @@ describe('automation routes', () => {
   it('400 for a bad body or id', async () => {
     const { id } = await create();
     const step = body().steps[0]!;
-    for (const bad of [{}, body('QUICK', { steps: [step, step] }), body('QUICK', { name: ' ' }), body('QUICK', { schedule: { kind: 'daily', time: '25:00' } })]) {
+    for (const bad of [{}, body('QUICK', { steps: [step, { ...step, projectId: step.projectId + 1 }] }), body('QUICK', { name: ' ' }), body('QUICK', { schedule: { kind: 'daily', time: '25:00' } })]) {
       expect((await call('POST', '/api/automations', bad)).statusCode).toBe(400);
     }
     expect((await call('PATCH', `/api/automations/${id}`, { nextRunAt: null })).statusCode).toBe(400);

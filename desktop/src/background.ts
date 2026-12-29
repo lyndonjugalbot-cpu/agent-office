@@ -30,9 +30,15 @@ export function startsHidden(o: { platform: NodeJS.Platform; argv: string[]; was
 /** A job waits for the owner: a question, a plan, an unreadable plan, a hold or a stopped step (CEO spec §9.5). */
 const OWNER_JOB: ReadonlySet<JobStatus> = new Set(['question', 'proposed', 'plan_failed', 'held', 'stopped']);
 
-/** Something waits for the owner: the tray icon shows a dot. */
-export function needsAttention(o: { pendingApprovals: number; automations: Pick<Automation, 'problem'>[]; jobs: Pick<Job, 'status'>[] }): boolean {
-  return o.pendingApprovals > 0 || o.automations.some((a) => a.problem !== null) || o.jobs.some((j) => OWNER_JOB.has(j.status));
+/**
+ * Something waits for the owner: the tray icon shows a dot. A scheduled pipeline's job shows through its automation's
+ * problem instead, which clears when a later run does well.
+ */
+export function needsAttention(o: {
+  pendingApprovals: number; automations: Pick<Automation, 'problem'>[]; jobs: (Pick<Job, 'status'> & { automationRunId?: number | null })[];
+}): boolean {
+  return o.pendingApprovals > 0 || o.automations.some((a) => a.problem !== null)
+    || o.jobs.some((j) => j.automationRunId == null && OWNER_JOB.has(j.status));
 }
 
 /**

@@ -1,11 +1,12 @@
 import {
-  AUTOMATION_NAME_MAX, BUDGET_MAX_USD, BUDGET_MIN_USD, isCeo, nextRun, Schedule, type Automation,
+  AUTOMATION_NAME_MAX, BUDGET_MAX_USD, BUDGET_MIN_USD, isCeo, JOB_STEPS_MAX, nextRun, Schedule, type Automation,
 } from '@agent-office/shared';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../api';
 import { useOffice } from '../../state/store';
 import { useNow } from '../../state/useNow';
 import { BUDGET_HINT, parseBudget } from '../budget';
+import { StepsEditor } from '../ceo/StepsEditor';
 import { draftBody, draftOf, editBody, whenText, planNote, withKind, type AutomationDraft } from './view';
 
 const field = 'mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1';
@@ -21,6 +22,9 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
   const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const setScreen = useOffice((s) => s.setScreen);
   const [draft, setDraft] = useState<AutomationDraft>(automation ? draftOf(automation) : start);
+  // What the form opened with: leaving with anything else asks first (CEO spec §9.4).
+  const [initial] = useState(() => JSON.stringify(automation ? draftOf(automation) : start));
+  const [leaving, setLeaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<AutomationDraft>): void => setDraft((d) => ({ ...d, ...patch }));
@@ -40,7 +44,20 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
     agentId: agent?.id ?? null,
     projectId: project?.id ?? null,
     budget: priced || parseBudget(draft.budget) !== null ? draft.budget : String(defaultBudget),
+    // Cards whose agent left count as not chosen; an agent without a cost has no budget field, so it takes the default.
+    more: (draft.more ?? []).map((m) => {
+      const a = agents.find((x) => x.id === m.agentId);
+      return { ...m, agentId: a?.id ?? null, budget: !a || a.provider === 'claude' || parseBudget(m.budget) !== null ? m.budget : String(defaultBudget) };
+    }),
   };
+  const dirty = JSON.stringify(draft) !== initial;
+  // Leaving the screen, or opening another automation's runs, asks first too.
+  const formUnsaved = useOffice((s) => s.formUnsaved);
+  useEffect(() => {
+    if (!dirty) return;
+    formUnsaved(1);
+    return () => formUnsaved(-1);
+  }, [dirty, formUnsaved]);
   const complete = draftBody(ready) !== null;
   const { schedule } = draft;
   const note = planNote(schedule);
@@ -125,13 +142,31 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
           <span className="text-xs text-muted">{BUDGET_HINT}</span>
         </label>
       )}
+      <div className="space-y-2">
+        {(draft.more?.length ?? 0) > 0 && (
+          <label className="flex items-center gap-2">
+            <input data-testid="automation-check" type="checkbox" checked={draft.checkAfter ?? false} onChange={(e) => set({ checkAfter: e.target.checked })} />
+            Check with me after step 1, before the next step
+          </label>
+        )}
+        <StepsEditor steps={draft.more ?? []} onChange={(more) => set({ more })} first={2} min={0} max={JOB_STEPS_MAX - 1} total={false} testId="automation-steps" />
+        {(draft.more?.length ?? 0) > 0 && <p className="text-xs text-muted">Each step starts when the one before it is done, in the same project, with its results.</p>}
+      </div>
       <p className="text-xs text-muted">Risky steps wait 15 minutes for your answer, then they're declined and the agent carries on without them.</p>
       {error && <p role="alert" className="text-danger">{error}</p>}
       <div className="flex gap-2">
         <button data-testid="automation-save" type="submit" disabled={busy || !complete}
           className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium disabled:opacity-50">Save</button>
-        <button type="button" className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2" onClick={onDone}>Cancel</button>
+        <button data-testid="automation-cancel" type="button" className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2"
+          onClick={() => (dirty ? setLeaving(true) : onDone())}>Cancel</button>
       </div>
+      {leaving && (
+        <div data-testid="automation-leave" className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/60 p-2">
+          <span>Leave without saving your changes?</span>
+          <button data-testid="automation-discard" type="button" className="rounded-full border border-danger px-3 py-1 text-danger" onClick={onDone}>Discard them</button>
+          <button type="button" className="rounded-full border border-line bg-surface px-3 py-1" onClick={() => setLeaving(false)}>Keep editing</button>
+        </div>
+      )}
     </form>
   );
 }

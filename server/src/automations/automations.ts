@@ -1,9 +1,9 @@
 import {
   AUTOMATION_RUNS_PAGE, isCeo, nextRun, REPLYABLE_STATUSES, Schedule, type Automation, type AutomationRun, type AutomationStep,
-  type CreateAutomationBody, type EditAutomationBody, type ServerEvent, type SkipReason, type TaskStatus,
+  type CreateAutomationBody, type EditAutomationBody, type Job, type ServerEvent, type SkipReason, type TaskStatus,
 } from '@agent-office/shared';
 import type { UnattendedRun } from '../approvals/approvals.js';
-import { ConflictError, NotFoundError } from '../errors.js';
+import { ConflictError, NotFoundError, ValidationError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
 import type { AutomationRow, AutomationRunRow, Store, TaskRow } from '../store/types.js';
@@ -31,7 +31,18 @@ const ENDED_PROBLEMS: Partial<Record<TaskStatus, string>> = {
   interrupted: 'The last run was interrupted.',
 };
 
+const HELD_PROBLEM = 'The last run is waiting for you.';
+
 const ended = (t: TaskRow | undefined): boolean => t === undefined || REPLYABLE_STATUSES.includes(t.status);
+
+/** What a multi-step run needs from the jobs (CEO spec §8). */
+export interface Pipelines {
+  startPipeline(run: AutomationRunRow, steps: AutomationStep[]): void;
+  pipelineGoing(automationId: number): boolean;
+  endUnstarted(runId: number): boolean;
+  endStale(automationId: number, exceptRunId?: number): void;
+  ofRun(runId: number): Job | null;
+}
 
 /** Work that starts by itself: what to run and when, and the record of every run (automations spec §4–§6). */
 export class Automations {
@@ -39,6 +50,8 @@ export class Automations {
   private readonly unsubscribe: () => void;
   /** Each run task's status as last announced: a task also changes while it works, which clients don't need here. */
   private readonly announced = new Map<number, TaskStatus>();
+  /** Each pipeline job's status and hold as last announced. */
+  private readonly announcedJobs = new Map<number, string>();
 
   constructor(
     private readonly d: {
@@ -48,6 +61,8 @@ export class Automations {
       events: EventBus;
       defaultBudgetUsd: () => number;
       now?: () => Date;
+      /** The jobs, which run a multi-step automation's runs. Asked for when needed: they are made after this. */
+      pipelines?: () => Pipelines;
     },
   ) {
     this.now = d.now ?? (() => new Date());
@@ -104,8 +119,11 @@ export class Automations {
     const { store } = this.d;
     this.live(id);
     // Not only its newest run: the owner may have replied to an older one.
-    const going = store.tasks.list({ statuses: LIVE, automated: true }).some((t) => this.runOf(t.id)?.automationId === id);
+    const going = store.tasks.list({ statuses: LIVE, automated: true }).some((t) => this.runOf(t.id)?.automationId === id)
+      || !!this.d.pipelines?.().pipelineGoing(id);
     if (going) throw new ConflictError('Stop the current run before deleting this automation.');
+    // A stopped or held run's job would stay open with nothing left to show it.
+    this.d.pipelines?.().endStale(id);
     const at = this.now().toISOString();
     store.automations.update(id, { enabled: false, nextRunAt: null, deletedAt: at, updatedAt: at });
     this.announce();
@@ -114,9 +132,9 @@ export class Automations {
   runNow(id: number): AutomationRun {
     const { store } = this.d;
     this.live(id);
-    const step = this.step(id);
-    if (this.agentGone(step)) throw new ConflictError(FIRED_MESSAGE);
-    const blocked = this.blocked(id, step);
+    const steps = this.steps(id);
+    if (this.anyGone(steps)) throw new ConflictError(FIRED_MESSAGE);
+    const blocked = this.blocked(id, steps);
     if (blocked === 'still_running') throw new ConflictError('This automation is still running');
     if (blocked === 'folder_missing') throw new ConflictError('Project folder not found');
     const run = store.transaction(() => this.record(id, 'manual', this.now().toISOString()));
@@ -196,22 +214,23 @@ export class Automations {
     const a = store.automations.get(id);
     const now = this.now();
     if (!a || a.deletedAt !== null || !a.enabled || a.nextRunAt === null || a.nextRunAt > now.toISOString()) return null;
-    const step = this.step(id);
-    if (this.agentGone(step)) {
+    const steps = this.steps(id);
+    if (this.anyGone(steps)) {
       this.turnOff(id);
       return null;
     }
     store.automations.update(id, { nextRunAt: nextRun(this.schedule(a), now).toISOString() });
-    const blocked = this.blocked(id, step);
+    const blocked = this.blocked(id, steps);
     if (blocked === null) return this.record(id, 'schedule', a.nextRunAt);
     if (!this.addToLastSkip(id, blocked)) this.record(id, 'schedule', a.nextRunAt, blocked);
     return null;
   }
 
-  /** Why a run can't start now, or null. */
-  private blocked(id: number, step: AutomationStep): SkipReason | null {
+  /** Why a run can't start now, or null. A multi-step run is still running while its job is going (CEO spec §8). */
+  private blocked(id: number, steps: AutomationStep[]): SkipReason | null {
     if (!ended(this.d.store.automationRuns.latestTask(id))) return 'still_running';
-    return this.d.projects.get(step.projectId).folderExists ? null : 'folder_missing';
+    if (this.d.pipelines?.().pipelineGoing(id)) return 'still_running';
+    return this.d.projects.get(steps[0]!.projectId).folderExists ? null : 'folder_missing';
   }
 
   private record(automationId: number, trigger: AutomationRunRow['trigger'], dueAt: string, skipReason: SkipReason | null = null): AutomationRunRow {
@@ -233,13 +252,31 @@ export class Automations {
     return true;
   }
 
+  /** A one-step run is a task; a multi-step run is a job that starts its steps (CEO spec §8). */
   private createTask(run: AutomationRunRow): void {
-    const { agentId, projectId, instructions, budgetUsd } = this.step(run.automationId);
+    const { store } = this.d;
+    // Started already: its job may wait for its turn with no task yet, and the steps may have changed since.
+    if (store.jobs.list({ automationRunId: run.id }).length > 0 || store.tasks.list({ automationRunId: run.id }).length > 0) return;
+    // A newer run replaces an older one that stopped or was held: its job ends, so it doesn't stay open.
+    this.d.pipelines?.().endStale(run.automationId, run.id);
+    const steps = this.steps(run.automationId);
+    if (steps.length > 1) {
+      const pipelines = this.d.pipelines?.();
+      if (!pipelines) throw new Error('A multi-step automation needs the jobs');
+      pipelines.startPipeline(run, steps);
+      return;
+    }
+    const { agentId, projectId, instructions, budgetUsd } = steps[0]!;
     this.d.scheduler.create({ agentId, projectId, instructions, budgetUsd }, { automationRunId: run.id });
   }
 
-  /** Off means nothing more starts by itself: a scheduled run still waiting for its turn or for the plan never starts. */
+  /**
+   * Off means nothing more starts by itself: a scheduled run still waiting for its turn or for the plan never starts.
+   * A multi-step run ends while its first step hasn't started; one that started goes on (CEO spec §8).
+   */
   private stopWaitingRun(id: number): void {
+    const started = this.d.store.automationRuns.list(id, { limit: 20 }).find((r) => r.skipReason === null);
+    if (started && started.trigger === 'schedule' && started.unattended && this.d.pipelines?.().endUnstarted(started.id)) return;
     const task = this.d.store.automationRuns.latestTask(id);
     if (!task || task.startedAt !== null || !LIVE.includes(task.status)) return;
     const run = this.runOf(task.id);
@@ -251,8 +288,8 @@ export class Automations {
     const { store } = this.d;
     try {
       store.transaction(() => {
-        // The task may exist after all, when the error came after it was stored. Then the run did start.
-        if (store.tasks.list({ automationRunId: run.id }).length > 0) return;
+        // The task or job may exist after all, when the error came after it was stored. Then the run did start.
+        if (store.tasks.list({ automationRunId: run.id }).length > 0 || store.jobs.list({ automationRunId: run.id }).length > 0) return;
         if (this.addToLastSkip(run.automationId, 'could_not_start', run.id)) store.automationRuns.remove(run.id);
         else store.automationRuns.update(run.id, { skipReason: 'could_not_start', skipCount: 1 });
       });
@@ -268,11 +305,17 @@ export class Automations {
 
   private onEvent(e: ServerEvent): void {
     if (e.type === 'team.updated') {
-      const orphaned = this.d.store.automations.list().filter((a) => a.enabled && this.agentGone(this.step(a.id)));
+      const orphaned = this.d.store.automations.list().filter((a) => a.enabled && this.anyGone(this.steps(a.id)));
       for (const a of orphaned) this.turnOff(a.id);
       if (orphaned.length > 0) this.announce();
     } else if (e.type === 'task.updated' && e.task.automationRunId != null && this.announced.get(e.task.id) !== e.task.status) {
       this.announced.set(e.task.id, e.task.status);
+      this.announce();
+    } else if (e.type === 'job.updated' && e.job.automationRunId != null) {
+      // A pipeline's hold or end changes no task, but changes the run and the automation's problem.
+      const seen = `${e.job.status}:${e.job.hold}`;
+      if (this.announcedJobs.get(e.job.id) === seen) return;
+      this.announcedJobs.set(e.job.id, seen);
       this.announce();
     }
   }
@@ -283,10 +326,10 @@ export class Automations {
     return a;
   }
 
-  private step(id: number): AutomationStep {
-    const step = this.d.store.automations.steps(id)[0];
-    if (!step) throw new Error(`Automation ${id} has no step`);
-    return step;
+  private steps(id: number): AutomationStep[] {
+    const steps = this.d.store.automations.steps(id);
+    if (steps.length === 0) throw new Error(`Automation ${id} has no step`);
+    return steps;
   }
 
   private schedule(a: AutomationRow): Schedule {
@@ -298,12 +341,24 @@ export class Automations {
     return !agent || agent.firedAt !== null;
   }
 
-  /** Every step's agent is on the team and its project exists. Fills in the default budget. */
+  /** An agent named in any step has left: the automation turns off (CEO spec §8). */
+  private anyGone(steps: AutomationStep[]): boolean {
+    return steps.some((s) => this.agentGone(s));
+  }
+
+  /**
+   * Every step's agent is on the team and its project exists, one project for all. Fills in the default budget; the
+   * last step is never checked.
+   */
   private checkSteps(steps: CreateAutomationBody['steps']): AutomationStep[] {
-    return steps.map((s) => {
+    if (steps.some((s) => s.projectId !== steps[0]!.projectId)) throw new ValidationError('Every step works in one project.');
+    return steps.map((s, i) => {
       if (!this.d.store.agents.get(s.agentId)) throw new NotFoundError('Agent not found');
       this.d.projects.get(s.projectId);
-      const step = { agentId: s.agentId, projectId: s.projectId, instructions: s.instructions, budgetUsd: s.budgetUsd ?? this.d.defaultBudgetUsd() };
+      const step = {
+        agentId: s.agentId, projectId: s.projectId, instructions: s.instructions, budgetUsd: s.budgetUsd ?? this.d.defaultBudgetUsd(),
+        checkAfter: i < steps.length - 1 && (s.checkAfter ?? false),
+      };
       if (this.agentGone(step)) throw new ConflictError(FIRED_MESSAGE);
       if (isCeo(this.d.store.agents.get(s.agentId)!)) throw new ConflictError('The CEO only takes jobs.');
       return step;
@@ -321,7 +376,7 @@ export class Automations {
     const lastTask = automationRuns.latestTask(a.id);
     return {
       id: a.id, name: a.name, enabled: a.enabled, schedule: this.schedule(a), nextRunAt: a.nextRunAt,
-      steps: automations.steps(a.id).map(({ agentId, projectId, instructions, budgetUsd }) => ({ agentId, projectId, instructions, budgetUsd })),
+      steps: automations.steps(a.id).map(({ agentId, projectId, instructions, budgetUsd, checkAfter }) => ({ agentId, projectId, instructions, budgetUsd, checkAfter })),
       offReason: a.offReason === AGENT_FIRED ? AGENT_FIRED : null,
       lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, problem: this.problem(a, last, lastTask),
     };
@@ -331,6 +386,8 @@ export class Automations {
     if (a.offReason === AGENT_FIRED) return FIRED_PROBLEM;
     const skipped = last?.skipReason ? SKIP_PROBLEMS[last.skipReason] : undefined;
     if (skipped) return skipped;
+    const job = last && last.skipReason === null ? this.d.pipelines?.().ofRun(last.id) : null;
+    if (job?.status === 'held' || (last?.skipReason === 'still_running' && this.heldBehind(a.id))) return HELD_PROBLEM;
     if (!lastTask) return null;
     return ENDED_PROBLEMS[lastTask.status] ?? (last?.skipReason === 'still_running' ? BEHIND_PROBLEMS[lastTask.status] : undefined) ?? null;
   }
@@ -339,6 +396,7 @@ export class Automations {
     const { store } = this.d;
     const tasks = store.tasks.list({ automationRunId: r.id });
     const task = tasks.at(-1);
+    const job = r.skipReason === null ? this.d.pipelines?.().ofRun(r.id) ?? null : null;
     const said = task ? store.events.lastSaid(task.id)?.trim() : undefined;
     return {
       id: r.id, automationId: r.automationId, trigger: r.trigger, dueAt: r.dueAt, createdAt: r.createdAt,
@@ -346,6 +404,15 @@ export class Automations {
       costUsd: tasks.reduce((sum, t) => sum + t.costUsd, 0),
       declined: tasks.reduce((n, t) => n + store.approvals.list({ status: 'denied', taskId: t.id }).length, 0),
       result: said ? said.slice(0, RESULT_MAX_CHARS) : null,
+      jobId: job?.id ?? null,
+      jobStatus: job?.status ?? null,
+      steps: job?.steps ?? [],
     };
+  }
+
+  /** Whether the newest run that started is a job held for the owner. */
+  private heldBehind(automationId: number): boolean {
+    const started = this.d.store.automationRuns.list(automationId, { limit: 20 }).find((r) => r.skipReason === null);
+    return !!started && this.d.pipelines?.().ofRun(started.id)?.status === 'held';
   }
 }

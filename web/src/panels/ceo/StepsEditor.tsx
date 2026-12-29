@@ -8,11 +8,11 @@ const small = 'rounded-full border border-line bg-surface px-2 py-0.5 text-xs ou
 
 /**
  * Numbered step cards (CEO spec §9.3, §9.4): agent, instructions, budget and "Check with me first" (never on the last
- * step), with Add a step, Remove, Move up and Move down. `first` numbers the cards after steps that already ran; `max`
- * is how many cards it may hold.
+ * step), with Add a step, Remove, Move up and Move down. `first` numbers the cards after steps that already ran (or the
+ * automation form's own first step); `min` and `max` are how few and how many cards it may hold.
  */
-export function StepsEditor({ steps, onChange, first = 1, max = JOB_STEPS_MAX, testId = 'steps' }: {
-  steps: StepDraft[]; onChange(steps: StepDraft[]): void; first?: number; max?: number; testId?: string;
+export function StepsEditor({ steps, onChange, first = 1, min = 1, max = JOB_STEPS_MAX, total: showTotal = true, testId = 'steps' }: {
+  steps: StepDraft[]; onChange(steps: StepDraft[]): void; first?: number; min?: number; max?: number; total?: boolean; testId?: string;
 }) {
   const team = useOffice((s) => s.snapshot!.team);
   const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
@@ -42,7 +42,7 @@ export function StepsEditor({ steps, onChange, first = 1, max = JOB_STEPS_MAX, t
               <span className="flex-1 text-xs font-semibold uppercase tracking-wide text-muted">Step {n}</span>
               <button type="button" className={small} aria-label={`Move step ${n} up`} disabled={i === 0} onClick={() => move(i, -1)}>Move up</button>
               <button type="button" className={small} aria-label={`Move step ${n} down`} disabled={last} onClick={() => move(i, 1)}>Move down</button>
-              <button type="button" data-testid={`${testId}-remove-${i}`} className={small} aria-label={`Remove step ${n}`} disabled={steps.length === 1}
+              <button type="button" data-testid={`${testId}-remove-${i}`} className={small} aria-label={`Remove step ${n}`} disabled={steps.length <= min}
                 onClick={() => onChange(steps.filter((_, j) => j !== i))}>Remove</button>
             </div>
             <label className="block text-sm">Agent
@@ -76,7 +76,7 @@ export function StepsEditor({ steps, onChange, first = 1, max = JOB_STEPS_MAX, t
         <button type="button" data-testid={`${testId}-add`} className={small} disabled={steps.length >= max}
           onClick={() => onChange([...steps, { agentId: null, instructions: '', budget: String(defaultBudget), checkAfter: false }])}>Add a step</button>
         <span className="flex-1" />
-        <span data-testid={`${testId}-total`} className="text-xs text-muted">Budget in all: ${total.toFixed(2)}</span>
+        {showTotal && <span data-testid={`${testId}-total`} className="text-xs text-muted">Budget in all: ${total.toFixed(2)}</span>}
       </div>
     </div>
   );

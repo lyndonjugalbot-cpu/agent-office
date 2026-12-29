@@ -47,6 +47,8 @@ describe('startsHidden', () => {
 describe('needsAttention', () => {
   it('is true for a waiting approval or an automation with a problem', () => {
     expect(needsAttention({ pendingApprovals: 0, automations: [], jobs: [] })).toBe(false);
+    // A scheduled pipeline's job shows through its automation's problem, which clears when a later run does well.
+    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }], jobs: [{ status: 'stopped', automationRunId: 3 }] })).toBe(false);
     expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }], jobs: [] })).toBe(false);
     expect(needsAttention({ pendingApprovals: 1, automations: [], jobs: [] })).toBe(true);
     expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }, { problem: 'The last run failed.' }], jobs: [] })).toBe(true);
