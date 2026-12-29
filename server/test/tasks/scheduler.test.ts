@@ -57,7 +57,7 @@ function wire(): void {
     store, runner, approvals: approvalsRef, events: bus,
     team: new Team({ store, roster, events: bus }),
     projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
-    settings: () => ({ concurrency, defaultBudgetUsd: 5, providerOrder: [] }), // no fallback: Claude-only tests
+    settings: () => ({ concurrency, providerOrder: [] }), // no fallback: Claude-only tests
     signedIn: () => signedIn, onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
   });
 }
@@ -133,9 +133,11 @@ describe('TaskScheduler', () => {
     expect(store.tasks.get(t.id)!.nextPrompt).toBeNull();
   });
 
-  it('create uses the default budget unless one is given', () => {
-    expect(sched.create(body(0)).budgetUsd).toBe(5);
-    expect(sched.create({ ...body(1), budgetUsd: 2 }).budgetUsd).toBe(2);
+  it('create stores budget 0, whatever it was sent', () => {
+    const t = sched.create({ ...body(0), budgetUsd: 7 } as CreateTaskBody);
+    expect(store.tasks.get(t.id)!.budgetUsd).toBe(0);
+    expect(t).not.toHaveProperty('budgetUsd');
+    expect(sched.view(t.id)).not.toHaveProperty('budgetUsd');
   });
 
   it("refuses an ordinary task for the CEO: it only takes jobs", () => {
@@ -250,13 +252,13 @@ describe('TaskScheduler', () => {
     expect(() => sched.stop(9999)).toThrow(NotFoundError);
   });
 
-  it('continue with extra budget resumes the session', async () => {
+  it('continue resumes the session with nothing added', async () => {
     build([COST(0.1)]);
-    const t = row({ status: 'budget_reached', budgetUsd: 5, costUsd: 5 });
-    sched.resume(t.id, 2);
+    const t = row({ status: 'limit_reached', budgetUsd: 0, costUsd: 0.4 });
+    sched.resume(t.id);
     await settle();
     expect(engine.calls.at(-1)).toMatchObject({ prompt: RESUME_PROMPT, resumeSessionId: 's1' });
-    expect(sched.view(t.id).budgetUsd).toBe(7);
+    expect(status(t.id)).toBe('done');
   });
 
   it('reply resumes with the reply text', async () => {
@@ -517,11 +519,11 @@ describe('TaskScheduler', () => {
     expect(call.resumeSessionId).toBeUndefined();
   });
 
-  it('resume with no budget left -> ConflictError', () => {
-    const t = row({ status: 'budget_reached', budgetUsd: 5, costUsd: 5 });
-    expect(() => sched.resume(t.id)).toThrow(new ConflictError('Add budget to continue this task'));
-    expect(() => sched.resume(t.id, 0)).toThrow(ConflictError);
-    expect(sched.resume(t.id, 1).status).toBe('working');
+  it('a task left at its old budget limit, with the budget spent, continues and takes a reply (no-budgets spec §7)', () => {
+    const a = row({ status: 'limit_reached', budgetUsd: 1, costUsd: 3 });
+    expect(sched.resume(a.id).status).toBe('working');
+    const b = row({ agentId: agents[1]!, status: 'limit_reached', budgetUsd: 1, costUsd: 3 });
+    expect(sched.reply(b.id, 'carry on').status).toBe('working');
   });
 
   it('kick starts queued tasks after concurrency rises', () => {
@@ -634,17 +636,9 @@ describe('TaskScheduler', () => {
 });
 
 describe('TaskScheduler group C minors', () => {
-  it('M1: reply with no budget left -> 409 Add budget to continue this task', () => {
+  it('a reply to a finished task needs no budget, whatever the task used', () => {
     const t = row({ status: 'done', costUsd: 5 });
-    expect(() => sched.reply(t.id, 'more')).toThrow(new ConflictError('Add budget to continue this task'));
-    expect(status(t.id)).toBe('done');
-  });
-
-  it('M1: a remainder under $0.01 counts as no budget for reply and resume', () => {
-    const t = row({ status: 'stopped', costUsd: 4.995 });
-    expect(() => sched.reply(t.id, 'more')).toThrow(new ConflictError('Add budget to continue this task'));
-    expect(() => sched.resume(t.id)).toThrow(new ConflictError('Add budget to continue this task'));
-    expect(status(t.id)).toBe('stopped');
+    expect(sched.reply(t.id, 'more').status).toBe('working');
   });
 });
 
@@ -1072,7 +1066,7 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       store, runner, approvals: approvalsRef, events: bus,
       team: new Team({ store, roster, events: bus }),
       projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
-      settings: () => ({ concurrency, defaultBudgetUsd: 5, providerOrder: order }),
+      settings: () => ({ concurrency, providerOrder: order }),
       signedIn: (p) => (p === 'chatgpt' ? gptSignedIn : signedIn), onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
     });
   }
@@ -1162,10 +1156,10 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
     expect(gptEngine.calls[0]!.prompt).toBe(`${buildFirstPrompt('the brief', 'Build the page')}\n\nUse blue`);
   });
 
-  it('a ChatGPT task at its step cap resumes with no extra budget, even with its dollar figure spent', () => {
+  it('a ChatGPT task at its step limit resumes', () => {
     wireBoth([], [HOLD]);
-    const t = row({ agentId: agents[1]!, status: 'budget_reached', budgetUsd: 1, costUsd: 1, sessionId: 'th_1', sessionProvider: 'chatgpt' });
-    expect(sched.resume(t.id).budgetUsd).toBe(1);
+    const t = row({ agentId: agents[1]!, status: 'limit_reached', sessionId: 'th_1', sessionProvider: 'chatgpt' });
+    expect(sched.resume(t.id).status).toBe('working');
   });
 
   describe('falling back (spec §6)', () => {
