@@ -235,3 +235,18 @@ test('leaving the form with unsaved changes asks first', async ({ page }) => {
   await page.getByTestId('automation-discard').click();
   await expect(form).toHaveCount(0);
 });
+
+test("leaving the screen with a form's changes unsaved asks first", async ({ page }) => {
+  await openAutomations(page);
+  await page.getByTestId('automation-new').click();
+  const form = page.getByTestId('automation-form');
+  await form.getByTestId('automation-name').fill('Half done');
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByTestId('screen-leave')).toBeVisible();
+  await page.getByTestId('screen-leave-keep').click();
+  await expect(form.getByTestId('automation-name')).toHaveValue('Half done');
+  await page.getByTestId('open-projects').click();
+  await expect(page.getByTestId('screen-leave')).toBeVisible();
+  await page.getByTestId('screen-leave-discard').click();
+  await expect(page.getByTestId('project-new')).toBeVisible();
+});

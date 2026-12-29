@@ -1,7 +1,7 @@
 import {
   AUTOMATION_NAME_MAX, BUDGET_MAX_USD, BUDGET_MIN_USD, isCeo, JOB_STEPS_MAX, nextRun, Schedule, type Automation,
 } from '@agent-office/shared';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../api';
 import { useOffice } from '../../state/store';
 import { useNow } from '../../state/useNow';
@@ -51,6 +51,13 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
     }),
   };
   const dirty = JSON.stringify(draft) !== initial;
+  // Leaving the screen, or opening another automation's runs, asks first too.
+  const formUnsaved = useOffice((s) => s.formUnsaved);
+  useEffect(() => {
+    if (!dirty) return;
+    formUnsaved(1);
+    return () => formUnsaved(-1);
+  }, [dirty, formUnsaved]);
   const complete = draftBody(ready) !== null;
   const { schedule } = draft;
   const note = planNote(schedule);
