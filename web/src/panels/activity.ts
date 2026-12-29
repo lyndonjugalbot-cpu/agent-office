@@ -1,13 +1,16 @@
 import type { Approval, TaskEvent } from '@agent-office/shared';
 import { statusLabel } from './status';
 
+/** How an engine says a run stopped at a limit; the last one is from before budgets went (no-budgets spec §4). */
+const LIMIT_SUBTYPES: unknown[] = ['error_max_turns', 'error_max_budget_usd'];
+
 /** The one-line text of a timeline entry; `finished` shows the outcome and the run's steps, never what it used. */
 export function eventLine(e: TaskEvent): string {
   if (e.kind === 'replied') return `You: ${e.summary}`;
   if (e.kind !== 'finished') return e.summary;
   const d = (e.detail ?? {}) as { numTurns?: unknown; subtype?: unknown };
   // A run that stopped at its step limit reads as the task's status does, not as the engine's name for it.
-  const head = d.subtype === 'success' || d.subtype === undefined ? 'Done' : d.subtype === 'error_max_turns' ? statusLabel('limit_reached') : e.summary;
+  const head = d.subtype === 'success' || d.subtype === undefined ? 'Done' : LIMIT_SUBTYPES.includes(d.subtype) ? statusLabel('limit_reached') : e.summary;
   const steps = typeof d.numTurns === 'number' ? ` · ${d.numTurns} ${d.numTurns === 1 ? 'step' : 'steps'}` : '';
   return `${head}${steps}`;
 }

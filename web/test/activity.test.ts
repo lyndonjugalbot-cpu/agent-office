@@ -19,6 +19,8 @@ describe('eventLine', () => {
     expect(eventLine(ev('finished', 'Ended: error_during_execution', { subtype: 'error_during_execution', costUsd: 0.2, numTurns: 3 }))).toBe('Ended: error_during_execution · 3 steps'));
   it('finished: a run that reached its step limit says so in plain words', () =>
     expect(eventLine(ev('finished', 'Ended: error_max_turns', { subtype: 'error_max_turns', costUsd: 0.2, numTurns: 60 }))).toBe('Reached its step limit · 60 steps'));
+  it('finished: a run that ended at the old budget never names a budget', () =>
+    expect(eventLine(ev('finished', 'Ended: error_max_budget_usd', { subtype: 'error_max_budget_usd', costUsd: 5, numTurns: 3 }))).toBe('Reached its step limit · 3 steps'));
   it('finished: missing cost and steps', () => expect(eventLine(ev('finished', 'Finished', { subtype: 'success' }))).toBe('Done'));
   it('never shows a dollar amount', () => {
     for (const d of [{ subtype: 'success', costUsd: 3.21, numTurns: 2 }, { subtype: 'error_max_turns', costUsd: 9, numTurns: 60 }, { costUsd: 1 }]) {
