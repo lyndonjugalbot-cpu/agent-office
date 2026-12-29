@@ -43,5 +43,6 @@ await build({
 });
 
 cpSync(MIGRATIONS_SRC, join(DIST, 'migrations'), { recursive: true });
+cpSync(join(ROOT, 'build', 'tray'), join(DIST, 'tray'), { recursive: true });
 mkdirSync(join(ROOT, 'resources', 'roster'), { recursive: true });
-console.log('Built desktop/dist/main.mjs, preload.cjs, and copied SQL migrations.');
+console.log('Built desktop/dist/main.mjs, preload.cjs, and copied SQL migrations and tray icons.');

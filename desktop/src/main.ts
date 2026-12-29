@@ -4,7 +4,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startOfficeServer, type RunningOfficeServer } from '../../server/src/boot.js';
 import { giveKeyToWindow, newAccessKey } from './access-key.js';
+import { BACKGROUND_ARG, closeAction, needsAttention, startsHidden } from './background.js';
 import { isExternalHttpUrl, isLocalAppUrl } from './navigation.js';
+import { createTray, type OfficeTray } from './tray.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -22,9 +24,56 @@ function resolveBundledRoster(): string | undefined {
   return existsSync(join(local, 'divisions.json')) ? local : undefined;
 }
 
+const KEEP_RUNNING = 'desktop.keepRunning';
+const TRAY_NOTICE_SHOWN = 'desktop.trayNoticeShown';
+const STILL_RUNNING = 'Agent Office is still running, so your automations can start. Quit it from this icon.';
+
 let server: RunningOfficeServer | null = null;
 let mainWindow: BrowserWindow | null = null;
+/** Kept here for as long as the app runs: a tray icon that nothing refers to disappears. */
+let tray: OfficeTray | null = null;
 let quitting = false;
+let closingServer = false;
+
+/** On unless the owner turned it off in Settings. */
+const keepRunning = (): boolean => server?.deps.store.settings.get(KEEP_RUNNING) !== '0';
+
+function hideWindow(win: BrowserWindow): void {
+  // Hiding a full-screen window on macOS leaves its empty space behind, so it leaves full screen first.
+  if (win.isFullScreen()) {
+    win.once('leave-full-screen', () => win.hide());
+    win.setFullScreen(false);
+  } else {
+    win.hide();
+  }
+  const settings = server?.deps.store.settings;
+  if (settings && process.platform === 'win32' && settings.get(TRAY_NOTICE_SHOWN) === null) {
+    settings.set(TRAY_NOTICE_SHOWN, '1');
+    tray?.notice(STILL_RUNNING);
+  }
+}
+
+/** Opens the window, or brings the one there is to the front. Does nothing until the server is up. */
+function showWindow(): void {
+  if (!server) return;
+  if (!mainWindow) {
+    mainWindow = createWindow(server.url);
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+/** Keeps the tray icon's dot in step with what waits for the owner. */
+function watchAttention({ deps }: RunningOfficeServer): void {
+  const update = (): void =>
+    tray?.setAttention(needsAttention({ pendingApprovals: deps.approvals.pending().length, automations: deps.automations.list() }));
+  deps.events.subscribe((e) => {
+    if (e.type === 'approval.created' || e.type === 'approval.resolved' || e.type === 'automation.updated') update();
+  });
+  update();
+}
 
 function createWindow(appUrl: string): BrowserWindow {
   const win = new BrowserWindow({
@@ -44,6 +93,12 @@ function createWindow(appUrl: string): BrowserWindow {
   });
 
   win.once('ready-to-show', () => win.show());
+  win.on('close', (event) => {
+    // While quitting the settings may already be closed, so they aren't read.
+    if (closeAction({ keepRunning: !quitting && keepRunning(), quitting }) === 'close') return;
+    event.preventDefault();
+    hideWindow(win);
+  });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
@@ -67,11 +122,8 @@ function createWindow(appUrl: string): BrowserWindow {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+  app.on('second-instance', (_event, argv) => {
+    if (!argv.includes(BACKGROUND_ARG)) showWindow();
   });
 
   app.whenReady().then(async () => {
@@ -89,27 +141,27 @@ if (!app.requestSingleInstanceLock()) {
       });
       // Before the first page load, so the window's first request already carries the key.
       giveKeyToWindow(session.defaultSession, server.url, accessKey);
-      mainWindow = createWindow(server.url);
+      tray = createTray({ iconDir: join(HERE, 'tray'), onOpen: showWindow, onQuit: () => app.quit() });
+      watchAttention(server);
+      const { wasOpenedAtLogin } = app.getLoginItemSettings();
+      if (!startsHidden({ platform: process.platform, argv: process.argv, wasOpenedAtLogin })) showWindow();
     } catch (err) {
       dialog.showErrorBox('Agent Office failed to start', err instanceof Error ? err.message : String(err));
       app.quit();
     }
   });
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0 && server) {
-      mainWindow = createWindow(server.url);
-    }
-  });
+  app.on('activate', showWindow);
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });
 
   app.on('before-quit', (event) => {
-    if (!server || quitting) return;
+    quitting = true; // first: from here on, closing the window really closes it
+    if (!server || closingServer) return;
     event.preventDefault();
-    quitting = true;
+    closingServer = true;
     void server.close().finally(() => {
       server = null;
       app.quit();
