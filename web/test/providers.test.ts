@@ -22,7 +22,9 @@ describe('providerChoice', () => {
 
 describe('modelLabel', () => {
   it('names the tool default', () => expect(modelLabel('default')).toBe('Tool default'));
-  it('shows other ids as they are', () => expect(modelLabel('claude-opus-5-5')).toBe('claude-opus-5-5'));
+  it.each([['claude-opus-5-6', 'Opus 5.6'], ['claude-sonnet-5-6', 'Sonnet 5.6'], ['claude-haiku-5-5', 'Haiku 5.5']])('%s reads as %s', (id, name) =>
+    expect(modelLabel(id)).toBe(name));
+  it('shows any other id as it is', () => expect(modelLabel('gpt-x')).toBe('gpt-x'));
 });
 
 describe('providerCard', () => {
