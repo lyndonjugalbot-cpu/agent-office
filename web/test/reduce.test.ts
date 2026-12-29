@@ -1,4 +1,4 @@
-import type { Approval, Automation, StateSnapshot, Task, TaskEvent } from '@agent-office/shared';
+import type { Approval, Automation, Job, StateSnapshot, Task, TaskEvent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { initialState, reduce, type OfficeState } from '../src/state/reduce';
 
@@ -15,12 +15,25 @@ const ev = (taskId: number, seq: number): { type: 'task.event'; event: TaskEvent
   event: { id: seq, taskId, seq, at: '2026-01-01T00:00:00Z', kind: 'said', summary: `e${seq}`, detail: null },
 });
 const snapshot: StateSnapshot = {
-  team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [], automations: [], schedulesRun: true,
+  team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [], automations: [], jobs: [], schedulesRun: true,
   settings: { defaultBudgetUsd: 5, concurrency: 3, claude: { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: null, held: null }, providers: [], providerOrder: ['claude', 'chatgpt', 'gemini'] }, todaySpendUsd: 0,
   roster: { available: true, error: null, updatedAt: null },
   planUsage: { windows: {}, limitedUntil: null, updatedAt: null },
 };
 const s: OfficeState = { ...initialState, snapshot };
+const job = (id: number, status: Job['status']): Job => ({
+  id, projectId: 1, text: 'Build it', automationRunId: null, phase: 'planning', status, hold: null, plan: null, question: null,
+  planError: null, steps: [], currentStep: null, planningTaskId: 1, costUsd: 0, createdAt: '2026-01-01T00:00:00Z', approvedAt: null, endedAt: null,
+});
+
+describe('job.updated', () => {
+  it('adds a new job and replaces a known one', () => {
+    const added = reduce(s, { type: 'job.updated', job: job(1, 'planning') });
+    expect(added.snapshot!.jobs.map((j) => j.status)).toEqual(['planning']);
+    const replaced = reduce(added, { type: 'job.updated', job: job(1, 'proposed') });
+    expect(replaced.snapshot!.jobs.map((j) => j.status)).toEqual(['proposed']);
+  });
+});
 
 describe('reduce', () => {
   it('plan.usage replaces the plan usage', () => {

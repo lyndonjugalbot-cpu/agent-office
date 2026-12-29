@@ -42,8 +42,8 @@ describe('migrations', () => {
     const { default: Database } = await import('better-sqlite3');
     const db = new Database(file);
     const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
-    expect(names).toEqual(['approvals', 'automation_runs', 'automation_steps', 'automations', 'departments', 'hired_agents', 'projects', 'settings', 'task_events', 'tasks']);
-    expect(db.pragma('user_version', { simple: true })).toBe(7);
+    expect(names).toEqual(['approvals', 'automation_runs', 'automation_steps', 'automations', 'departments', 'hired_agents', 'jobs', 'projects', 'settings', 'task_events', 'tasks']);
+    expect(db.pragma('user_version', { simple: true })).toBe(8);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     db.close();
   });

@@ -99,3 +99,32 @@ export const DEPARTMENT_TEMPLATE_LABELS: Record<DepartmentTemplate, string> = {
 export const DEFAULT_DEPARTMENT_COLOR = '#8b5cf6';
 export const LOBBY_DIVISION = 'lobby';
 export const LOBBY_MAX_AGENTS = 3;
+
+/** The CEO: one built-in agent on the top floor who plans jobs (CEO spec §4). Its department can't come from a name. */
+export const CEO_DIVISION = '_ceo';
+export const CEO_ROSTER_SLUG = '_ceo';
+export const CEO_NICKNAME = 'CEO';
+export const CEO_EMOJI = '👔';
+export const CEO_COLOR = '#d4af37';
+/** Each planning task's budget. */
+export const CEO_PLAN_BUDGET_USD = 1;
+export const JOB_TEXT_MAX = 4000;
+export const JOB_STEPS_MAX = 6;
+/** One earlier step's final message in a handover, and all of them together (CEO spec §7.1). */
+export const RESULT_PART_MAX = 4000;
+export const RESULTS_MAX = 12000;
+export const JOBS_PAGE = 50;
+/** Finished CEO jobs in /api/state. */
+export const JOBS_RECENT = 20;
+/** Where a job is in its life (CEO spec §11). */
+export const JOB_PHASES = ['planning', 'question', 'proposed', 'approved', 'done', 'ended'] as const;
+export type JobPhase = (typeof JOB_PHASES)[number];
+/** Why a job stopped between steps (CEO spec §6.3). */
+export const JOB_HOLDS = ['blocked', 'check', 'agent_gone', 'folder_missing', 'could_not_start'] as const;
+export type JobHold = (typeof JOB_HOLDS)[number];
+/**
+ * What a job shows. `plan_failed`: the CEO's answer couldn't be read twice. `queued`: approved, waiting for the job
+ * before it in the project. `stopped`: its current task failed, was stopped, reached its budget or was interrupted.
+ */
+export const JOB_STATUSES = ['planning', 'question', 'proposed', 'plan_failed', 'queued', 'running', 'held', 'stopped', 'done', 'ended'] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
-  AUTOMATION_NAME_MAX, BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, PROVIDERS,
-  SKIP_REASONS, TASK_STATUSES, isModelOf, isProviderOrder,
+  AUTOMATION_NAME_MAX, BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, JOB_HOLDS,
+  JOB_PHASES, JOB_STATUSES, JOB_STEPS_MAX, JOB_TEXT_MAX, PROVIDERS, SKIP_REASONS, TASK_STATUSES, isModelOf, isProviderOrder,
 } from './constants.js';
 import { Schedule } from './schedule.js';
 
@@ -89,6 +89,10 @@ export const Task = z.object({
   runningOn: z.string().nullable().optional(),
   /** The automation run that created the task; null for the owner's own tasks. */
   automationRunId: z.number().nullable().optional(),
+  /** The job the task is for: a CEO planning task or one of a job's steps; null otherwise. */
+  jobId: z.number().nullable().optional(),
+  /** The step's index in its job, from 0; null for a planning task and for tasks outside jobs. */
+  jobStep: z.number().nullable().optional(),
 });
 export type Task = z.infer<typeof Task>;
 
@@ -208,6 +212,59 @@ export const Automation = z.object({
 });
 export type Automation = z.infer<typeof Automation>;
 
+const money = z.number().min(BUDGET_MIN_USD).max(BUDGET_MAX_USD);
+const words = (max?: number) => (max === undefined ? z.string() : z.string().max(max)).refine((v) => v.trim().length > 0, 'Write something');
+
+/** One step of a job: which agent does what, its budget, and whether the owner checks it before the next one starts. */
+export const JobStep = z.object({
+  agentId: z.number().int(),
+  instructions: words(),
+  budgetUsd: money,
+  checkAfter: z.boolean().default(false),
+});
+export type JobStep = z.infer<typeof JobStep>;
+
+/** The CEO's plan (CEO spec §5.2). `missing`: roles the CEO suggests hiring. */
+export const JobPlan = z.object({ summary: z.string(), steps: z.array(JobStep).min(1).max(JOB_STEPS_MAX), missing: z.array(z.string()) });
+export type JobPlan = z.infer<typeof JobPlan>;
+
+/** An approved step with its task: none until the step has started. */
+export const JobStepView = JobStep.extend({
+  taskId: z.number().nullable(),
+  status: TaskStatusSchema.nullable(),
+  costUsd: z.number(),
+  /** The agent's final message. */
+  result: z.string().nullable(),
+});
+export type JobStepView = z.infer<typeof JobStepView>;
+
+export const Job = z.object({
+  id: z.number(),
+  projectId: z.number(),
+  /** The owner's words; null for a scheduled pipeline's run. */
+  text: z.string().nullable(),
+  automationRunId: z.number().nullable(),
+  phase: z.enum(JOB_PHASES),
+  status: z.enum(JOB_STATUSES),
+  hold: z.enum(JOB_HOLDS).nullable(),
+  /** The CEO's latest plan, while there is one to approve or after approval. */
+  plan: JobPlan.nullable(),
+  question: z.string().nullable(),
+  /** Why the CEO's answer couldn't be read. */
+  planError: z.string().nullable(),
+  /** The approved steps; empty before approval. */
+  steps: z.array(JobStepView),
+  /** The index of the step that started last; null before the first. */
+  currentStep: z.number().nullable(),
+  planningTaskId: z.number().nullable(),
+  /** Everything the job's tasks cost, planning included. */
+  costUsd: z.number(),
+  createdAt: z.string(),
+  approvedAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+});
+export type Job = z.infer<typeof Job>;
+
 export const StateSnapshot = z.object({
   team: z.array(HiredAgent),
   departments: z.array(Department),
@@ -216,6 +273,8 @@ export const StateSnapshot = z.object({
   tasks: z.array(Task),
   approvals: z.array(Approval),
   automations: z.array(Automation),
+  /** Every job not done or ended, and the newest finished CEO jobs. */
+  jobs: z.array(Job),
   /** Whether this server starts automations on time. Only the desktop app does; elsewhere the owner starts them. */
   schedulesRun: z.boolean(),
   settings: SettingsView,
@@ -226,7 +285,6 @@ export const StateSnapshot = z.object({
 export type StateSnapshot = z.infer<typeof StateSnapshot>;
 
 // Request bodies
-const money = z.number().min(BUDGET_MIN_USD).max(BUDGET_MAX_USD);
 
 export const HireBody = z.object({
   slug: z.string(),
@@ -309,6 +367,19 @@ export const EditAutomationBody = z
   })
   .strict();
 export type EditAutomationBody = z.infer<typeof EditAutomationBody>;
+
+export const CreateJobBody = z.object({ projectId: z.number().int(), text: words(JOB_TEXT_MAX) });
+export type CreateJobBody = z.infer<typeof CreateJobBody>;
+
+export const JobReplyBody = z.object({ text: words(JOB_TEXT_MAX) });
+export type JobReplyBody = z.infer<typeof JobReplyBody>;
+
+const jobSteps = z.array(JobStep).min(1).max(JOB_STEPS_MAX);
+export const JobStepsBody = z.object({ steps: jobSteps });
+export type JobStepsBody = z.infer<typeof JobStepsBody>;
+
+export const ContinueJobBody = z.object({ steps: jobSteps.optional() });
+export type ContinueJobBody = z.infer<typeof ContinueJobBody>;
 
 export const ReplyBody = z.object({ text: z.string().min(1) });
 export type ReplyBody = z.infer<typeof ReplyBody>;
