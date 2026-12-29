@@ -276,8 +276,10 @@ export class Runner {
             lastSessionTotal = m.costUsd;
             costUsd += runCost;
             d.store.tasks.update(task.id, { sessionCostUsd: m.costUsd });
+            // At its limit Claude also counts the turn it did not take (4 at a limit of 3).
+            const numTurns = m.subtype === 'error_max_turns' ? Math.min(m.numTurns, stepLimit) : m.numTurns;
             this.emit(task.id, 'finished', m.subtype === 'success' ? 'Finished' : `Ended: ${m.subtype}`, {
-              costUsd: runCost, sessionTotalUsd: m.costUsd, numTurns: m.numTurns, durationMs: m.durationMs, subtype: m.subtype,
+              costUsd: runCost, sessionTotalUsd: m.costUsd, numTurns, durationMs: m.durationMs, subtype: m.subtype,
               ...(claude ? {} : { provider }),
             });
             break;

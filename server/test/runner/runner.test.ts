@@ -166,6 +166,18 @@ describe('Runner', () => {
     expect(o).toEqual({ status: 'limit_reached', costUsd: 0.2, error: null });
   });
 
+  // Seen in a real run: at a limit of 3, Claude's result says 4 turns, because it counts the turn it did not take.
+  it('a run at its step limit reports the limit, not the turn it stopped before', async () => {
+    const t = store.tasks.update(task.id, { stepsUsed: RUN_STEP_LIMIT - 3 });
+    build([[]]);
+    engine.run = async function* () {
+      yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
+      yield { kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: 4, durationMs: 1, isError: true };
+    };
+    expect((await runner.run({ ...req, task: t })).status).toBe('limit_reached');
+    expect(store.events.list(task.id).find((e) => e.kind === 'finished')!.detail).toMatchObject({ numTurns: 3 });
+  });
+
   it('I2: the step limit is limit_reached even when flagged is_error', async () => {
     const o = await runFake([{ result: { subtype: 'error_max_turns', costUsd: 0.2, isError: true } }]);
     expect(o).toEqual({ status: 'limit_reached', costUsd: 0.2, error: null });
