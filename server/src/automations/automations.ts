@@ -1,0 +1,350 @@
+import {
+  AUTOMATION_RUNS_PAGE, nextRun, REPLYABLE_STATUSES, Schedule, type Automation, type AutomationRun, type AutomationStep,
+  type CreateAutomationBody, type EditAutomationBody, type ServerEvent, type SkipReason, type TaskStatus,
+} from '@agent-office/shared';
+import type { UnattendedRun } from '../approvals/approvals.js';
+import { ConflictError, NotFoundError } from '../errors.js';
+import type { EventBus } from '../events/bus.js';
+import type { Projects } from '../projects/projects.js';
+import type { AutomationRow, AutomationRunRow, Store, TaskRow } from '../store/types.js';
+import { FIRED_MESSAGE, LIVE, type TaskScheduler } from '../tasks/scheduler.js';
+
+/** Runs kept per automation. Older ones are deleted with their tasks and activity. */
+export const RUNS_KEPT = 200;
+export const RESULT_MAX_CHARS = 2_000;
+
+const AGENT_FIRED = 'agent_fired';
+const FIRED_PROBLEM = 'Turned off because its agent left the team. Choose another agent, then turn it on.';
+const SKIP_PROBLEMS: Partial<Record<SkipReason, string>> = {
+  folder_missing: "The last run was skipped because the project folder wasn't found.",
+  could_not_start: "The last run couldn't start.",
+};
+/** When runs are skipped behind an earlier one: a run that is working is fine, one that waits needs the owner to know. */
+const BEHIND_PROBLEMS: Partial<Record<TaskStatus, string>> = {
+  queued: 'Runs are being skipped because an earlier one is still waiting to start.',
+  waiting_for_you: 'Runs are being skipped because an earlier one is waiting for you.',
+  waiting_for_plan: 'Runs are being skipped because an earlier one is waiting for your plan to reset.',
+};
+const ENDED_PROBLEMS: Partial<Record<TaskStatus, string>> = {
+  failed: 'The last run failed.',
+  budget_reached: 'The last run reached its budget.',
+  interrupted: 'The last run was interrupted.',
+};
+
+const ended = (t: TaskRow | undefined): boolean => t === undefined || REPLYABLE_STATUSES.includes(t.status);
+
+/** Work that starts by itself: what to run and when, and the record of every run (automations spec §4–§6). */
+export class Automations {
+  private readonly now: () => Date;
+  private readonly unsubscribe: () => void;
+  /** Each run task's status as last announced: a task also changes while it works, which clients don't need here. */
+  private readonly announced = new Map<number, TaskStatus>();
+
+  constructor(
+    private readonly d: {
+      store: Store;
+      scheduler: Pick<TaskScheduler, 'create' | 'stop'>;
+      projects: Pick<Projects, 'get'>;
+      events: EventBus;
+      defaultBudgetUsd: () => number;
+      now?: () => Date;
+    },
+  ) {
+    this.now = d.now ?? (() => new Date());
+    this.unsubscribe = d.events.subscribe((e) => this.onEvent(e));
+  }
+
+  list(): Automation[] {
+    return this.d.store.automations.list().map((a) => this.view(a));
+  }
+
+  create(b: CreateAutomationBody): Automation {
+    const { store } = this.d;
+    const steps = this.checkSteps(b.steps);
+    const now = this.now();
+    const row = store.transaction(() => {
+      const a = store.automations.insert({
+        name: b.name, enabled: b.enabled, scheduleJson: JSON.stringify(b.schedule), nextRunAt: b.enabled ? nextRun(b.schedule, now).toISOString() : null,
+        offReason: null, createdAt: now.toISOString(), updatedAt: now.toISOString(), deletedAt: null,
+      });
+      store.automations.setSteps(a.id, steps);
+      return a;
+    });
+    this.announce();
+    return this.view(row);
+  }
+
+  edit(id: number, b: EditAutomationBody): Automation {
+    const { store } = this.d;
+    const before = this.live(id);
+    const steps = b.steps && this.checkSteps(b.steps);
+    const enabled = b.enabled ?? before.enabled;
+    const turnedOn = enabled && !before.enabled;
+    if (turnedOn && !steps) this.checkSteps(store.automations.steps(id));
+    const schedule = b.schedule ?? this.schedule(before);
+    const rescheduled = JSON.stringify(schedule) !== JSON.stringify(this.schedule(before));
+    const now = this.now();
+    const row = store.transaction(() => {
+      if (steps) store.automations.setSteps(id, steps);
+      return store.automations.update(id, {
+        ...(b.name === undefined ? {} : { name: b.name }),
+        enabled, scheduleJson: JSON.stringify(schedule), updatedAt: now.toISOString(),
+        // Neither turning it on nor a new schedule causes a late run: both count from now.
+        ...(enabled ? (turnedOn || rescheduled ? { nextRunAt: nextRun(schedule, now).toISOString() } : {}) : { nextRunAt: null }),
+        ...(turnedOn ? { offReason: null } : {}),
+      });
+    });
+    if (before.enabled && !enabled) this.stopWaitingRun(id);
+    this.announce();
+    return this.view(row);
+  }
+
+  /** Its runs and their activity stay in the database. */
+  remove(id: number): void {
+    const { store } = this.d;
+    this.live(id);
+    // Not only its newest run: the owner may have replied to an older one.
+    const going = store.tasks.list({ statuses: LIVE, automated: true }).some((t) => this.runOf(t.id)?.automationId === id);
+    if (going) throw new ConflictError('Stop the current run before deleting this automation.');
+    const at = this.now().toISOString();
+    store.automations.update(id, { enabled: false, nextRunAt: null, deletedAt: at, updatedAt: at });
+    this.announce();
+  }
+
+  runNow(id: number): AutomationRun {
+    const { store } = this.d;
+    this.live(id);
+    const step = this.step(id);
+    if (this.agentGone(step)) throw new ConflictError(FIRED_MESSAGE);
+    const blocked = this.blocked(id, step);
+    if (blocked === 'still_running') throw new ConflictError('This automation is still running');
+    if (blocked === 'folder_missing') throw new ConflictError('Project folder not found');
+    const run = store.transaction(() => this.record(id, 'manual', this.now().toISOString()));
+    try {
+      this.createTask(run);
+    } catch (e) {
+      this.couldNotStart(run);
+      throw e;
+    }
+    return this.runView(run);
+  }
+
+  /** Newest first, a page at a time. */
+  runs(id: number, beforeId?: number): AutomationRun[] {
+    this.live(id);
+    return this.d.store.automationRuns
+      .list(id, { limit: AUTOMATION_RUNS_PAGE, ...(beforeId === undefined ? {} : { beforeId }) })
+      .map((r) => this.runView(r));
+  }
+
+  /** For the approvals: the run a task belongs to while the owner is away; null for the owner's own tasks. */
+  unattended(taskId: number): UnattendedRun | null {
+    const { store } = this.d;
+    const run = this.runOf(taskId);
+    if (!run?.unattended) return null;
+    return {
+      asksClosed: run.asksClosed,
+      closeAsks: () => {
+        store.automationRuns.update(run.id, { asksClosed: true });
+      },
+    };
+  }
+
+  /** The owner replied to the run or resumed it: from now on it is theirs, and its approvals wait for them. */
+  takeOver(taskId: number): void {
+    const run = this.runOf(taskId);
+    if (run?.unattended) this.d.store.automationRuns.update(run.id, { unattended: false });
+  }
+
+  /** For the clock. Moves the next due time on and starts, skips or turns off; never throws. */
+  fireDue(id: number): void {
+    try {
+      const run = this.d.store.transaction(() => this.decide(id));
+      if (run) this.startTask(run);
+      else this.announce();
+    } catch (e) {
+      console.error('Automations: starting a due automation failed:', e);
+    }
+  }
+
+  /** Creates the task of a run that has none; never throws. */
+  startTask(run: AutomationRunRow): void {
+    try {
+      this.createTask(run);
+    } catch (e) {
+      console.error('Automations: creating a run\'s task failed:', e);
+      this.couldNotStart(run);
+    }
+  }
+
+  /** Tells every client the automations as they are now. */
+  announce(): void {
+    this.d.events.emit({ type: 'automation.updated', automations: this.list() });
+  }
+
+  /** Stops listening for changes. */
+  dispose(): void {
+    this.unsubscribe();
+  }
+
+  /**
+   * What a due automation does (spec §5.3). In one transaction with the next due time, so a crash can't start a run
+   * twice. Returns the run to start, or null when it was skipped or turned off.
+   */
+  private decide(id: number): AutomationRunRow | null {
+    const { store } = this.d;
+    const a = store.automations.get(id);
+    const now = this.now();
+    if (!a || a.deletedAt !== null || !a.enabled || a.nextRunAt === null || a.nextRunAt > now.toISOString()) return null;
+    const step = this.step(id);
+    if (this.agentGone(step)) {
+      this.turnOff(id);
+      return null;
+    }
+    store.automations.update(id, { nextRunAt: nextRun(this.schedule(a), now).toISOString() });
+    const blocked = this.blocked(id, step);
+    if (blocked === null) return this.record(id, 'schedule', a.nextRunAt);
+    if (!this.addToLastSkip(id, blocked)) this.record(id, 'schedule', a.nextRunAt, blocked);
+    return null;
+  }
+
+  /** Why a run can't start now, or null. */
+  private blocked(id: number, step: AutomationStep): SkipReason | null {
+    if (!ended(this.d.store.automationRuns.latestTask(id))) return 'still_running';
+    return this.d.projects.get(step.projectId).folderExists ? null : 'folder_missing';
+  }
+
+  private record(automationId: number, trigger: AutomationRunRow['trigger'], dueAt: string, skipReason: SkipReason | null = null): AutomationRunRow {
+    const { automationRuns } = this.d.store;
+    const run = automationRuns.insert({
+      automationId, trigger, dueAt, createdAt: this.now().toISOString(), skipReason, skipCount: skipReason === null ? 0 : 1,
+      resumed: false, unattended: true, asksClosed: false,
+    });
+    automationRuns.prune(automationId, RUNS_KEPT);
+    return run;
+  }
+
+  /** Skips in a row for the same reason share one row. False when the last run was anything else. */
+  private addToLastSkip(automationId: number, reason: SkipReason, beforeId?: number): boolean {
+    const { automationRuns } = this.d.store;
+    const last = automationRuns.list(automationId, { limit: 1, ...(beforeId === undefined ? {} : { beforeId }) })[0];
+    if (last?.skipReason !== reason) return false;
+    automationRuns.update(last.id, { skipCount: last.skipCount + 1 });
+    return true;
+  }
+
+  private createTask(run: AutomationRunRow): void {
+    const { agentId, projectId, instructions, budgetUsd } = this.step(run.automationId);
+    this.d.scheduler.create({ agentId, projectId, instructions, budgetUsd }, { automationRunId: run.id });
+  }
+
+  /** Off means nothing more starts by itself: a scheduled run still waiting for its turn or for the plan never starts. */
+  private stopWaitingRun(id: number): void {
+    const task = this.d.store.automationRuns.latestTask(id);
+    if (!task || task.startedAt !== null || !LIVE.includes(task.status)) return;
+    const run = this.runOf(task.id);
+    if (run?.trigger === 'schedule' && run.unattended) this.d.scheduler.stop(task.id);
+  }
+
+  /** The run's task couldn't be created: the run becomes a skip. Never throws. */
+  private couldNotStart(run: AutomationRunRow): void {
+    const { store } = this.d;
+    try {
+      store.transaction(() => {
+        // The task may exist after all, when the error came after it was stored. Then the run did start.
+        if (store.tasks.list({ automationRunId: run.id }).length > 0) return;
+        if (this.addToLastSkip(run.automationId, 'could_not_start', run.id)) store.automationRuns.remove(run.id);
+        else store.automationRuns.update(run.id, { skipReason: 'could_not_start', skipCount: 1 });
+      });
+      this.announce();
+    } catch (e) {
+      console.error('Automations: recording a run that could not start failed:', e);
+    }
+  }
+
+  private turnOff(id: number): void {
+    this.d.store.automations.update(id, { enabled: false, nextRunAt: null, offReason: AGENT_FIRED, updatedAt: this.now().toISOString() });
+  }
+
+  private onEvent(e: ServerEvent): void {
+    if (e.type === 'team.updated') {
+      const orphaned = this.d.store.automations.list().filter((a) => a.enabled && this.agentGone(this.step(a.id)));
+      for (const a of orphaned) this.turnOff(a.id);
+      if (orphaned.length > 0) this.announce();
+    } else if (e.type === 'task.updated' && e.task.automationRunId != null && this.announced.get(e.task.id) !== e.task.status) {
+      this.announced.set(e.task.id, e.task.status);
+      this.announce();
+    }
+  }
+
+  private live(id: number): AutomationRow {
+    const a = this.d.store.automations.get(id);
+    if (!a || a.deletedAt !== null) throw new NotFoundError('Automation not found');
+    return a;
+  }
+
+  private step(id: number): AutomationStep {
+    const step = this.d.store.automations.steps(id)[0];
+    if (!step) throw new Error(`Automation ${id} has no step`);
+    return step;
+  }
+
+  private schedule(a: AutomationRow): Schedule {
+    return Schedule.parse(JSON.parse(a.scheduleJson));
+  }
+
+  private agentGone(step: AutomationStep): boolean {
+    const agent = this.d.store.agents.get(step.agentId);
+    return !agent || agent.firedAt !== null;
+  }
+
+  /** Every step's agent is on the team and its project exists. Fills in the default budget. */
+  private checkSteps(steps: CreateAutomationBody['steps']): AutomationStep[] {
+    return steps.map((s) => {
+      if (!this.d.store.agents.get(s.agentId)) throw new NotFoundError('Agent not found');
+      this.d.projects.get(s.projectId);
+      const step = { agentId: s.agentId, projectId: s.projectId, instructions: s.instructions, budgetUsd: s.budgetUsd ?? this.d.defaultBudgetUsd() };
+      if (this.agentGone(step)) throw new ConflictError(FIRED_MESSAGE);
+      return step;
+    });
+  }
+
+  private runOf(taskId: number): AutomationRunRow | undefined {
+    const runId = this.d.store.tasks.get(taskId)?.automationRunId ?? null;
+    return runId === null ? undefined : this.d.store.automationRuns.get(runId);
+  }
+
+  private view(a: AutomationRow): Automation {
+    const { automations, automationRuns } = this.d.store;
+    const last = automationRuns.latest(a.id);
+    const lastTask = automationRuns.latestTask(a.id);
+    return {
+      id: a.id, name: a.name, enabled: a.enabled, schedule: this.schedule(a), nextRunAt: a.nextRunAt,
+      steps: automations.steps(a.id).map(({ agentId, projectId, instructions, budgetUsd }) => ({ agentId, projectId, instructions, budgetUsd })),
+      offReason: a.offReason === AGENT_FIRED ? AGENT_FIRED : null,
+      lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, problem: this.problem(a, last, lastTask),
+    };
+  }
+
+  private problem(a: AutomationRow, last: AutomationRunRow | undefined, lastTask: TaskRow | undefined): string | null {
+    if (a.offReason === AGENT_FIRED) return FIRED_PROBLEM;
+    const skipped = last?.skipReason ? SKIP_PROBLEMS[last.skipReason] : undefined;
+    if (skipped) return skipped;
+    if (!lastTask) return null;
+    return ENDED_PROBLEMS[lastTask.status] ?? (last?.skipReason === 'still_running' ? BEHIND_PROBLEMS[lastTask.status] : undefined) ?? null;
+  }
+
+  private runView(r: AutomationRunRow): AutomationRun {
+    const { store } = this.d;
+    const tasks = store.tasks.list({ automationRunId: r.id });
+    const task = tasks.at(-1);
+    const said = task ? store.events.lastSaid(task.id)?.trim() : undefined;
+    return {
+      id: r.id, automationId: r.automationId, trigger: r.trigger, dueAt: r.dueAt, createdAt: r.createdAt,
+      skipReason: r.skipReason, skipCount: r.skipCount, taskId: task?.id ?? null, status: task?.status ?? null,
+      costUsd: tasks.reduce((sum, t) => sum + t.costUsd, 0),
+      declined: tasks.reduce((n, t) => n + store.approvals.list({ status: 'denied', taskId: t.id }).length, 0),
+      result: said ? said.slice(0, RESULT_MAX_CHARS) : null,
+    };
+  }
+}

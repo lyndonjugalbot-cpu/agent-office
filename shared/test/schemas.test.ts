@@ -13,6 +13,8 @@ import {
   EditDepartmentBody,
   DEPARTMENT_TEMPLATES,
   DEPARTMENT_TEMPLATE_LABELS,
+  CreateAutomationBody,
+  EditAutomationBody,
 } from '../src/index.js';
 
 describe('shared schemas', () => {
@@ -61,5 +63,33 @@ describe('shared schemas', () => {
   it('HireBody accepts an optional department', () => {
     expect(HireBody.safeParse({ slug: 'x', department: 'growth-lab' }).success).toBe(true);
     expect(HireBody.safeParse({ slug: 'x', department: '   ' }).success).toBe(false);
+  });
+});
+
+describe('automation bodies', () => {
+  const step = { agentId: 1, projectId: 1, instructions: 'Write the report' };
+  const body = { name: ' Daily report ', schedule: { kind: 'daily', time: '09:00' }, steps: [step] };
+
+  it('trims the name, and is on unless told otherwise', () =>
+    expect(CreateAutomationBody.parse(body)).toEqual({ ...body, name: 'Daily report', enabled: true }));
+  it('takes exactly one step', () => {
+    expect(CreateAutomationBody.safeParse({ ...body, steps: [] }).success).toBe(false);
+    expect(CreateAutomationBody.safeParse({ ...body, steps: [step, step] }).success).toBe(false);
+    expect(EditAutomationBody.safeParse({ steps: [step, step] }).success).toBe(false);
+  });
+  it('takes a name of 1 to 80 characters', () => {
+    expect(CreateAutomationBody.safeParse({ ...body, name: 'x'.repeat(80) }).success).toBe(true);
+    expect(CreateAutomationBody.safeParse({ ...body, name: 'x'.repeat(81) }).success).toBe(false);
+    expect(CreateAutomationBody.safeParse({ ...body, name: '   ' }).success).toBe(false);
+  });
+  it('needs instructions, and a budget in the allowed range', () => {
+    expect(CreateAutomationBody.safeParse({ ...body, steps: [{ ...step, instructions: '' }] }).success).toBe(false);
+    expect(CreateAutomationBody.safeParse({ ...body, steps: [{ ...step, budgetUsd: 0 }] }).success).toBe(false);
+    expect(CreateAutomationBody.safeParse({ ...body, steps: [{ ...step, budgetUsd: 2 }] }).success).toBe(true);
+  });
+  it('an edit takes any of the fields, never fills one in, and rejects unknown ones', () => {
+    expect(EditAutomationBody.parse({ name: 'New' })).toEqual({ name: 'New' });
+    expect(EditAutomationBody.parse({ enabled: false })).toEqual({ enabled: false });
+    expect(EditAutomationBody.safeParse({ nextRunAt: null }).success).toBe(false);
   });
 });

@@ -1,9 +1,19 @@
-import type { Approval } from '@agent-office/shared';
+import { AWAY_MESSAGE, type Approval } from '@agent-office/shared';
 import { AbortError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Classification, ToolCall } from '../gate/types.js';
 import { redactSecrets } from '../redact.js';
 import type { Store } from '../store/types.js';
+
+/** How long an unattended run waits for the owner's answer. */
+export const APPROVAL_WAIT_MS = 15 * 60_000;
+
+/** An automation's run that the owner hasn't taken over. */
+export interface UnattendedRun {
+  /** One of its approvals went unanswered, so later ones are declined at once. */
+  asksClosed: boolean;
+  closeAsks(): void;
+}
 
 export interface ApprovalResult {
   approved: boolean;
@@ -25,6 +35,9 @@ export class Approvals {
       store: Store;
       events: EventBus;
       onPendingChanged: (taskId: number, pending: number) => void;
+      /** The unattended run a task belongs to; null when the owner is there to answer, however long it takes. */
+      unattended?: (taskId: number) => UnattendedRun | null;
+      waitMs?: number;
       now?: () => Date;
     },
   ) {
@@ -33,17 +46,16 @@ export class Approvals {
 
   request(taskId: number, call: ToolCall, c: Classification, signal: AbortSignal): Promise<ApprovalResult> {
     const { store, events } = this.d;
-    const row = store.approvals.insert({
-      taskId,
-      toolName: call.toolName,
-      input: call.input,
-      summary: c.summary,
-      rule: c.rule,
-      status: 'pending',
-      note: null,
-      createdAt: this.now().toISOString(),
-      resolvedAt: null,
-    });
+    const run = this.d.unattended?.(taskId) ?? null;
+    const at = this.now().toISOString();
+    const asked = { taskId, toolName: call.toolName, input: call.input, summary: c.summary, rule: c.rule, createdAt: at };
+    if (run?.asksClosed && !signal.aborted) {
+      const declined = store.approvals.insert({ ...asked, status: 'denied', note: AWAY_MESSAGE, resolvedAt: at });
+      this.taskEvent(declined, `Declined while you were away: ${declined.summary}`);
+      return Promise.resolve({ approved: false, note: AWAY_MESSAGE });
+    }
+    const row = store.approvals.insert({ ...asked, status: 'pending', note: null, resolvedAt: null });
+    let timer: NodeJS.Timeout | undefined;
     const onAbort = () => {
       // Never let an exception escape the listener, and always fail the waiter.
       try {
@@ -57,7 +69,10 @@ export class Approvals {
         w?.fail(new AbortError('Approval cancelled'));
       }
     };
-    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    };
     // The waiter is registered before anyone hears of the approval, so a listener that answers it at once is heard.
     const answer = new Promise<ApprovalResult>((resolve, reject) => {
       this.waiters.set(row.id, {
@@ -71,9 +86,28 @@ export class Approvals {
     // Still waiting (nobody answered while being told): follow the signal.
     if (this.waiters.has(row.id)) {
       if (signal.aborted) onAbort();
-      else signal.addEventListener('abort', onAbort, { once: true });
+      else {
+        signal.addEventListener('abort', onAbort, { once: true });
+        if (run) {
+          timer = setTimeout(() => this.giveUp(row.id, run), this.d.waitMs ?? APPROVAL_WAIT_MS);
+          timer.unref(); // the wait alone never keeps the process alive
+        }
+      }
     }
     return answer;
+  }
+
+  /** Nobody answered in time. Runs in a timer, so it must never throw: that would end the whole app. */
+  private giveUp(id: number, run: UnattendedRun): void {
+    try {
+      run.closeAsks();
+      this.resolve(id, 'deny', AWAY_MESSAGE);
+    } catch (e) {
+      console.error('Approvals: declining an unanswered approval failed:', e);
+      const w = this.waiters.get(id);
+      this.waiters.delete(id);
+      w?.settle({ approved: false, note: AWAY_MESSAGE });
+    }
   }
 
   resolve(id: number, decision: 'approve' | 'deny', note?: string): Approval {

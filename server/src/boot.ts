@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { PORT } from '@agent-office/shared';
 import { buildServer } from './api/server.js';
 import { createApp, syncRoster, type AppDeps } from './app.js';
+import { AutomationClock } from './automations/clock.js';
 import { appPaths, ensureAppDirs } from './config/paths.js';
 import { acquireLock, alreadyRunningMessage } from './lock.js';
 import type { AgentEngine } from './runner/engine.js';
@@ -20,6 +21,11 @@ export interface StartServerOptions {
   syncRosterOnStart?: boolean;
   /** Required on every API request when set. Kept in memory only: never log it, save it or put it in the environment. */
   accessKey?: string;
+  /**
+   * Starts automations on time and resumes their interrupted runs. Off by default: it starts agents by itself, and a
+   * development server shares the owner's data folder. An object sets shorter times, for tests.
+   */
+  automationClock?: boolean | { tickMs: number; pauseMs: number };
   /** Test-only engine override (fake mode). */
   engine?: AgentEngine;
 }
@@ -72,6 +78,13 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
     const actualPort = (app.server.address() as AddressInfo).port;
     const url = `http://127.0.0.1:${actualPort}`;
 
+    const clock = o.automationClock
+      ? new AutomationClock({
+          automations: deps.automations, store: deps.store, scheduler: deps.scheduler, events: deps.events,
+          ...(o.automationClock === true ? {} : o.automationClock),
+        })
+      : null;
+    clock?.start();
     deps.claude.start();
     deps.providerStatuses.start();
 
@@ -79,6 +92,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
       if (closed) return;
       closed = true;
       process.off('exit', onExit);
+      clock?.stop(); // first: nothing new may start while the rest closes
       deps.claude.stop();
       deps.providerStatuses.stop();
       await shutdown(deps, () => app.close(), { release: lock.release });

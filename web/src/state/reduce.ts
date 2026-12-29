@@ -57,6 +57,8 @@ export function reduce(s: OfficeState, e: ServerEvent): OfficeState {
       return withSnap({ team: e.team, departments: e.departments });
     case 'project.updated':
       return withSnap({ projects: e.projects });
+    case 'automation.updated':
+      return withSnap({ automations: e.automations });
     case 'roster.updated':
       return withSnap({ roster: e.roster });
     case 'settings.updated':

@@ -11,6 +11,8 @@ async function main(): Promise<void> {
   const srv = await startOfficeServer({
     port: PORT,
     dev,
+    // This server has no access key and shares the desktop app's data, so scheduled work starts only when asked for.
+    automationClock: process.env.AGENT_OFFICE_AUTOMATIONS === '1',
     ...(dev ? {} : { webDist: WEB_DIST }),
   });
   console.log(`Agent Office is running at http://localhost:${srv.port}`);

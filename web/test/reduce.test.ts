@@ -1,4 +1,4 @@
-import type { Approval, StateSnapshot, Task, TaskEvent } from '@agent-office/shared';
+import type { Approval, Automation, StateSnapshot, Task, TaskEvent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { initialState, reduce, type OfficeState } from '../src/state/reduce';
 
@@ -15,7 +15,7 @@ const ev = (taskId: number, seq: number): { type: 'task.event'; event: TaskEvent
   event: { id: seq, taskId, seq, at: '2026-01-01T00:00:00Z', kind: 'said', summary: `e${seq}`, detail: null },
 });
 const snapshot: StateSnapshot = {
-  team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [],
+  team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [], automations: [],
   settings: { defaultBudgetUsd: 5, concurrency: 3, claude: { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: null, held: null }, providers: [], providerOrder: ['claude', 'chatgpt', 'gemini'] }, todaySpendUsd: 0,
   roster: { available: true, error: null, updatedAt: null },
   planUsage: { windows: {}, limitedUntil: null, updatedAt: null },
@@ -26,6 +26,13 @@ describe('reduce', () => {
   it('plan.usage replaces the plan usage', () => {
     const usage = { windows: { five_hour: { utilization: 42, resetsAt: null } }, limitedUntil: null, updatedAt: 'now' };
     expect(reduce(s, { type: 'plan.usage', usage }).snapshot!.planUsage).toEqual(usage);
+  });
+  it('automation.updated replaces the automations', () => {
+    const a: Automation = {
+      id: 1, name: 'Daily report', enabled: true, schedule: { kind: 'daily', time: '09:00' }, steps: [], nextRunAt: null, offReason: null,
+      lastRun: null, lastTaskId: null, problem: null,
+    };
+    expect(reduce(s, { type: 'automation.updated', automations: [a] }).snapshot!.automations).toEqual([a]);
   });
   it('upserts tasks', () => {
     const next = reduce(s, { type: 'task.updated', task: task(1, 'done') });

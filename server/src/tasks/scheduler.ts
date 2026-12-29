@@ -11,7 +11,7 @@ import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
 import { redactSecrets } from '../redact.js';
 import { explainError } from '../runner/explain-error.js';
-import { buildFirstPrompt } from '../runner/persona.js';
+import { buildFirstPrompt, taskInstructions } from '../runner/persona.js';
 import { buildHandoff, gitChanges } from './handoff.js';
 import { hasBudgetLeft, isSignInFailure, type RunOutcome, type Runner } from '../runner/runner.js';
 import type { Store, TaskRow } from '../store/types.js';
@@ -19,9 +19,10 @@ import { asProvider, type Team } from '../team/team.js';
 
 const SNAPSHOT_RECENT = 50;
 /** Unfinished tasks: always in the snapshot. A task waiting for the plan resumes by itself, so it is one too. */
-const LIVE: TaskStatus[] = ['queued', 'waiting_for_plan', ...ACTIVE_STATUSES];
+/** Tasks that haven't ended. */
+export const LIVE: TaskStatus[] = ['queued', 'waiting_for_plan', ...ACTIVE_STATUSES];
 const NOT_LIVE = TASK_STATUSES.filter((s) => !LIVE.includes(s));
-const FIRED_MESSAGE = 'This agent has left the team.';
+export const FIRED_MESSAGE = 'This agent has left the team.';
 const NO_BUDGET_MESSAGE = 'Add budget to continue this task';
 /** setTimeout's longest delay: a later reset re-arms when this one fires. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -95,7 +96,7 @@ export class TaskScheduler {
   private promptFor(row: TaskRow, text?: string): string {
     if (row.sessionId && !this.sessionElsewhere(row)) return text ?? RESUME_PROMPT;
     const pending = row.status === 'stopped' && row.sessionId === null ? row.nextPrompt : null;
-    const first = pending ?? buildFirstPrompt(this.d.store.projects.get(row.projectId)?.brief ?? '', row.instructions);
+    const first = pending ?? buildFirstPrompt(this.d.store.projects.get(row.projectId)?.brief ?? '', taskInstructions(row));
     return text === undefined ? first : `${first}\n\n${text}`;
   }
 
@@ -109,14 +110,22 @@ export class TaskScheduler {
     return { ...rest, currentAction: this.d.runner.currentAction(taskId), runningOn: runProvider ?? null };
   }
 
-  list(o: { projectId?: number; agentId?: number } = {}): Task[] {
+  /** `automated`: only tasks an automation started, or only the owner's own. */
+  list(o: { projectId?: number; agentId?: number; automated?: boolean } = {}): Task[] {
     return this.d.store.tasks.list(o).map((t) => this.view(t.id));
   }
 
-  /** All queued and running tasks plus the 50 most recent others, newest first. */
+  /**
+   * All queued and running tasks, the 50 newest others the owner gave, and each automation's newest one, newest first.
+   * However often automations run, they never push the owner's own tasks out.
+   */
   snapshotTasks(): Task[] {
     const { store } = this.d;
-    const rows = [...store.tasks.list({ statuses: LIVE }), ...store.tasks.list({ statuses: NOT_LIVE, limit: SNAPSHOT_RECENT })];
+    const rows = [
+      ...store.tasks.list({ statuses: LIVE }),
+      ...store.tasks.list({ statuses: NOT_LIVE, automated: false, limit: SNAPSHOT_RECENT }),
+      ...store.automations.list().flatMap((a) => store.automationRuns.latestTask(a.id) ?? []),
+    ];
     return [...new Map(rows.map((r) => [r.id, r])).values()].sort((a, b) => b.id - a.id).map((r) => this.view(r.id));
   }
 
@@ -125,16 +134,18 @@ export class TaskScheduler {
     return this.d.store.events.sumFinishedCostSince(new Date(n.getFullYear(), n.getMonth(), n.getDate()).toISOString());
   }
 
-  create(b: CreateTaskBody): Task {
+  /** `automationRunId`: the automation run this task is for; left out for the owner's own tasks. */
+  create(b: CreateTaskBody, o: { automationRunId?: number } = {}): Task {
     const { store, settings } = this.d;
     const agentId = this.activeAgent(b.agentId);
     const project = this.d.projects.get(b.projectId);
     if (!project.folderExists) throw new ConflictError('Project folder not found');
+    const automationRunId = o.automationRunId ?? null;
     const row = store.tasks.insert({
       projectId: project.id, agentId, instructions: b.instructions, status: 'queued',
       budgetUsd: b.budgetUsd ?? settings().defaultBudgetUsd, costUsd: 0, sessionId: null, error: null,
       createdAt: this.now().toISOString(), startedAt: null, finishedAt: null,
-      nextPrompt: buildFirstPrompt(project.brief, b.instructions),
+      automationRunId, nextPrompt: buildFirstPrompt(project.brief, taskInstructions({ instructions: b.instructions, automationRunId })),
     });
     this.changed(row.id);
     this.pump();
@@ -326,7 +337,7 @@ export class TaskScheduler {
       // Keep the fallback session intact so the next pump can still run the queued step.
       if (why === 'back' && (to !== own || !this.available(to))) return;
       const prompt = buildHandoff({
-        instructions: row.instructions, brief: project.brief ?? '', events: store.events.list(taskId), changes, from, to, why,
+        instructions: taskInstructions(row), brief: project.brief ?? '', events: store.events.list(taskId), changes, from, to, why,
       });
       store.tasks.update(taskId, {
         status: 'queued', runProvider: to === own ? null : to, sessionId: null, sessionProvider: null, sessionCostUsd: 0, nextPrompt: prompt, error: null,

@@ -1,4 +1,4 @@
-import type { AgentRow } from '../store/types.js';
+import type { AgentRow, TaskRow } from '../store/types.js';
 
 export function buildPersonaBlock(agent: AgentRow, departmentLabel: string): string {
   const parts = [agent.personaSnapshot];
@@ -14,6 +14,14 @@ export function buildPersonaBlock(agent: AgentRow, departmentLabel: string): str
   );
   return parts.join('\n\n');
 }
+
+/** Added to the first prompt of a task an automation started. The task's stored instructions stay the owner's own. */
+export const AUTOMATED_RUN_NOTE =
+  "This is an automated run and the owner may be away. If an action is declined, carry on without it. End with a short summary of the result, and list anything you couldn't do.";
+
+/** What the agent is asked to do. */
+export const taskInstructions = (t: Pick<TaskRow, 'instructions' | 'automationRunId'>): string =>
+  t.automationRunId === null ? t.instructions : `${t.instructions}\n\n${AUTOMATED_RUN_NOTE}`;
 
 export function buildFirstPrompt(brief: string, instructions: string): string {
   return brief.trim() ? `Project brief:\n${brief}\n\nTask:\n${instructions}` : `Task:\n${instructions}`;
