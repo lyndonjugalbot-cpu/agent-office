@@ -2,7 +2,7 @@ import { JOBS_PAGE, type Job } from '@agent-office/shared';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useOffice } from '../../state/store';
-import { firstWords, jobNeedsOwner, statusText } from './view';
+import { firstWords, jobNeedsOwner, olderCursor, statusText } from './view';
 
 /** The CEO's jobs, newest first, with what each is doing (CEO spec §9.3). Older ones load on request. */
 export function JobsList({ onPick }: { onPick(jobId: number): void }) {
@@ -16,12 +16,14 @@ export function JobsList({ onPick }: { onPick(jobId: number): void }) {
   const shown = new Map<number, Job>();
   for (const j of [...older, ...ceoJobs]) shown.set(j.id, j);
   const jobs = [...shown.values()].sort((a, b) => b.id - a.id);
+  const cursor = olderCursor(older, ceoJobs);
 
   const loadOlder = async (): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
-      const page = await api.jobs(jobs[jobs.length - 1]?.id);
+      if (cursor === null) return;
+      const page = await api.jobs(cursor);
       setOlder((o) => [...o, ...page]);
       setMore(page.length >= JOBS_PAGE);
     } catch (e) {
@@ -51,7 +53,7 @@ export function JobsList({ onPick }: { onPick(jobId: number): void }) {
         ))}
       </ul>
       {error && <p role="alert" className="text-danger">{error}</p>}
-      {more && jobs.length >= Math.min(JOBS_PAGE, 20) && (
+      {more && cursor !== null && (
         <button data-testid="jobs-more" disabled={busy} onClick={() => void loadOlder()}
           className="rounded-full border border-line bg-surface px-3 py-1 outline-none hover:border-accent focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">Show older jobs</button>
       )}

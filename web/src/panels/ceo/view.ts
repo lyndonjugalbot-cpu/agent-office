@@ -1,4 +1,4 @@
-import { isCeo, JOB_STEPS_MAX, type HiredAgent, type Job, type JobStep, type Task } from '@agent-office/shared';
+import { isCeo, JOB_STEPS_MAX, JOBS_RECENT, type HiredAgent, type Job, type JobStep, type Task } from '@agent-office/shared';
 import { parseBudget } from '../budget';
 
 /** One step as the step editor holds it: the budget as typed. */
@@ -84,4 +84,14 @@ export function stepsBody(drafts: StepDraft[], team: HiredAgent[], defaultBudget
     out.push({ agentId: agent.id, instructions, budgetUsd, checkAfter: i < drafts.length - 1 && d.checkAfter });
   }
   return out;
+}
+
+/**
+ * Where "Show older jobs" pages from: the oldest job loaded so far, or else the oldest finished job in the state, which
+ * holds the newest finished ones (an old open job there says nothing about what came after it). Null: nothing older.
+ */
+export function olderCursor(older: Job[], live: Job[]): number | null {
+  if (older.length > 0) return Math.min(...older.map((j) => j.id));
+  const finished = live.filter((j) => j.automationRunId === null && (j.status === 'done' || j.status === 'ended'));
+  return finished.length >= JOBS_RECENT ? Math.min(...finished.map((j) => j.id)) : null;
 }

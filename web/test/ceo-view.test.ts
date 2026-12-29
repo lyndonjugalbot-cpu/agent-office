@@ -1,6 +1,6 @@
 import type { HiredAgent, Job, JobStepView, Task } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { firstWords, holdText, jobNeedsOwner, planDraft, statusText, stepLabel, stepsBody, type StepDraft } from '../src/panels/ceo/view';
+import { firstWords, holdText, jobNeedsOwner, olderCursor, planDraft, statusText, stepLabel, stepsBody, type StepDraft } from '../src/panels/ceo/view';
 
 const step = (over: Partial<JobStepView> = {}): JobStepView => ({
   agentId: 2, instructions: 'Do it', budgetUsd: 1, checkAfter: false, taskId: null, status: null, costUsd: 0, result: null, ...over,
@@ -107,3 +107,14 @@ describe('planDraft and stepsBody', () => {
     expect(stepsBody(Array.from({ length: 7 }, () => ok), team, 1)).toBeNull();
   });
 });
+
+describe('olderCursor', () => {
+  const finished = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => job({ id: from + i, status: 'done', phase: 'done' }));
+  it('pages from the oldest finished job shown, not an old open one', () =>
+    expect(olderCursor([], [job({ id: 3, status: 'stopped' }), ...finished(81, 100)])).toBe(81));
+  it('then from the oldest job loaded', () =>
+    expect(olderCursor(finished(31, 80), [job({ id: 3, status: 'stopped' }), ...finished(81, 100)])).toBe(31));
+  it('offers nothing older while every finished job is shown', () =>
+    expect(olderCursor([], [job({ id: 3, status: 'stopped' }), ...finished(90, 100)])).toBeNull());
+});
+
