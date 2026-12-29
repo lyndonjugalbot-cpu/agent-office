@@ -172,7 +172,7 @@ If the owner replies to a run task or presses Resume, the run becomes attended (
 
 **Problem:** the local API has no sign-in. The gate currently classifies a `curl` call to `POST /api/approvals/:id` as an ordinary command (rule 10, allow), so only the sandbox's network limits could stop an agent approving its own request. That has not been verified. The risk exists today, and it matters more when nobody is watching.
 
-**Design:** the desktop app creates a random 32-byte key at each launch and gives it to its own window as an HttpOnly, SameSite=Strict session cookie.
+**Design:** the desktop app creates a random 32-byte key at each launch. Its main process adds the key to its own window's requests to its own server, as a `Cookie` header. It isn't stored as a cookie, because a stored one is lost when Chromium's network process restarts and is sent to every port on the computer.
 
 - `/api/*` and the WebSocket return 401 without the right key. The comparison takes constant time.
 - The key exists only in memory. It is never written to disk, logged, put in a URL or placed in an environment variable.
