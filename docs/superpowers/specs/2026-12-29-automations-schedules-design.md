@@ -107,7 +107,7 @@ For each due automation:
 
 Saving a changed schedule, or turning an automation on, works out `next_run_at` from now. Neither causes a late run. **Run now** works whether the automation is on or off and doesn't change `next_run_at`.
 
-**Where the clock runs:** always in the desktop app. With `pnpm start` and `pnpm dev` it is off unless `AGENT_OFFICE_AUTOMATIONS=1`, because those share the owner's data folder and would otherwise start scheduled work during development. **Run now** works in every mode.
+**Where the clock runs:** always in the desktop app. With `pnpm start` and `pnpm dev` it is off unless `AGENT_OFFICE_AUTOMATIONS=1`, because those share the owner's data folder and would otherwise start scheduled work during development. The same switch covers resuming runs after a restart or sleep (§6.2); an interrupted run waits for the next start with the clock on. **Run now** works in every mode.
 
 ### 5.3 Starting a run
 
