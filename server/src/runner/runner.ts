@@ -293,6 +293,9 @@ export class Runner {
       if (limitAt) return waiting(limitAt);
       // Stopped only when this run was stopped: an AbortError from anywhere else is a failure.
       if (controller.signal.aborted) return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally
+      // The SDK may throw while it closes after the result that said the run reached its step limit: that is still the
+      // limit, never a failure (a failed run reads "Retry", and an automation may resume one by itself).
+      if (sourceChecked && subtype === 'error_max_turns') return { status: 'limit_reached', costUsd, error: null };
       // The SDK may throw after an error result ("returned an error result: …"): the collected error explains it better.
       if (resultError || apiError) return failed(resultError?.text ?? apiError?.text ?? messageOf(err), sdkError());
       const thrown = claude ? explainError(err) : messageOf(err) && `${PROVIDER_LABELS[provider]}: ${messageOf(err)}`;

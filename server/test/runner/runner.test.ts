@@ -156,6 +156,26 @@ describe('Runner', () => {
     expect(o).toEqual({ status: 'limit_reached', costUsd: 0.2, error: null });
   });
 
+  // The real SDK can throw while it closes after an error result ("Claude Code returned an error result: …", or its
+  // process exiting with a code). A run that had already said it reached its step limit is still at its limit.
+  it.each([true, false])('a step limit the engine then throws on while closing is still limit_reached (is_error %s)', async (isError) => {
+    const o = await runFake([
+      { say: 'Still going.' },
+      { result: { subtype: 'error_max_turns', costUsd: 0.2, isError, errorText: 'Reached maximum number of turns (60)' } },
+      { throw: 'Claude Code returned an error result: Reached maximum number of turns (60)' },
+    ]);
+    expect(o).toEqual({ status: 'limit_reached', costUsd: 0.2, error: null });
+    expect(store.tasks.get(task.id)!.sessionCostUsd).toBe(0.2);
+  });
+
+  it('another error result the engine then throws on still fails', async () => {
+    const o = await runFake([
+      { result: { subtype: 'error_during_execution', costUsd: 0.2, isError: true, errorText: 'It broke' } },
+      { throw: 'Claude Code returned an error result: It broke' },
+    ]);
+    expect(o.status).toBe('failed');
+  });
+
   it('other subtype fails, naming the subtype in a sentence', async () => {
     expect(await runFake([{ result: { subtype: 'error_during_execution', costUsd: 0.3 } }])).toEqual({
       status: 'failed', costUsd: 0.3, error: 'The agent stopped with an error (error_during_execution).',
