@@ -78,6 +78,25 @@ such as the app's own data folder and your Claude settings, are always off limit
 table is in section 8 of the
 [Stage 1 spec](docs/superpowers/specs/2026-11-30-agent-office-stage-1-design.md).
 
+## The CEO and jobs
+
+The CEO works on the top floor of the building. Give it a job, such as "build a contact page", and it plans who on your
+team does what.
+
+- **Click the CEO**, or **CEO** in the top bar, pick a project and describe the job. The CEO reads the project and your
+  team, then shows you a plan: which agents, in what order, with what instructions and budgets. It may ask you a
+  question first.
+- **Nothing starts until you approve the plan.** You can change any step before you approve it, or ask the CEO for changes.
+- **The steps run one after another** in the project. Each agent gets the job, its own instructions and the earlier
+  agents' final messages, and sees the files they changed.
+- **A job pauses** after a step marked **Check with me**, and when a step fails, an agent says it can't go on, or an
+  agent has left the team. You can then retry the step, change the next steps, carry on or end the job.
+- **The CEO only reads and plans.** It can't change files, run commands, start agents or approve risky steps, and it
+  can't be fired. Each round of planning costs up to $1.
+- **One job runs in a project at a time.** Others wait their turn.
+
+An automation can have up to six steps in one project too. They run the same way, on its schedule.
+
 ## Automations
 
 An automation gives an agent the same task on a schedule: every few hours, every day, on weekdays or once a week.
@@ -100,7 +119,7 @@ start the server with `AGENT_OFFICE_AUTOMATIONS=1` to turn them on. **Run now** 
 ## Stages
 
 1. **Engine + basic office** (built): hire agents, create projects, give one agent a task, watch it live in an isometric 3D office, approve risky steps in the browser.
-2. **Automations and collaboration**: automations on a schedule (built), then pipelines that hand work between departments, then starting from events such as a new file or GitHub issue.
+2. **Automations and collaboration**: automations on a schedule (built), the CEO and jobs that hand work between departments (built), then starting from events such as a new file or GitHub issue.
 3. **Phone**: private access over Tailscale, passcode, installable app, push notifications for approvals.
 4. **Polish**: art, animation, cost tracking, saved pipeline templates.
 

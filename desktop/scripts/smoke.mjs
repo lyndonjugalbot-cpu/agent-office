@@ -1,6 +1,6 @@
 // Opens a packaged app with a throwaway data folder and the fake engine (no plan is used), and checks what only a real
-// build can get wrong: the window reaches the server with its key, the database works, an automation runs, closing the
-// window keeps the app going, and quitting ends it. Usage: node desktop/scripts/smoke.mjs <executable>
+// build can get wrong: the window reaches the server with its key, the database works, an automation runs, the
+// CEO plans a job that then runs, closing the window keeps the app going, and quitting ends it. Usage: node desktop/scripts/smoke.mjs <executable>
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -65,13 +65,21 @@ try {
     const roster = await call('GET', '/api/roster');
     return roster.length > 0 && roster;
   });
-  const { id: agentId } = await call('POST', '/api/team', { slug: card.slug });
+  const { id: agentId } = await call('POST', '/api/team', { slug: card.slug, nickname: 'Smokey' });
   const { id: projectId } = await call('POST', '/api/projects', { name: 'Smoke', folderPath: project });
   const { id } = await call('POST', '/api/automations', {
     name: 'Smoke', schedule: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions: 'Check [e2e:quick]' }],
   });
   await call('POST', `/api/automations/${id}/run`);
   await until('an automation runs to the end', async () => (await call('GET', `/api/automations/${id}/runs`))[0]?.status === 'done');
+
+  const job = await call('POST', '/api/jobs', { projectId, text: 'Check the project [e2e:plan]' });
+  const proposed = await until('the CEO plans a job', async () => {
+    const j = await call('GET', `/api/jobs/${job.id}`);
+    return j.status === 'proposed' && j;
+  });
+  await call('POST', `/api/jobs/${job.id}/approve`, { steps: proposed.plan.steps });
+  await until('the job runs to the end', async () => (await call('GET', `/api/jobs/${job.id}`)).status === 'done');
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await until('closing the window only hides it', () =>
