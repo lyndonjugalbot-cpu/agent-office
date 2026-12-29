@@ -6,7 +6,8 @@ import { BACKGROUND_CHANNELS, type BackgroundView } from '@agent-office/shared';
 import { startOfficeServer, type RunningOfficeServer } from '../../server/src/boot.js';
 import { giveKeyToWindow, newAccessKey } from './access-key.js';
 import {
-  BACKGROUND_ARG, closeAction, loginOptions, loginProblem, needsAttention, parseBackgroundPatch, shouldStayAwake, startsHidden,
+  BACKGROUND_ARG, closeAction, crashAction, loginOn, loginOptions, loginProblem, needsAttention, parseBackgroundPatch, quitsWithLastWindow,
+  shouldStayAwake, startsHidden,
 } from './background.js';
 import { isExternalHttpUrl, isLocalAppUrl } from './navigation.js';
 import { createTray, type OfficeTray } from './tray.js';
@@ -63,6 +64,7 @@ function showWindow(): void {
     mainWindow = createWindow(server.url);
     return;
   }
+  if (mainWindow.webContents.isCrashed()) mainWindow.webContents.reload();
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -106,6 +108,13 @@ function createWindow(appUrl: string): BrowserWindow {
     if (mainWindow === win) mainWindow = null;
   });
 
+  let lastReloadAt: number | null = null;
+  win.webContents.on('render-process-gone', () => {
+    if (crashAction({ visible: win.isVisible(), lastReloadAt, now: Date.now() }) === 'wait') return;
+    lastReloadAt = Date.now();
+    win.webContents.reload();
+  });
+
   // External links (OAuth pages, docs, etc.) always open in the user's system browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isExternalHttpUrl(url)) void shell.openExternal(url);
@@ -143,10 +152,11 @@ function serveBackgroundSettings({ deps, url }: RunningOfficeServer): void {
   let wantsLogin = false;
   const view = (): BackgroundView => {
     const login = app.getLoginItemSettings(loginOptions(process.platform, true));
+    const openAtLogin = loginOn(process.platform, login);
     return {
       keepRunning: keepRunning(),
-      openAtLogin: login.openAtLogin,
-      loginProblem: loginProblem({ platform: process.platform, wanted: wantsLogin, openAtLogin: login.openAtLogin, status: login.status }),
+      openAtLogin,
+      loginProblem: loginProblem({ platform: process.platform, wanted: wantsLogin, openAtLogin, status: login.status }),
     };
   };
   const fromApp = (e: IpcMainInvokeEvent): void => {
@@ -206,7 +216,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('activate', showWindow);
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    // While quitting the settings may already be closed, so they aren't read.
+    if (quitsWithLastWindow({ platform: process.platform, keepRunning: !quitting && keepRunning(), quitting })) app.quit();
   });
 
   app.on('before-quit', (event) => {

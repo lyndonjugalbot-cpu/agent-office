@@ -1,6 +1,8 @@
 import type { TaskStatus } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { closeAction, loginOptions, loginProblem, needsAttention, parseBackgroundPatch, shouldStayAwake, startsHidden } from '../src/background.js';
+import {
+  closeAction, crashAction, loginOn, loginOptions, loginProblem, needsAttention, parseBackgroundPatch, quitsWithLastWindow, shouldStayAwake, startsHidden,
+} from '../src/background.js';
 
 describe('closeAction', () => {
   it('hides the window only while the app keeps running', () => {
@@ -8,6 +10,26 @@ describe('closeAction', () => {
     expect(closeAction({ keepRunning: true, quitting: true })).toBe('close');
     expect(closeAction({ keepRunning: false, quitting: false })).toBe('close');
     expect(closeAction({ keepRunning: false, quitting: true })).toBe('close');
+  });
+});
+
+describe('quitsWithLastWindow', () => {
+  it.each<NodeJS.Platform>(['darwin', 'win32'])('with keep running off, closing the window ends the app on %s', (platform) =>
+    expect(quitsWithLastWindow({ platform, keepRunning: false, quitting: false })).toBe(true));
+  it('keeps the usual Mac behaviour otherwise, and never quits a second time while quitting', () => {
+    expect(quitsWithLastWindow({ platform: 'darwin', keepRunning: true, quitting: false })).toBe(false);
+    expect(quitsWithLastWindow({ platform: 'win32', keepRunning: true, quitting: false })).toBe(true);
+    expect(quitsWithLastWindow({ platform: 'darwin', keepRunning: false, quitting: true })).toBe(false);
+  });
+});
+
+describe('crashAction', () => {
+  const NOW = 1_000_000;
+  it('reloads a page that crashed in sight', () => expect(crashAction({ visible: true, lastReloadAt: null, now: NOW })).toBe('reload'));
+  it('leaves a hidden one until the window is opened', () => expect(crashAction({ visible: false, lastReloadAt: null, now: NOW })).toBe('wait'));
+  it('does not reload over and over a page that keeps crashing', () => {
+    expect(crashAction({ visible: true, lastReloadAt: NOW - 59_000, now: NOW })).toBe('wait');
+    expect(crashAction({ visible: true, lastReloadAt: NOW - 61_000, now: NOW })).toBe('reload');
   });
 });
 
@@ -53,6 +75,13 @@ describe('start at login', () => {
     expect(loginOptions('win32', true)).toEqual({ openAtLogin: true, args: ['--background'] });
     expect(loginOptions('win32', false)).toEqual({ openAtLogin: false, args: ['--background'] });
     expect(loginOptions('darwin', true)).toEqual({ openAtLogin: true });
+  });
+
+  it('on Windows it is only on when Startup apps allows it too', () => {
+    expect(loginOn('win32', { openAtLogin: true, executableWillLaunchAtLogin: true })).toBe(true);
+    expect(loginOn('win32', { openAtLogin: true, executableWillLaunchAtLogin: false })).toBe(false);
+    expect(loginOn('win32', { openAtLogin: false, executableWillLaunchAtLogin: true })).toBe(false);
+    expect(loginOn('darwin', { openAtLogin: true, executableWillLaunchAtLogin: false })).toBe(true);
   });
 
   it('has no problem when it took effect, or was not asked for', () => {

@@ -9,6 +9,19 @@ export function closeAction(o: { keepRunning: boolean; quitting: boolean }): 'hi
   return o.keepRunning && !o.quitting ? 'hide' : 'close';
 }
 
+/** Whether the app ends when its last window has closed. A Mac app normally stays, but not when the owner said it shouldn't. */
+export function quitsWithLastWindow(o: { platform: NodeJS.Platform; keepRunning: boolean; quitting: boolean }): boolean {
+  return !o.quitting && (o.platform !== 'darwin' || !o.keepRunning);
+}
+
+/** A page that crashes again this soon after a reload is left alone until the owner opens the window. */
+const RELOAD_GAP_MS = 60_000;
+
+/** What to do when the window's page has crashed. A hidden one is reloaded when the window is next opened. */
+export function crashAction(o: { visible: boolean; lastReloadAt: number | null; now: number }): 'reload' | 'wait' {
+  return o.visible && (o.lastReloadAt === null || o.now - o.lastReloadAt > RELOAD_GAP_MS) ? 'reload' : 'wait';
+}
+
 /** Started by the computer at login, the app opens no window. */
 export function startsHidden(o: { platform: NodeJS.Platform; argv: string[]; wasOpenedAtLogin: boolean }): boolean {
   return o.platform === 'darwin' ? o.wasOpenedAtLogin : o.argv.includes(BACKGROUND_ARG);
@@ -33,6 +46,11 @@ export function shouldStayAwake(
 /** What to ask the system for. Windows compares the arguments too, so reading it back needs the same ones. */
 export function loginOptions(platform: NodeJS.Platform, openAtLogin: boolean): { openAtLogin: boolean; args?: string[] } {
   return { openAtLogin, ...(platform === 'win32' ? { args: [BACKGROUND_ARG] } : {}) };
+}
+
+/** Whether the app really starts at login. On Windows the owner can switch it off under Startup apps, which only the second flag shows. */
+export function loginOn(platform: NodeJS.Platform, login: { openAtLogin: boolean; executableWillLaunchAtLogin: boolean }): boolean {
+  return login.openAtLogin && (platform !== 'win32' || login.executableWillLaunchAtLogin);
 }
 
 /** What to tell the owner when starting at login was asked for and the system says it isn't on. */
