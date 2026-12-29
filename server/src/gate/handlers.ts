@@ -9,6 +9,7 @@ const CANT_APPROVE = "This action can't be approved safely yet, so it was blocke
 export const TIMED_OUT_MESSAGE = 'No answer came in time, so this action was blocked.';
 export const STOPPED_MESSAGE = 'This task was stopped, so this action was blocked.';
 export const CHECK_FAILED_MESSAGE = "This action couldn't be checked safely, so it was blocked.";
+export const READ_ONLY_MESSAGE = 'You can only read inside the project folder, so this action was blocked.';
 
 const deny = (message: string): PermissionDecision => ({ behavior: 'deny', message });
 
@@ -28,8 +29,10 @@ export function createPermissionHandlers(a: {
   approvals: Approvals;
   taskId: number;
   findings: SpikeFindings;
+  /** A read-only run never asks the owner: whatever would be asked is refused (the CEO, CEO spec §4). */
+  readOnly?: boolean;
 }): EnginePermissions {
-  const { ctx, approvals, taskId, findings } = a;
+  const { ctx, approvals, taskId, findings, readOnly } = a;
   assertPreToolUseTimeout(findings);
 
   const decide = (r: { approved: boolean; note: string | null }): PermissionDecision =>
@@ -41,6 +44,7 @@ export function createPermissionHandlers(a: {
       const c = classify(call, ctx);
       if (c.decision === 'allow') return { behavior: 'allow' };
       if (c.decision === 'block') return deny(c.reason);
+      if (readOnly) return deny(READ_ONLY_MESSAGE);
       // An AbortError propagates: the runner treats it as "stopped".
       return decide(await approvals.request(taskId, call, c, o.signal));
     },
@@ -50,6 +54,7 @@ export function createPermissionHandlers(a: {
         const call = { toolName, input };
         const c = classify(call, ctx);
         if (c.decision === 'block') return deny(c.reason);
+        if (c.decision === 'ask' && readOnly) return deny(READ_ONLY_MESSAGE);
         if (c.decision !== 'ask' || !findings.toolsBypassingCanUseTool.includes(toolName)) return null;
         if (!findings.preToolUseCanWait) return deny(CANT_APPROVE);
         if (o.signal.aborted) return deny(STOPPED_MESSAGE);

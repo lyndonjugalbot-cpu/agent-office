@@ -98,6 +98,11 @@ describe('create and edit', () => {
     expect(h.automations.list()).toHaveLength(1);
     expect(view(id).steps[0]!.agentId).toBe(h.agents[0]);
   });
+  it('refuses the CEO in a step: it only takes jobs', () => {
+    const ceo = h.team.ensureCeo();
+    const step = { agentId: ceo.id, projectId: h.projectId, instructions: 'x' };
+    expect(() => h.automations.create(h.body({ steps: [step] }))).toThrow(new ConflictError('The CEO only takes jobs.'));
+  });
   it('an unknown or deleted automation is not found', () => {
     const { id } = h.automations.create(h.body());
     h.automations.remove(id);

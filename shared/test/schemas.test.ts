@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
+  CreateJobBody,
+  JobStepsBody,
+  ContinueJobBody,
+  JOB_TEXT_MAX,
+  JOB_STEPS_MAX,
   MODELS,
   CONCURRENCY_MIN,
   CONCURRENCY_MAX,
@@ -91,5 +96,27 @@ describe('automation bodies', () => {
     expect(EditAutomationBody.parse({ name: 'New' })).toEqual({ name: 'New' });
     expect(EditAutomationBody.parse({ enabled: false })).toEqual({ enabled: false });
     expect(EditAutomationBody.safeParse({ nextRunAt: null }).success).toBe(false);
+  });
+});
+
+describe('jobs', () => {
+  const step = { agentId: 2, instructions: 'Build it', budgetUsd: 3, checkAfter: false };
+  it('take a project and 1 to 4,000 characters of text', () => {
+    expect(CreateJobBody.safeParse({ projectId: 1, text: 'x' }).success).toBe(true);
+    expect(CreateJobBody.safeParse({ projectId: 1, text: '' }).success).toBe(false);
+    expect(CreateJobBody.safeParse({ projectId: 1, text: '   ' }).success).toBe(false);
+    expect(CreateJobBody.safeParse({ projectId: 1, text: 'x'.repeat(JOB_TEXT_MAX + 1) }).success).toBe(false);
+  });
+  it('take 1 to 6 steps with budgets in range', () => {
+    expect(JobStepsBody.safeParse({ steps: [step] }).success).toBe(true);
+    expect(JobStepsBody.safeParse({ steps: [] }).success).toBe(false);
+    expect(JobStepsBody.safeParse({ steps: Array(JOB_STEPS_MAX + 1).fill(step) }).success).toBe(false);
+    expect(JobStepsBody.safeParse({ steps: [{ ...step, budgetUsd: 0.05 }] }).success).toBe(false);
+    expect(JobStepsBody.safeParse({ steps: [{ ...step, instructions: ' ' }] }).success).toBe(false);
+    expect(JobStepsBody.parse({ steps: [{ agentId: 2, instructions: 'x', budgetUsd: 1 }] }).steps[0]!.checkAfter).toBe(false);
+  });
+  it('continue with or without new steps', () => {
+    expect(ContinueJobBody.safeParse({}).success).toBe(true);
+    expect(ContinueJobBody.safeParse({ steps: [step] }).success).toBe(true);
   });
 });

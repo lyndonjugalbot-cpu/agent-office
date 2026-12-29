@@ -75,5 +75,9 @@ export function reduce(s: OfficeState, e: ServerEvent): OfficeState {
       return withSnap({ settings: e.settings });
     case 'plan.usage':
       return withSnap({ planUsage: e.usage });
+    case 'job.updated': {
+      const known = snap.jobs.some((j) => j.id === e.job.id);
+      return withSnap({ jobs: known ? snap.jobs.map((j) => (j.id === e.job.id ? e.job : j)) : [e.job, ...snap.jobs] });
+    }
   }
 }

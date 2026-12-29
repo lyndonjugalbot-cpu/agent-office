@@ -19,10 +19,10 @@ export const CODEX_SANDBOX_CONFIG = {
   sandbox_workspace_write: { exclude_tmpdir_env_var: true, exclude_slash_tmp: true, writable_roots: [] as string[] },
 };
 
-/** The sandbox every ChatGPT run gets: the project folder only, no network, nothing to approve. */
-export function codexThreadOptions(cwd: string, model: string): ThreadOptions {
+/** The sandbox every ChatGPT run gets: the project folder only, no network, nothing to approve. `readOnly`: no changes either. */
+export function codexThreadOptions(cwd: string, model: string, readOnly = false): ThreadOptions {
   return {
-    sandboxMode: 'workspace-write', networkAccessEnabled: false, approvalPolicy: 'never', skipGitRepoCheck: true,
+    sandboxMode: readOnly ? 'read-only' : 'workspace-write', networkAccessEnabled: false, approvalPolicy: 'never', skipGitRepoCheck: true,
     webSearchMode: 'disabled', workingDirectory: cwd, ...(model === 'default' ? {} : { model }),
   };
 }
@@ -65,7 +65,7 @@ export class CodexEngine implements AgentEngine {
     p.abortSignal.addEventListener('abort', stop, { once: true });
     try {
       const client = this.d.client();
-      const options = codexThreadOptions(p.cwd, p.model);
+      const options = codexThreadOptions(p.cwd, p.model, p.readOnly === true);
       const thread = p.resumeSessionId ? client.resumeThread(p.resumeSessionId, options) : client.startThread(options);
       const input = p.resumeSessionId ? p.prompt : `${p.systemPromptAppend}\n\n${p.prompt}`;
       const { events } = await thread.runStreamed(input, { signal: inner.signal });

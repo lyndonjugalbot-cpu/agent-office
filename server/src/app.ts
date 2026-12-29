@@ -16,6 +16,7 @@ import { ProviderStatuses, fakeProviderProbes, realProviderProbes, resolveCodexB
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS } from './gate/findings.js';
 import { execGit } from './git.js';
+import { Jobs } from './jobs/jobs.js';
 import { Projects } from './projects/projects.js';
 import { Roster } from './roster/roster.js';
 import { ClaudeAgentEngine } from './runner/claude-engine.js';
@@ -44,6 +45,7 @@ export interface AppDeps {
   runner: Runner;
   scheduler: TaskScheduler;
   automations: Automations;
+  jobs: Jobs;
   /** Whether a clock starts automations on time. */
   schedulesRun: boolean;
   settings: SettingsService;
@@ -103,6 +105,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     ...(bundledDir ? { bundledDir } : {}),
   });
   const team = new Team({ store, roster, events });
+  team.ensureCeo(); // the one CEO exists from the first start (CEO spec §4)
   const projects = new Projects({ store, events, git: execGit, blockedRoots: blockedRoots(paths, realHome), home: realHome });
 
   // Approvals, the runner and settings call back into the scheduler, and approvals into automations, which need them first: bind late.
@@ -112,6 +115,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     return scheduler;
   };
   let automations: Automations | undefined;
+  let jobs: Jobs | undefined;
   const approvals = new Approvals({
     store,
     events,
@@ -194,10 +198,12 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     // A provider's work starts only once its sign-in is known good: Claude's through the sign-in hold (R13, R22).
     signedIn: (p) => (p === 'claude' ? signInHold.open() : providerStatuses.signedIn(p)),
     onSignInFailed: (message) => signInHold.failed(message),
+    beforeRequeue: (row) => jobs?.beforeRequeue(row),
   });
   automations = new Automations({ store, scheduler, projects, events, defaultBudgetUsd: () => settings.defaultBudgetUsd() });
+  jobs = new Jobs({ store, scheduler, team, projects, events, roster, defaultBudgetUsd: () => settings.defaultBudgetUsd() });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, schedulesRun: o.schedulesRun ?? false, settings, plan, claude, providerStatuses, providerAuth, signInHold };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, jobs, schedulesRun: o.schedulesRun ?? false, settings, plan, claude, providerStatuses, providerAuth, signInHold };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */

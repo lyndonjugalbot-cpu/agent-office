@@ -18,6 +18,8 @@ export interface EngineRunParams {
   resumeSessionId?: string;
   permissions: EnginePermissions;
   abortSignal: AbortSignal;
+  /** Reading only: no commands, no changes, nothing online (the CEO, CEO spec §4). */
+  readOnly?: boolean;
 }
 
 /**
