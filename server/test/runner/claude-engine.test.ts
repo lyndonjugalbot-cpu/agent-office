@@ -131,6 +131,12 @@ describe('buildQueryOptions', () => {
     expect(o.tools).toEqual(agentTools(t));
   });
 
+  it('gives a read-only run only the reading tools (CEO spec §4)', () => {
+    const t = findings.toolNames;
+    expect(buildQueryOptions({ ...params, readOnly: true }, deps).tools).toEqual([t.read, t.glob, t.grep]);
+    expect(buildQueryOptions({ ...params, readOnly: false }, deps).tools).toEqual(agentTools(t));
+  });
+
   it('keeps Bash in the project folder and scrubs credentials from subprocesses (R30, F1)', () =>
     expect(buildQueryOptions(params, deps).env).toMatchObject({
       CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',

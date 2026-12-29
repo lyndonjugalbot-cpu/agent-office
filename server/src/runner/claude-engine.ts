@@ -186,7 +186,7 @@ export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Optio
     strictMcpConfig: true,
     permissionMode: 'default',
     env: agentEnv(d.claudeConfigDir),
-    tools: agentTools(t),
+    tools: p.readOnly ? [t.read, t.glob, t.grep] : agentTools(t),
     disallowedTools: [t.subagent],
     maxBudgetUsd: p.budgetUsd,
     abortController: d.abortController,

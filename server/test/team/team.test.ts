@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { HireBody, type RosterAgent } from '@agent-office/shared';
+import { CEO_DIVISION, CEO_EMOJI, CEO_NICKNAME, DEFAULT_MODEL, HireBody, type RosterAgent } from '@agent-office/shared';
+import { CEO_PERSONA } from '../../src/ceo/plan.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../src/errors.js';
 import { EventBus } from '../../src/events/bus.js';
 import { openStore } from '../../src/store/store.js';
@@ -251,5 +252,55 @@ describe('Team', () => {
       expect(a4.division).toBe('lobby');
       expect(a4.deskIndex).toBe(1);
     });
+  });
+});
+
+describe('the CEO', () => {
+  let store: Store;
+  let team: Team;
+  beforeEach(() => {
+    store = openStore(':memory:');
+    const roster = new FakeRoster();
+    roster.add('eng-a', 'Eng A', 'engineering');
+    team = new Team({ store, roster, events: new EventBus() });
+  });
+  const ceoRows = () => store.agents.list({ includeFired: true }).filter((a) => a.division === CEO_DIVISION);
+
+  it('is created once, as a Claude agent with the built-in persona', () => {
+    const ceo = team.ensureCeo();
+    team.ensureCeo();
+    expect(ceoRows()).toHaveLength(1);
+    expect(ceo).toMatchObject({
+      rosterSlug: '_ceo', division: CEO_DIVISION, nickname: CEO_NICKNAME, emoji: CEO_EMOJI, provider: 'claude', model: DEFAULT_MODEL,
+      personaSnapshot: CEO_PERSONA, firedAt: null, extraInstructions: '',
+    });
+    expect(team.ceo().id).toBe(ceo.id);
+    expect(team.list().find((a) => a.id === ceo.id)?.personaUpdateAvailable).toBe(false);
+  });
+
+  it('keeps the owner\'s changes and takes the newest built-in persona on start', () => {
+    const ceo = team.ensureCeo();
+    team.edit(ceo.id, { nickname: 'Boss', provider: 'chatgpt', extraInstructions: 'Be brief.' });
+    store.agents.update(ceo.id, { personaSnapshot: 'old persona', personaHash: 'old' });
+    const again = team.ensureCeo();
+    expect(again).toMatchObject({ id: ceo.id, nickname: 'Boss', provider: 'chatgpt', extraInstructions: 'Be brief.', personaSnapshot: CEO_PERSONA });
+  });
+
+  it('never shows as a department', () => {
+    team.ensureCeo();
+    expect(team.departments().map((d) => d.division)).not.toContain(CEO_DIVISION);
+    expect(() => team.editDepartment(CEO_DIVISION, { label: 'X' })).toThrow(NotFoundError);
+  });
+
+  it("can't be fired, even by removing its department", () => {
+    const ceo = team.ensureCeo();
+    expect(() => team.fire(ceo.id)).toThrow(new ConflictError("The CEO can't be fired."));
+    expect(() => team.removeDepartment(CEO_DIVISION, { force: true })).toThrow(NotFoundError);
+    expect(store.agents.get(ceo.id)!.firedAt).toBeNull();
+  });
+
+  it('takes nobody else on its floor', () => {
+    team.ensureCeo();
+    expect(() => team.hire(HireBody.parse({ slug: 'eng-a', department: CEO_DIVISION }))).toThrow(NotFoundError);
   });
 });

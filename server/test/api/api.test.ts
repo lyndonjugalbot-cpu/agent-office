@@ -218,7 +218,7 @@ describe('REST', () => {
   it('state has the snapshot shape', async () => {
     const body = (await get('/api/state')).json();
     expect(Object.keys(body).sort())
-      .toEqual(['approvals', 'automations', 'departments', 'divisions', 'planUsage', 'projects', 'roster', 'schedulesRun', 'settings', 'tasks', 'team', 'todaySpendUsd']);
+      .toEqual(['approvals', 'automations', 'departments', 'divisions', 'jobs', 'planUsage', 'projects', 'roster', 'schedulesRun', 'settings', 'tasks', 'team', 'todaySpendUsd']);
     expect(StateSnapshot.safeParse(body).success).toBe(true);
     expect(body.roster.available).toBe(true);
   });
@@ -281,7 +281,10 @@ describe('REST', () => {
     expect((await get(`/api/team/${id}/persona-diff`)).json()).toHaveProperty('patch');
     expect((await post(`/api/team/${id}/persona-update`)).statusCode).toBe(200);
     expect((await del(`/api/team/${id}`)).statusCode).toBe(204);
-    expect((await get('/api/state')).json().team).toEqual([]);
+    // Only the CEO is left: it is always there and can't be fired.
+    expect((await get('/api/state')).json().team.map((a: { nickname: string }) => a.nickname)).toEqual(['CEO']);
+    const ceoId = (await get('/api/state')).json().team[0].id;
+    expect((await del(`/api/team/${ceoId}`)).statusCode).toBe(409);
     expect((await del('/api/team/999')).statusCode).toBe(404);
     expect((await del('/api/team/abc')).statusCode).toBe(400);
   });

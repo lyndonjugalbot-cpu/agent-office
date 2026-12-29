@@ -103,6 +103,7 @@ export const LOBBY_MAX_AGENTS = 3;
 /** The CEO: one built-in agent on the top floor who plans jobs (CEO spec §4). Its department can't come from a name. */
 export const CEO_DIVISION = '_ceo';
 export const CEO_ROSTER_SLUG = '_ceo';
+export const isCeo = (a: { division: string }): boolean => a.division === CEO_DIVISION;
 export const CEO_NICKNAME = 'CEO';
 export const CEO_EMOJI = '👔';
 export const CEO_COLOR = '#d4af37';

@@ -59,6 +59,15 @@ describe('codexThreadOptions', () => {
       webSearchMode: 'disabled', workingDirectory: '/work/project',
     });
   });
+  it('gives a read-only run a read-only sandbox (CEO spec §4)', () => {
+    expect(codexThreadOptions('/w', 'default', true)).toMatchObject({ sandboxMode: 'read-only', networkAccessEnabled: false, approvalPolicy: 'never' });
+    expect(codexThreadOptions('/w', 'default', false).sandboxMode).toBe('workspace-write');
+  });
+  it('starts a read-only run with the read-only sandbox', async () => {
+    const f = fakeClient([started, { type: 'turn.completed' }]);
+    await collect(new CodexEngine({ client: () => f.client, credential: () => 'none' }).run(params({ readOnly: true })));
+    expect(f.calls[0]).toMatchObject({ options: { sandboxMode: 'read-only' } });
+  });
   it('names the model only when one was chosen', () => {
     expect(codexThreadOptions('/w', 'gpt-x').model).toBe('gpt-x');
     expect('model' in codexThreadOptions('/w', 'default')).toBe(false);

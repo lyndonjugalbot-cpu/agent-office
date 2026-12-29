@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { createPatch } from 'diff';
 import {
-  DEFAULT_DEPARTMENT_COLOR, DEFAULT_MODELS, DEPARTMENT_TEMPLATES, LOBBY_DIVISION, LOBBY_MAX_AGENTS, PROVIDER_LABELS, RUNNABLE_PROVIDERS, isModelOf, isProvider,
+  CEO_COLOR, CEO_DIVISION, CEO_EMOJI, CEO_NICKNAME, CEO_ROSTER_SLUG, DEFAULT_DEPARTMENT_COLOR, DEFAULT_MODELS, DEPARTMENT_TEMPLATES, LOBBY_DIVISION, LOBBY_MAX_AGENTS, PROVIDER_LABELS, RUNNABLE_PROVIDERS, isCeo, isModelOf, isProvider,
   type CreateDepartmentBody, type Department, type EditAgentBody, type EditDepartmentBody, type HireBody, type HiredAgent, type Provider,
 } from '@agent-office/shared';
+import { CEO_PERSONA } from '../ceo/plan.js';
 import { ConflictError, NotFoundError, ValidationError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Roster } from '../roster/roster.js';
@@ -74,7 +75,7 @@ export class Team {
       }
     }
     for (const r of rows) {
-      if (r.division === LOBBY_DIVISION) continue;
+      if (r.division === LOBBY_DIVISION || r.division === CEO_DIVISION) continue;
       if (!bySlug.has(r.division)) {
         bySlug.set(r.division, { slug: r.division, label: r.division, color: r.color, order: nextOrder++, explicit: false });
       }
@@ -122,7 +123,7 @@ export class Team {
   }
 
   editDepartment(slug: string, b: EditDepartmentBody): Department {
-    if (slug === LOBBY_DIVISION) throw new NotFoundError('Department not found');
+    if (slug === LOBBY_DIVISION || slug === CEO_DIVISION) throw new NotFoundError('Department not found');
     const existing = this.store.departments.get(slug);
     if (!existing) {
       const current = this.departments().find((d) => d.division === slug);
@@ -148,7 +149,7 @@ export class Team {
   }
 
   removeDepartment(slug: string, o: { force?: boolean; onBeforeFire?: (agentId: number) => void } = {}): void {
-    if (slug === LOBBY_DIVISION) throw new NotFoundError('Department not found');
+    if (slug === LOBBY_DIVISION || slug === CEO_DIVISION) throw new NotFoundError('Department not found');
     const stored = this.store.departments.get(slug);
     const active = this.store.agents.list().filter((a) => a.division === slug);
     if (!stored && active.length === 0) throw new NotFoundError('Department not found');
@@ -161,6 +162,32 @@ export class Team {
     }
     if (stored) this.store.departments.remove(slug);
     this.changed();
+  }
+
+  /**
+   * Makes sure the one CEO exists (CEO spec §4): created on the first start, and given the newest built-in persona on
+   * every start. The owner's own changes (nickname, provider, model, extra instructions) stay.
+   */
+  ensureCeo(): AgentRow {
+    const hash = sha256(CEO_PERSONA);
+    const found = this.store.agents.list().find((a) => a.division === CEO_DIVISION);
+    if (found) {
+      return found.personaHash === hash ? found : this.store.agents.update(found.id, { personaSnapshot: CEO_PERSONA, personaHash: hash });
+    }
+    const row = this.store.agents.insert({
+      rosterSlug: CEO_ROSTER_SLUG, division: CEO_DIVISION, nickname: CEO_NICKNAME, emoji: CEO_EMOJI, color: CEO_COLOR,
+      provider: 'claude', model: DEFAULT_MODELS.claude, personaHash: hash, personaSnapshot: CEO_PERSONA, extraInstructions: '',
+      deskIndex: 0, hiredAt: this.now().toISOString(), firedAt: null,
+    });
+    this.changed();
+    return row;
+  }
+
+  /** The CEO's row. */
+  ceo(): AgentRow {
+    const row = this.store.agents.list().find((a) => a.division === CEO_DIVISION);
+    if (!row) throw new NotFoundError('The CEO is missing');
+    return row;
   }
 
   getRow(id: number): AgentRow {
@@ -187,6 +214,7 @@ export class Team {
     const model = b.model ?? DEFAULT_MODELS[b.provider];
     mustMatch(b.provider, model);
     const targetDivision = b.department ?? r.division;
+    if (targetDivision === CEO_DIVISION) throw new NotFoundError('Department not found');
     if (targetDivision === LOBBY_DIVISION) {
       const lobbyCount = this.store.agents.list().filter((a) => a.division === LOBBY_DIVISION).length;
       if (lobbyCount >= LOBBY_MAX_AGENTS) {
@@ -241,7 +269,7 @@ export class Team {
   }
 
   fire(id: number): void {
-    this.activeRow(id);
+    if (isCeo(this.activeRow(id))) throw new ConflictError("The CEO can't be fired.");
     // A task waiting for the plan counts: it resumes by itself at the reset.
     const busy = this.store.tasks.list({ agentId: id, statuses: ['queued', 'working', 'waiting_for_you', 'waiting_for_plan'], limit: 1 });
     if (busy.length > 0) throw new ConflictError('Agent has queued or active tasks');

@@ -103,6 +103,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     ...(bundledDir ? { bundledDir } : {}),
   });
   const team = new Team({ store, roster, events });
+  team.ensureCeo(); // the one CEO exists from the first start (CEO spec §4)
   const projects = new Projects({ store, events, git: execGit, blockedRoots: blockedRoots(paths, realHome), home: realHome });
 
   // Approvals, the runner and settings call back into the scheduler, and approvals into automations, which need them first: bind late.
