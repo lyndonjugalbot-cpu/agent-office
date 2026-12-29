@@ -30,22 +30,14 @@ test('search filters roster cards', async ({ page }) => {
   await expect(page.locator('[data-testid^="roster-card-"]')).toHaveCount(1);
 });
 
-test('settings saves the default budget', async ({ page }) => {
+test('settings has no budget field, and saving still works', async ({ page }) => {
   await setup(page);
-  const original = (await (await page.request.get('/api/settings')).json()).defaultBudgetUsd as number;
-  try {
-    await page.getByTestId('open-settings').click();
-    await page.getByTestId('settings-budget').fill('7');
-    await page.getByTestId('settings-save').click();
-    await expect(page.getByTestId('settings-saved')).toBeVisible();
-    expect((await (await page.request.get('/api/settings')).json()).defaultBudgetUsd).toBe(7);
-  } finally {
-    const restored = await page.request.put('/api/settings', {
-      headers: { origin: 'http://localhost:7421', 'content-type': 'application/json' },
-      data: { defaultBudgetUsd: original },
-    });
-    expect(restored.ok()).toBeTruthy();
-  }
+  expect(await (await page.request.get('/api/settings')).json()).not.toHaveProperty('defaultBudgetUsd');
+  await page.getByTestId('open-settings').click();
+  await expect(page.getByTestId('settings-concurrency')).toBeVisible();
+  await expect(page.getByTestId('settings-budget')).toHaveCount(0);
+  await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-saved')).toBeVisible();
 });
 
 test('hiring offers the providers; ChatGPT can be picked, Gemini is coming soon', async ({ page }) => {
