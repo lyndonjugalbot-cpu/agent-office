@@ -195,3 +195,43 @@ test('the days in the list move on overnight while the screen stays open', async
   await at(next + 24 * hour);
   await expect(row).toContainText('Due since yesterday at 9:00 AM');
 });
+
+test('a two-step automation waits for the owner to check step 1, then runs step 2', async ({ page }) => {
+  const ids = await openAutomations(page);
+  const second = await hire(page, SLUG);
+  await page.getByTestId('automation-new').click();
+  const form = page.getByTestId('automation-form');
+  await form.getByTestId('automation-name').fill('Review then fix');
+  await form.getByTestId('automation-agent').selectOption(String(ids.agentId));
+  await form.getByTestId('automation-project').selectOption(String(ids.projectId));
+  await form.getByTestId('automation-instructions').fill('Review the project [e2e:quick]');
+  await form.getByTestId('automation-steps-add').click();
+  await form.getByTestId('automation-steps-agent-0').selectOption(String(second));
+  await form.getByTestId('automation-steps-instructions-0').fill('Fix the top problem [e2e:quick]');
+  await form.getByTestId('automation-check').check();
+  await form.getByTestId('automation-save').click();
+  const row = page.locator('[data-testid^="automation-row-"]');
+  await expect(row).toHaveCount(1);
+  const id = (await row.getAttribute('data-testid'))!.slice('automation-row-'.length);
+  await expect(page.getByTestId(`automation-agents-${id}`)).toContainText(' → ');
+
+  await page.getByTestId(`automation-run-${id}`).click();
+  await page.getByTestId(`automation-open-${id}`).click();
+  await page.locator('[data-testid^="run-row-"]').first().click();
+  await expect(page.getByTestId('run-job-status')).toHaveText('Step 1 is ready for you to check');
+  await expect(page.getByTestId('run-step-0')).toHaveAttribute('data-status', 'done');
+  await page.getByTestId('run-continue').click();
+  await expect(page.getByTestId('run-job-status')).toHaveText('Done');
+  await expect(page.getByTestId('run-step-1')).toHaveAttribute('data-status', 'done');
+});
+
+test('leaving the form with unsaved changes asks first', async ({ page }) => {
+  await openAutomations(page);
+  await page.getByTestId('automation-new').click();
+  const form = page.getByTestId('automation-form');
+  await form.getByTestId('automation-name').fill('Half done');
+  await form.getByTestId('automation-cancel').click();
+  await expect(page.getByTestId('automation-leave')).toBeVisible();
+  await page.getByTestId('automation-discard').click();
+  await expect(form).toHaveCount(0);
+});
