@@ -200,7 +200,13 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     onSignInFailed: (message) => signInHold.failed(message),
     beforeRequeue: (row) => jobs?.beforeRequeue(row),
   });
-  automations = new Automations({ store, scheduler, projects, events, defaultBudgetUsd: () => settings.defaultBudgetUsd() });
+  automations = new Automations({
+    store, scheduler, projects, events, defaultBudgetUsd: () => settings.defaultBudgetUsd(),
+    pipelines: () => {
+      if (!jobs) throw new Error('The jobs are not ready yet');
+      return jobs;
+    },
+  });
   jobs = new Jobs({ store, scheduler, team, projects, events, roster, defaultBudgetUsd: () => settings.defaultBudgetUsd() });
 
   return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, jobs, schedulesRun: o.schedulesRun ?? false, settings, plan, claude, providerStatuses, providerAuth, signInHold };
