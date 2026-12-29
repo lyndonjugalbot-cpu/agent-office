@@ -21,6 +21,8 @@ import { Team } from '../../src/team/team.js';
 export const HOLD: FakeStep[] = [{ waitForAbort: true }];
 export const DONE: FakeStep[] = [{ say: 'All good' }, { result: { costUsd: 0.01 } }];
 export const FAIL: FakeStep[] = [{ throw: 'boom' }];
+/** A run that stops at its step limit. */
+export const LIMIT: FakeStep[] = [{ say: 'Still going.' }, { result: { costUsd: 0.01, subtype: 'error_max_turns' } }];
 export const DAILY: Schedule = { kind: 'daily', time: '09:00' };
 
 const T = '2026-12-01T10:00:00.000Z';
@@ -81,13 +83,13 @@ export class Harness {
     const projects = new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home });
     this.sched = new TaskScheduler({
       store, runner, approvals: this.approvals, events: bus, team: this.team, projects, plan, now, signedIn: () => this.signedIn,
-      settings: () => ({ concurrency: this.concurrency, defaultBudgetUsd: 5, providerOrder: [] }),
+      settings: () => ({ concurrency: this.concurrency, providerOrder: [] }),
       beforeRequeue: (row) => this.jobs.beforeRequeue(row),
     });
     this.automations = new Automations({
-      store, scheduler: this.sched, projects, events: bus, defaultBudgetUsd: () => 5, now, pipelines: () => this.jobs,
+      store, scheduler: this.sched, projects, events: bus, now, pipelines: () => this.jobs,
     });
-    this.jobs = new Jobs({ store, scheduler: this.sched, team: this.team, projects, events: bus, roster, defaultBudgetUsd: () => 5, now });
+    this.jobs = new Jobs({ store, scheduler: this.sched, team: this.team, projects, events: bus, roster, now });
   }
 
   /** Quits the app, which interrupts whatever runs, and opens it again. */

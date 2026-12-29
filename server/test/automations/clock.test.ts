@@ -207,10 +207,11 @@ describe('after a restart', () => {
     const other = h.automations.create(h.body({ agent: 1 })).id;
     const { taskId } = h.automations.runNow(id);
     await restart();
-    h.store.tasks.update(taskId!, { costUsd: 5 }); // the whole budget
+    // Its agent left without the automation hearing of it, so the scheduler refuses the resume.
+    h.store.agents.update(h.agents[0]!, { firedAt: iso(29, 8) });
     h.now = local(29, 9);
     pass(2 * WAKE_PAUSE_MS);
-    expect(h.store.tasks.get(taskId!)).toMatchObject({ status: 'interrupted', costUsd: 5 });
+    expect(h.store.tasks.get(taskId!)).toMatchObject({ status: 'interrupted' });
     expect(runs(other)).toHaveLength(1);
   });
 });

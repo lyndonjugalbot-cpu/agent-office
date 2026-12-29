@@ -201,7 +201,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     beforeRequeue: (row) => jobs?.beforeRequeue(row),
   });
   automations = new Automations({
-    store, scheduler, projects, events, defaultBudgetUsd: () => settings.defaultBudgetUsd(),
+    store, scheduler, projects, events,
     pipelines: () => {
       if (!jobs) throw new Error('The jobs are not ready yet');
       return jobs;
