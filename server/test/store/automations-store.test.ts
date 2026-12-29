@@ -57,6 +57,14 @@ describe('automations', () => {
     expect(s.automations.steps(a.id)).toMatchObject([{ automationId: a.id, position: 0, agentId: 2, projectId: 1, instructions: 'new', budgetUsd: 2.5 }]);
     expect(s.automations.steps(b.id)).toMatchObject([{ instructions: 'b' }]);
   });
+  it("keeps each step's check, and a step saved without one is never checked", () => {
+    const a = s.automations.insert(automation());
+    s.automations.setSteps(a.id, [
+      { agentId: 1, projectId: 1, instructions: 'one', budgetUsd: 1, checkAfter: true },
+      { agentId: 2, projectId: 1, instructions: 'two', budgetUsd: 1 },
+    ]);
+    expect(s.automations.steps(a.id).map((x) => x.checkAfter)).toEqual([true, false]);
+  });
 });
 
 describe('automation runs', () => {

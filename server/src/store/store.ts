@@ -109,9 +109,12 @@ export function openStore(file: string): Store {
     ['name', 'enabled', 'scheduleJson', 'nextRunAt', 'offReason', 'createdAt', 'updatedAt', 'deletedAt'],
     (r) => onOff.fromDb(r) as unknown as AutomationRow, onOff.toDb,
   );
-  const stepT = table<AutomationStepRow>(db, 'automation_steps', 'Step', [
-    'automationId', 'position', 'agentId', 'projectId', 'instructions', 'budgetUsd',
-  ]);
+  const checked = booleans('checkAfter');
+  const stepT = table<AutomationStepRow>(
+    db, 'automation_steps', 'Step',
+    ['automationId', 'position', 'agentId', 'projectId', 'instructions', 'budgetUsd', 'checkAfter'],
+    (r) => checked.fromDb(r) as unknown as AutomationStepRow, checked.toDb,
+  );
   const runFlags = booleans('resumed', 'unattended', 'asksClosed');
   const runT = table<AutomationRunRow>(
     db, 'automation_runs', 'Run',
@@ -261,7 +264,8 @@ export function openStore(file: string): Store {
       setSteps: (id, steps) =>
         db.transaction(() => {
           db.prepare('DELETE FROM automation_steps WHERE automation_id = ?').run(id);
-          steps.forEach((step, position) => stepT.insert({ ...step, automationId: id, position }));
+          // A step saved before pipelines existed is never checked (CEO spec §8).
+          steps.forEach((step, position) => stepT.insert({ checkAfter: false, ...step, automationId: id, position }));
         })(),
     },
     automationRuns: {
@@ -291,7 +295,8 @@ export function openStore(file: string): Store {
             .prepare(
               `SELECT id FROM automation_runs r WHERE automation_id = ?
                  AND id NOT IN (SELECT id FROM automation_runs WHERE automation_id = ? ORDER BY id DESC LIMIT ?)
-                 AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.automation_run_id = r.id AND t.status NOT IN (${ended}))`,
+                 AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.automation_run_id = r.id AND t.status NOT IN (${ended}))
+                 AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.automation_run_id = r.id AND j.phase = 'approved')`,
             )
             .all(automationId, automationId, keep, ...REPLYABLE_STATUSES) as { id: number }[];
           for (const { id } of old) {
@@ -299,6 +304,8 @@ export function openStore(file: string): Store {
             db.prepare(`DELETE FROM approvals WHERE task_id ${itsTasks}`).run(id);
             db.prepare(`DELETE FROM task_events WHERE task_id ${itsTasks}`).run(id);
             db.prepare('DELETE FROM tasks WHERE automation_run_id = ?').run(id);
+            // A scheduled pipeline's job (CEO spec §8), after its tasks, which point at it.
+            db.prepare('DELETE FROM jobs WHERE automation_run_id = ?').run(id);
             db.prepare('DELETE FROM automation_runs WHERE id = ?').run(id);
           }
           return old.length;

@@ -102,7 +102,7 @@ export interface Store {
     /** Those not deleted, oldest first. */
     list(): AutomationRow[];
     steps(id: number): AutomationStepRow[];
-    setSteps(id: number, steps: AutomationStep[]): void;
+    setSteps(id: number, steps: Array<Omit<AutomationStep, 'checkAfter'> & { checkAfter?: boolean }>): void;
   };
   automationRuns: {
     insert(r: Omit<AutomationRunRow, 'id'>): AutomationRunRow;
