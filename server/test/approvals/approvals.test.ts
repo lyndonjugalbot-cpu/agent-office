@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ServerEvent } from '@agent-office/shared';
-import { Approvals } from '../../src/approvals/approvals.js';
+import { AWAY_MESSAGE, type ServerEvent } from '@agent-office/shared';
+import { APPROVAL_WAIT_MS, Approvals } from '../../src/approvals/approvals.js';
 import { AbortError, ConflictError, NotFoundError } from '../../src/errors.js';
 import { EventBus } from '../../src/events/bus.js';
 import type { Classification, ToolCall } from '../../src/gate/types.js';
@@ -214,5 +214,98 @@ describe('M11: approval task events (spec §7)', () => {
     const evs = approvalEvents();
     expect(JSON.stringify(evs)).not.toContain('sk-ant-api03-secret');
     expect(evs.map((e) => e.summary)).toEqual(['Asked to run a command: `curl -H "x-api-key: [redacted]" x`', 'Denied: do not send [redacted]']);
+  });
+});
+
+describe('an unattended run', () => {
+  let run: { asksClosed: boolean; closeAsks(): void };
+  const approvalSummaries = (taskId: number) => store.events.list(taskId).filter((e) => e.kind === 'approval').map((e) => e.summary);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    run = { asksClosed: false, closeAsks: () => { run.asksClosed = true; } };
+    const bus = new EventBus();
+    bus.subscribe((e) => events.push(e));
+    approvals = new Approvals({
+      store, events: bus, now: () => new Date(T), onPendingChanged: (t, n) => pendingCalls.push([t, n]),
+      unattended: (id) => (id === 1 ? run : null),
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('waits 15 minutes', () => expect(APPROVAL_WAIT_MS).toBe(900_000));
+
+  it('is declined after 15 minutes', async () => {
+    const p = approvals.request(1, call, ask, sig);
+    vi.advanceTimersByTime(APPROVAL_WAIT_MS - 1);
+    expect(approvals.pending()).toHaveLength(1);
+    expect(run.asksClosed).toBe(false);
+    vi.advanceTimersByTime(1);
+    await expect(p).resolves.toEqual({ approved: false, note: AWAY_MESSAGE });
+    expect(run.asksClosed).toBe(true);
+    expect(approvals.pending()).toHaveLength(0);
+    expect(pendingCalls.at(-1)).toEqual([1, 0]);
+    expect(events.at(-1)).toMatchObject({ type: 'approval.resolved', approval: { status: 'denied', note: AWAY_MESSAGE } });
+  });
+
+  it('then declines at once, without ever being pending', async () => {
+    run.asksClosed = true;
+    await expect(approvals.request(1, call, ask, sig)).resolves.toEqual({ approved: false, note: AWAY_MESSAGE });
+    expect(events.some((e) => e.type === 'approval.created')).toBe(false);
+    expect(store.approvals.list({ taskId: 1 })).toMatchObject([{ status: 'denied', note: AWAY_MESSAGE, resolvedAt: T }]);
+    expect(approvalSummaries(1)).toEqual(['Declined while you were away: Install x']);
+    expect(pendingCalls).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a stopped run is cancelled, not declined, once its asks are closed', async () => {
+    run.asksClosed = true;
+    ac.abort();
+    await expect(approvals.request(1, call, ask, sig)).rejects.toThrow(AbortError);
+  });
+
+  it('an answer in time stands, and the timer is gone', async () => {
+    const p = approvals.request(1, call, ask, sig);
+    vi.advanceTimersByTime(14 * 60_000);
+    approvals.resolve(approvals.pending()[0]!.id, 'approve');
+    await expect(p).resolves.toEqual({ approved: true, note: null });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(run.asksClosed).toBe(false);
+  });
+
+  it.each<[string, () => void]>([
+    ['abort', () => ac.abort()],
+    ['cancelForTask', () => approvals.cancelForTask(1)],
+    ['cancelAllPending', () => approvals.cancelAllPending()],
+  ])('%s clears the timer', async (_name, cancel) => {
+    const p = approvals.request(1, call, ask, sig);
+    expect(vi.getTimerCount()).toBe(1);
+    cancel();
+    await expect(p).rejects.toThrow(AbortError);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(run.asksClosed).toBe(false);
+  });
+
+  it('a store error in the timeout is logged, not thrown, and the step is still declined', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const p = approvals.request(1, call, ask, sig);
+    vi.spyOn(store.approvals, 'resolve').mockImplementation(() => { throw new Error('db'); });
+    expect(() => vi.advanceTimersByTime(APPROVAL_WAIT_MS)).not.toThrow();
+    await expect(p).resolves.toEqual({ approved: false, note: AWAY_MESSAGE });
+    expect(logged).toHaveBeenCalled();
+  });
+
+  it('two steps waiting together are both declined', async () => {
+    const both = [approvals.request(1, call, ask, sig), approvals.request(1, call, ask, sig)];
+    vi.advanceTimersByTime(APPROVAL_WAIT_MS);
+    await expect(Promise.all(both)).resolves.toEqual([{ approved: false, note: AWAY_MESSAGE }, { approved: false, note: AWAY_MESSAGE }]);
+  });
+
+  it('an ordinary task waits without a limit', async () => {
+    const p = approvals.request(2, call, ask, sig);
+    vi.advanceTimersByTime(24 * 3_600_000);
+    expect(approvals.pending()).toHaveLength(1);
+    approvals.resolve(approvals.pending()[0]!.id, 'approve');
+    await expect(p).resolves.toEqual({ approved: true, note: null });
   });
 });
