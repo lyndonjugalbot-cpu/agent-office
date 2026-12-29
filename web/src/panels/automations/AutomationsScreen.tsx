@@ -3,14 +3,15 @@ import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useOffice } from '../../state/store';
 import { officeSync } from '../../state/sync';
+import { useNow } from '../../state/useNow';
 import { AutomationForm } from './AutomationForm';
 import { RunHistory } from './RunHistory';
-import { dailyReportDraft, draftOf, emptyDraft, runLine, whenText, type AutomationDraft } from './view';
+import { dailyReportDraft, draftOf, emptyDraft, nextRunText, runLine, whenText, type AutomationDraft } from './view';
 
 const btn = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs hover:border-accent disabled:opacity-50';
 const danger = 'rounded-full border border-danger bg-surface text-danger outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs disabled:opacity-50';
 
-function AutomationRow({ automation: a, onOpen }: { automation: Automation; onOpen: () => void }) {
+function AutomationRow({ automation: a, now, onOpen }: { automation: Automation; now: Date; onOpen: () => void }) {
   const team = useOffice((s) => s.snapshot!.team);
   const projects = useOffice((s) => s.snapshot!.projects);
   const [editing, setEditing] = useState(false);
@@ -48,10 +49,10 @@ function AutomationRow({ automation: a, onOpen }: { automation: Automation; onOp
       <p className="text-xs text-muted">{agent?.nickname ?? 'An agent who left'} · {project?.name ?? 'A removed project'}</p>
       <p className="text-xs text-ink">
         {scheduleText(a.schedule)}
-        <span className="text-muted">{a.nextRunAt ? ` · Next run: ${whenText(new Date(a.nextRunAt), new Date())}` : ' · Off'}</span>
+        <span className="text-muted"> · {nextRunText(a.nextRunAt, now)}</span>
       </p>
       {a.lastRun && (
-        <p data-testid={`automation-last-${a.id}`} className="text-xs text-muted">Last run: {runLine(a.lastRun).status} · {whenText(new Date(a.lastRun.createdAt), new Date())}</p>
+        <p data-testid={`automation-last-${a.id}`} className="text-xs text-muted">Last run: {runLine(a.lastRun).status} · {whenText(new Date(a.lastRun.createdAt), now)}</p>
       )}
       {a.problem && <p data-testid={`automation-problem-${a.id}`} className="text-xs text-danger">{a.problem}</p>}
       <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -76,10 +77,12 @@ function AutomationRow({ automation: a, onOpen }: { automation: Automation; onOp
 
 export function AutomationsScreen() {
   const automations = useOffice((s) => s.snapshot!.automations);
+  const schedulesRun = useOffice((s) => s.snapshot!.schedulesRun);
   const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const setScreen = useOffice((s) => s.setScreen);
   const [adding, setAdding] = useState<AutomationDraft | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
+  const now = useNow();
   // Whether a project's folder is there changes outside the app, with no event: load it fresh for the form.
   useEffect(() => officeSync.refetch(), []);
 
@@ -104,7 +107,8 @@ export function AutomationsScreen() {
         ) : (
           <>
             {empty && !adding && <p className="text-muted">An automation gives an agent the same task on a schedule, so the work gets done without you starting it.</p>}
-            <ul className="space-y-2">{automations.map((a) => <AutomationRow key={a.id} automation={a} onOpen={() => setOpenId(a.id)} />)}</ul>
+            {!schedulesRun && <p data-testid="automations-by-hand" className="text-xs text-warn">Schedules run only in the desktop app. Run now works here.</p>}
+            <ul className="space-y-2">{automations.map((a) => <AutomationRow key={a.id} automation={a} now={now} onOpen={() => setOpenId(a.id)} />)}</ul>
             {adding ? (
               <AutomationForm start={adding} onDone={() => setAdding(null)} />
             ) : (

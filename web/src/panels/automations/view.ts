@@ -82,6 +82,15 @@ export function whenText(at: Date, now: Date, locale?: string): string {
   return `${day} at ${time}`;
 }
 
+/** When an automation runs next. A time already past is never promised: nothing started it, so it is still due. */
+export function nextRunText(nextRunAt: string | null, now: Date, locale?: string): string {
+  if (nextRunAt === null) return 'Off';
+  const at = new Date(nextRunAt);
+  const text = whenText(at, now, locale);
+  if (at > now) return `Next run: ${text}`;
+  return `Due since ${text.replace(/^(Today|Yesterday)/, (day) => day.toLowerCase())}`;
+}
+
 export const hasProblem = (list: Automation[]): boolean => list.some((a) => a.problem !== null);
 
 const LATE_MS = 5 * 60_000;
@@ -108,8 +117,8 @@ export function runLine(r: AutomationRun): { status: string; late: boolean; note
   };
 }
 
-/** A fresh first page over the runs already loaded: it decides everything it covers, and older pages stay. */
-export function mergeRuns(page: AutomationRun[], loaded: AutomationRun[]): AutomationRun[] {
+/** A page of runs older than `beforeId` over the runs already loaded: it decides everything it covers, and the rest stay. */
+export function mergeRuns(page: AutomationRun[], loaded: AutomationRun[], beforeId = Infinity): AutomationRun[] {
   const oldest = page.at(-1);
-  return oldest ? [...page, ...loaded.filter((r) => r.id < oldest.id)] : [];
+  return [...loaded.filter((r) => r.id >= beforeId), ...page, ...(oldest ? loaded.filter((r) => r.id < oldest.id) : [])];
 }

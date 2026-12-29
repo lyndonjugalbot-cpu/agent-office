@@ -151,3 +151,47 @@ test('every top bar button fits the smallest window', async ({ page }) => {
   await page.getByRole('button', { name: 'Settings' }).click();
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
 });
+
+test('an older run shows how it ended after the owner replies to it', async ({ page }) => {
+  const ids = await openAutomations(page);
+  const id = await create(page, 'Shaky check', 'Check the project E2E-FAIL', ids);
+  await page.getByTestId(`automation-run-${id}`).click();
+  await expect(page.getByTestId(`automation-problem-${id}`)).toBeVisible();
+  await page.getByTestId(`automation-edit-${id}`).click();
+  await page.getByTestId('automation-instructions').fill('Check the project [e2e:quick]');
+  await page.getByTestId('automation-save').click();
+  await page.getByTestId(`automation-run-${id}`).click();
+  await expect(page.getByTestId(`automation-last-${id}`)).toContainText('Done');
+
+  await page.getByTestId(`automation-open-${id}`).click();
+  const older = page.locator('[data-testid^="run-row-"]').nth(1);
+  await expect(older).toContainText('Failed');
+  await older.click();
+  const details = page.getByTestId('run-details');
+  await details.getByTestId('reply-text').fill('Try again [e2e:quick]');
+  await details.getByTestId('reply-submit').click();
+  await expect(details.getByTestId('task-status')).toHaveText('Done');
+  await page.getByRole('button', { name: 'All runs' }).click();
+  await expect(older).toContainText('Done');
+});
+
+test('the days in the list move on overnight while the screen stays open', async ({ page }) => {
+  const ids = await openAutomations(page);
+  const id = await create(page, 'Morning check', 'Check the project', ids);
+  // No clock starts automations here, and the screen says so instead of only promising a time.
+  await expect(page.getByTestId('automations-by-hand')).toHaveText('Schedules run only in the desktop app. Run now works here.');
+  const state = (await (await page.request.get('/api/state')).json()) as StateSnapshot;
+  const next = new Date(state.automations.find((a) => a.id === Number(id))!.nextRunAt!).getTime();
+  const row = page.getByTestId(`automation-row-${id}`);
+  const at = async (time: number): Promise<void> => {
+    await page.clock.setFixedTime(time);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // as when the window is opened again
+  };
+  const hour = 3_600_000;
+  await at(next - 25 * hour);
+  await expect(row).toContainText('Next run: Tomorrow at 9:00 AM');
+  await at(next - hour);
+  await expect(row).toContainText('Next run: Today at 9:00 AM');
+  await at(next + 24 * hour);
+  await expect(row).toContainText('Due since yesterday at 9:00 AM');
+});

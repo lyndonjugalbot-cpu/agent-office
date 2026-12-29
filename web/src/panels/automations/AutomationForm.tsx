@@ -4,6 +4,7 @@ import {
 import { useState, type FormEvent } from 'react';
 import { api } from '../../api';
 import { useOffice } from '../../state/store';
+import { useNow } from '../../state/useNow';
 import { BUDGET_HINT, parseBudget } from '../budget';
 import { draftBody, draftOf, editBody, whenText, planNote, withKind, type AutomationDraft } from './view';
 
@@ -42,7 +43,7 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
   const complete = draftBody(ready) !== null;
   const { schedule } = draft;
   const note = planNote(schedule);
-  const now = new Date();
+  const now = useNow();
   const next = Schedule.safeParse(schedule).success ? whenText(nextRun(schedule, now), now) : null;
 
   const save = async (e: FormEvent): Promise<void> => {

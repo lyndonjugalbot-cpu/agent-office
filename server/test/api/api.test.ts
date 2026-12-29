@@ -218,7 +218,7 @@ describe('REST', () => {
   it('state has the snapshot shape', async () => {
     const body = (await get('/api/state')).json();
     expect(Object.keys(body).sort())
-      .toEqual(['approvals', 'automations', 'departments', 'divisions', 'planUsage', 'projects', 'roster', 'settings', 'tasks', 'team', 'todaySpendUsd']);
+      .toEqual(['approvals', 'automations', 'departments', 'divisions', 'planUsage', 'projects', 'roster', 'schedulesRun', 'settings', 'tasks', 'team', 'todaySpendUsd']);
     expect(StateSnapshot.safeParse(body).success).toBe(true);
     expect(body.roster.available).toBe(true);
   });

@@ -1,7 +1,7 @@
 import type { Automation, AutomationRun } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import {
-  dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, planNote, runLine, whenText, withKind, type AutomationDraft,
+  dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, nextRunText, planNote, runLine, whenText, withKind, type AutomationDraft,
 } from '../src/panels/automations/view';
 
 const automation = (over: Partial<Automation> = {}): Automation => ({
@@ -81,6 +81,15 @@ describe('schedules', () => {
   });
 });
 
+it('says when an automation runs next, and never promises a time that has passed', () => {
+  const now = new Date(2026, 11, 29, 8, 0);
+  const text = (d: Date | null): string => nextRunText(d && d.toISOString(), now, 'en-US').replace(/\s/g, ' ');
+  expect(text(new Date(2026, 11, 29, 9, 0))).toBe('Next run: Today at 9:00 AM');
+  expect(text(new Date(2026, 11, 28, 9, 0))).toBe('Due since yesterday at 9:00 AM');
+  expect(text(new Date(2026, 11, 26, 9, 0))).toBe('Due since Sat, Dec 26 at 9:00 AM');
+  expect(text(null)).toBe('Off');
+});
+
 it('hasProblem is true when any automation needs attention', () => {
   expect(hasProblem([])).toBe(false);
   expect(hasProblem([automation(), automation({ problem: 'The last run failed.' })])).toBe(true);
@@ -120,4 +129,7 @@ it('mergeRuns puts the newest page over the loaded ones and keeps the older page
   const page = [run({ id: 6, status: 'working' }), run({ id: 5 }), run({ id: 3 })];
   expect(mergeRuns(page, loaded).map((r) => [r.id, r.status])).toEqual([[6, 'working'], [5, 'done'], [3, 'done'], [2, 'done']]);
   expect(mergeRuns([], loaded)).toEqual([]);
+  // An older page (asked for with beforeId 5) decides only what is below 5.
+  expect(mergeRuns([run({ id: 3, status: 'failed' }), run({ id: 1 })], loaded, 5).map((r) => [r.id, r.status])).toEqual([[5, 'working'], [3, 'failed'], [1, 'done']]);
+  expect(mergeRuns([], loaded, 3).map((r) => r.id)).toEqual([5, 4, 3]);
 });

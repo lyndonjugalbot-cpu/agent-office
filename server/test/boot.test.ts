@@ -1,3 +1,4 @@
+import type { StateSnapshot } from '@agent-office/shared';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,11 +78,14 @@ describe('startOfficeServer', () => {
       store.automations.update(id, { nextRunAt: T });
       return { srv, runs: () => srv.deps.automations.runs(id) };
     };
+    /** What the page is told, so it can say when nothing will start by itself. */
+    const schedulesRun = async (url: string) => ((await (await fetch(`${url}/api/state`)).json()) as StateSnapshot).schedulesRun;
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
     it('starts overdue work when it is on, and close() ends it', async () => {
       const { srv, runs } = await withOverdue({ automationClock: { tickMs: 10, pauseMs: 20 } });
       await vi.waitFor(() => expect(runs()).toMatchObject([{ dueAt: T, trigger: 'schedule' }]));
+      expect(await schedulesRun(srv.url)).toBe(true);
       await srv.close();
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {}); // a check on the closed database would log one
       await wait(50);
@@ -93,6 +97,7 @@ describe('startOfficeServer', () => {
       const { srv, runs } = await withOverdue({});
       await wait(100);
       expect(runs()).toEqual([]);
+      expect(await schedulesRun(srv.url)).toBe(false);
       await srv.close();
     });
   });
