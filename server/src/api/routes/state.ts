@@ -12,7 +12,7 @@ export function stateRoutes(app: FastifyInstance, d: AppDeps): void {
     tasks: d.scheduler.snapshotTasks(),
     approvals: d.approvals.pending(),
     automations: d.automations.list(),
-    jobs: [],
+    jobs: d.jobs.snapshot(),
     schedulesRun: d.schedulesRun,
     settings: d.settings.view(),
     todaySpendUsd: d.scheduler.todaySpendUsd(),
