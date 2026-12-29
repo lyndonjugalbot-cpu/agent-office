@@ -84,15 +84,14 @@ The CEO works on the top floor of the building. Give it a job, such as "build a 
 team does what.
 
 - **Click the CEO**, or **CEO** in the top bar, pick a project and describe the job. The CEO reads the project and your
-  team, then shows you a plan: which agents, in what order, with what instructions and budgets. It may ask you a
-  question first.
+  team, then shows you a plan: which agents, in what order, with what instructions. It may ask you a question first.
 - **Nothing starts until you approve the plan.** You can change any step before you approve it, or ask the CEO for changes.
 - **The steps run one after another** in the project. Each agent gets the job, its own instructions and the earlier
   agents' final messages, and sees the files they changed.
 - **A job pauses** after a step marked **Check with me**, and when a step fails, an agent says it can't go on, or an
   agent has left the team. You can then retry the step, change the next steps, carry on or end the job.
 - **The CEO only reads and plans.** It can't change files, run commands, start agents or approve risky steps, and it
-  can't be fired. Each round of planning costs up to $1.
+  can't be fired. Planning uses a little of your plan, as any agent's work does.
 - **One job runs in a project at a time.** Others wait their turn.
 
 An automation can have up to six steps in one project too. They run the same way, on its schedule.
@@ -111,7 +110,7 @@ report** is a good first one.
 - **Risky steps still ask you.** If you don't answer within 15 minutes, the step is declined, and so is any later one in
   that run. The agent carries on without them.
 - **A run that a restart or sleep interrupts** resumes by itself once.
-- **Every run counts against your plan's limits.** Each one has its own budget (a step limit for ChatGPT agents).
+- **Every run counts against your plan's limits.** Each run stops after 60 steps, and Continue picks it up from there.
 
 Schedules run only in the desktop app. `pnpm start` and `pnpm dev` leave them off, so development doesn't use your plan;
 start the server with `AGENT_OFFICE_AUTOMATIONS=1` to turn them on. **Run now** works everywhere.
@@ -121,7 +120,7 @@ start the server with `AGENT_OFFICE_AUTOMATIONS=1` to turn them on. **Run now** 
 1. **Engine + basic office** (built): hire agents, create projects, give one agent a task, watch it live in an isometric 3D office, approve risky steps in the browser.
 2. **Automations and collaboration**: automations on a schedule (built), the CEO and jobs that hand work between departments (built), then starting from events such as a new file or GitHub issue.
 3. **Phone**: private access over Tailscale, passcode, installable app, push notifications for approvals.
-4. **Polish**: art, animation, cost tracking, saved pipeline templates.
+4. **Polish**: art, animation, usage per task, saved pipeline templates.
 
 ## Credits
 
