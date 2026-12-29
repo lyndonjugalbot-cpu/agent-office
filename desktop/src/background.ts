@@ -1,5 +1,5 @@
 /** What the app does while its window is closed (automations spec §8). Pure rules: `main.ts` asks, Electron acts. */
-import type { Automation, BackgroundPatch, Task } from '@agent-office/shared';
+import type { Automation, BackgroundPatch, Job, JobStatus, Task } from '@agent-office/shared';
 
 /** Windows starts the app with this at login. */
 export const BACKGROUND_ARG = '--background';
@@ -27,20 +27,26 @@ export function startsHidden(o: { platform: NodeJS.Platform; argv: string[]; was
   return o.platform === 'darwin' ? o.wasOpenedAtLogin : o.argv.includes(BACKGROUND_ARG);
 }
 
+/** A job waits for the owner: a question, a plan, an unreadable plan, a hold or a stopped step (CEO spec §9.5). */
+const OWNER_JOB: ReadonlySet<JobStatus> = new Set(['question', 'proposed', 'plan_failed', 'held', 'stopped']);
+
 /** Something waits for the owner: the tray icon shows a dot. */
-export function needsAttention(o: { pendingApprovals: number; automations: Pick<Automation, 'problem'>[] }): boolean {
-  return o.pendingApprovals > 0 || o.automations.some((a) => a.problem !== null);
+export function needsAttention(o: { pendingApprovals: number; automations: Pick<Automation, 'problem'>[]; jobs: Pick<Job, 'status'>[] }): boolean {
+  return o.pendingApprovals > 0 || o.automations.some((a) => a.problem !== null) || o.jobs.some((j) => OWNER_JOB.has(j.status));
 }
 
 /**
- * Whether an automation's run needs the computer awake: while it works, and while it waits for an answer that times
- * out by itself. A run that could wait for hours (queued, for the plan, or for an owner who took it over) never does.
+ * Whether the computer must stay awake: while an automation's run works, and while it waits for an answer that times
+ * out by itself; and while a CEO job's task works (CEO spec §6.6). A task that could wait for hours (queued, for the
+ * plan, for an owner who took it over, or for the owner's check) never keeps it awake.
  */
 export function shouldStayAwake(
-  tasks: Pick<Task, 'id' | 'status' | 'automationRunId'>[],
+  tasks: Pick<Task, 'id' | 'status' | 'automationRunId' | 'jobId'>[],
   isUnattended: (taskId: number) => boolean,
 ): boolean {
-  return tasks.some((t) => t.automationRunId != null && (t.status === 'working' || (t.status === 'waiting_for_you' && isUnattended(t.id))));
+  return tasks.some((t) =>
+    (t.automationRunId != null && (t.status === 'working' || (t.status === 'waiting_for_you' && isUnattended(t.id))))
+    || (t.jobId != null && t.status === 'working'));
 }
 
 /** What to ask the system for. Windows compares the arguments too, so reading it back needs the same ones. */
