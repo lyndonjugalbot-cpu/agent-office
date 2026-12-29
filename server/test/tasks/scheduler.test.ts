@@ -13,7 +13,7 @@ import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
 import { Projects } from '../../src/projects/projects.js';
 import { FakeEngine, type FakeStep } from '../../src/runner/fake-engine.js';
 import { SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
-import { buildFirstPrompt } from '../../src/runner/persona.js';
+import { AUTOMATED_RUN_NOTE, buildFirstPrompt } from '../../src/runner/persona.js';
 import { Runner, type RunOutcome } from '../../src/runner/runner.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store, TaskRow } from '../../src/store/types.js';
@@ -74,6 +74,14 @@ const row = (o: Partial<TaskRow> = {}): TaskRow =>
     error: null, createdAt: T, startedAt: T, finishedAt: T, nextPrompt: null, ...o,
   });
 const status = (id: number): TaskStatus => sched.view(id).status;
+const newAutomation = (deletedAt: string | null = null): number =>
+  store.automations.insert({
+    name: 'Daily', enabled: true, scheduleJson: '{"kind":"daily","time":"09:00"}', nextRunAt: T, offReason: null, createdAt: T, updatedAt: T, deletedAt,
+  }).id;
+const newRun = (automationId: number): number =>
+  store.automationRuns.insert({
+    automationId, trigger: 'schedule', dueAt: T, createdAt: T, skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false,
+  }).id;
 
 /** Waits (macrotask turns, no fixed sleep) until no task is running. */
 async function settle(): Promise<void> {
@@ -382,6 +390,52 @@ describe('TaskScheduler', () => {
     expect(snap[0]!.id).toBe(live.id);
     expect(snap.map((t) => t.id)).toEqual([live.id, ...old.slice(5).map((t) => t.id).reverse()]);
     expect(new Set(snap.map((t) => t.id)).size).toBe(51);
+  });
+
+  describe('automation run tasks', () => {
+    it('adds the note to the prompt but not to the instructions', () => {
+      const runId = newRun(newAutomation());
+      const t = sched.create(body(), { automationRunId: runId });
+      expect(engine.calls[0]!.prompt).toBe(buildFirstPrompt('the brief', `do it\n\n${AUTOMATED_RUN_NOTE}`));
+      expect(sched.view(t.id)).toMatchObject({ instructions: 'do it', automationRunId: runId });
+    });
+
+    it('does not add it to an ordinary task', () => {
+      const t = sched.create(body());
+      expect(engine.calls[0]!.prompt).not.toContain(AUTOMATED_RUN_NOTE);
+      expect(sched.view(t.id).automationRunId).toBeNull();
+    });
+
+    it('keeps the note when the run starts over without a session', () => {
+      const t = row({ status: 'interrupted', sessionId: null, automationRunId: newRun(newAutomation()) });
+      sched.resume(t.id);
+      expect(engine.calls[0]!.prompt).toBe(buildFirstPrompt('the brief', `do it\n\n${AUTOMATED_RUN_NOTE}`));
+    });
+
+    it('lists only the owner\'s own tasks, or only run tasks', () => {
+      const mine = row();
+      const auto = row({ automationRunId: newRun(newAutomation()) });
+      expect(sched.list({ agentId: agents[0]!, automated: false }).map((t) => t.id)).toEqual([mine.id]);
+      expect(sched.list({ automated: true }).map((t) => t.id)).toEqual([auto.id]);
+      expect(sched.list()).toHaveLength(2);
+    });
+
+    it('60 ended runs do not push the owner\'s tasks out of the snapshot, and only the newest run is in it', () => {
+      const ownerIds = Array.from({ length: 50 }, () => row().id);
+      const daily = newAutomation();
+      const runTaskIds = Array.from({ length: 60 }, () => row({ automationRunId: newRun(daily) }).id);
+      const ids = sched.snapshotTasks().map((t) => t.id);
+      expect(ownerIds.every((id) => ids.includes(id))).toBe(true);
+      expect(ids.filter((id) => runTaskIds.includes(id))).toEqual([runTaskIds.at(-1)]);
+    });
+
+    it('the snapshot has every unfinished run once, and nothing ended from a deleted automation', () => {
+      concurrency = 0;
+      const daily = newAutomation();
+      row({ automationRunId: newRun(newAutomation(T)) });
+      const live = row({ status: 'queued', nextPrompt: 'x', automationRunId: newRun(daily) });
+      expect(sched.snapshotTasks().map((t) => t.id)).toEqual([live.id]);
+    });
   });
 
   it('todaySpendUsd sums finished costs since local midnight', () => {
@@ -1185,6 +1239,13 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       sched.resume(t.id);
       await until(() => status(t.id) === 'done');
       expect(claudeEngine.calls[0]!.prompt).toBe(handoff);
+    });
+
+    it('keeps the note when an automation\'s run falls back', async () => {
+      wireBoth([LIMIT_THEN()], [COST(0)]);
+      const a = sched.create(body(0), { automationRunId: newRun(newAutomation()) });
+      await until(() => status(a.id) === 'done');
+      expect(gptEngine.calls[0]!.prompt).toContain(AUTOMATED_RUN_NOTE);
     });
 
     it('keeps the queued fallback handoff and owner reply across another stop', async () => {

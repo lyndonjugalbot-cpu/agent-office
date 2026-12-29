@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AgentPanel } from './panels/AgentPanel';
 import { ApprovalsList } from './panels/ApprovalsList';
+import { AutomationsScreen } from './panels/automations/AutomationsScreen';
 import { DepartmentsScreen } from './panels/DepartmentsScreen';
 import { OnboardingGate } from './panels/OnboardingGate';
 import { onboardingState } from './panels/providers';
@@ -73,6 +74,8 @@ export function App() {
                     <ProjectsScreen />
                   ) : screen === 'settings' ? (
                     <SettingsPanel />
+                  ) : screen === 'automations' ? (
+                    <AutomationsScreen />
                   ) : (
                     <ApprovalsList />
                   )}

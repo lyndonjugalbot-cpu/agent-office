@@ -7,6 +7,7 @@ import type { AppDeps } from '../app.js';
 import { AppError } from '../errors.js';
 import { registerGuards } from './guards.js';
 import { approvalRoutes } from './routes/approvals.js';
+import { automationRoutes } from './routes/automations.js';
 import { claudeRoutes } from './routes/claude.js';
 import { departmentRoutes } from './routes/departments.js';
 import { providerRoutes } from './routes/providers.js';
@@ -31,9 +32,9 @@ export const SECURITY_HEADERS = {
 /**
  * The local REST + WebSocket API (spec §9). `port` is the port clients reach the server on and the one the host and
  * origin guards allow; 0 means "whichever port it ends up listening on" (tests). `webDist`, when it exists, is served
- * with an SPA fallback (production).
+ * with an SPA fallback (production). `accessKey`, when given, is required on every API request (see registerGuards).
  */
-export async function buildServer(deps: AppDeps, o: { port: number; dev: boolean; webDist?: string }): Promise<FastifyInstance> {
+export async function buildServer(deps: AppDeps, o: { port: number; dev: boolean; webDist?: string; accessKey?: string }): Promise<FastifyInstance> {
   // No request logging: request bodies (settings, task instructions) must never reach a log.
   const app = Fastify({ logger: false });
 
@@ -48,7 +49,7 @@ export async function buildServer(deps: AppDeps, o: { port: number; dev: boolean
   });
 
   const port = (): number => o.port || ((app.server.address() as AddressInfo | null)?.port ?? 0);
-  registerGuards(app, { port, dev: o.dev });
+  registerGuards(app, { port, dev: o.dev, ...(o.accessKey !== undefined ? { accessKey: o.accessKey } : {}) });
 
   // JSON with prototype-poisoning protection; an empty body (e.g. POST /api/tasks/:id/stop) parses as undefined.
   const json = app.getDefaultJsonParser('error', 'error');
@@ -70,7 +71,7 @@ export async function buildServer(deps: AppDeps, o: { port: number; dev: boolean
 
   registerWs(app, deps.events);
 
-  for (const routes of [stateRoutes, rosterRoutes, teamRoutes, departmentRoutes, projectRoutes, fsRoutes, taskRoutes, approvalRoutes, settingsRoutes, claudeRoutes, providerRoutes]) {
+  for (const routes of [stateRoutes, rosterRoutes, teamRoutes, departmentRoutes, projectRoutes, fsRoutes, taskRoutes, automationRoutes, approvalRoutes, settingsRoutes, claudeRoutes, providerRoutes]) {
     routes(app, deps);
   }
 

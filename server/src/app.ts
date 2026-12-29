@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PROVIDER_LABELS, type Provider, type RosterStatus } from '@agent-office/shared';
 import { Approvals } from './approvals/approvals.js';
+import { Automations } from './automations/automations.js';
 import { appPaths, blockedRoots, ensureAppDirs, type AppPaths } from './config/paths.js';
 import { ClaudeAuth, binaryProbe, fakeProbe, FAKE_AUTH_FILE, type AuthProbe } from './claude/auth-status.js';
 import { resolveClaudeBinary } from './claude/binary.js';
@@ -42,6 +43,9 @@ export interface AppDeps {
   approvals: Approvals;
   runner: Runner;
   scheduler: TaskScheduler;
+  automations: Automations;
+  /** Whether a clock starts automations on time. */
+  schedulesRun: boolean;
   settings: SettingsService;
   plan: PlanUsageStore;
   claude: ClaudeAuth;
@@ -83,7 +87,7 @@ function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: stri
  * `home` is the app-data base (its `.agent-office` folder; AGENT_OFFICE_HOME, else the home folder).
  * `realHome` is the owner's real home, used by the gate, Projects and the folder browser (R31).
  */
-export function createApp(o: { home?: string; realHome?: string; bundledRosterDir?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth } = {}): AppDeps {
+export function createApp(o: { home?: string; realHome?: string; bundledRosterDir?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth; schedulesRun?: boolean } = {}): AppDeps {
   const paths = appPaths(o.home);
   const realHome = o.realHome ?? homedir();
   ensureAppDirs(paths); // before openStore: the store's folder must exist, owner-only
@@ -101,16 +105,18 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
   const team = new Team({ store, roster, events });
   const projects = new Projects({ store, events, git: execGit, blockedRoots: blockedRoots(paths, realHome), home: realHome });
 
-  // Approvals, the runner and settings call back into the scheduler, which needs them first: bind late.
+  // Approvals, the runner and settings call back into the scheduler, and approvals into automations, which need them first: bind late.
   let scheduler: TaskScheduler | undefined;
   const sched = (): TaskScheduler => {
     if (!scheduler) throw new Error('The task scheduler is not ready yet.');
     return scheduler;
   };
+  let automations: Automations | undefined;
   const approvals = new Approvals({
     store,
     events,
     onPendingChanged: (taskId, n) => sched().onPendingChanged(taskId, n),
+    unattended: (taskId) => automations?.unattended(taskId) ?? null,
   });
   // The settings view reads the sign-in status; the status's onChange announces it and starts the queue.
   let settingsRef: SettingsService | undefined;
@@ -189,8 +195,9 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     signedIn: (p) => (p === 'claude' ? signInHold.open() : providerStatuses.signedIn(p)),
     onSignInFailed: (message) => signInHold.failed(message),
   });
+  automations = new Automations({ store, scheduler, projects, events, defaultBudgetUsd: () => settings.defaultBudgetUsd() });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, settings, plan, claude, providerStatuses, providerAuth, signInHold };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, schedulesRun: o.schedulesRun ?? false, settings, plan, claude, providerStatuses, providerAuth, signInHold };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */

@@ -1,4 +1,4 @@
-import type { Approval, StateSnapshot, Task, TaskEvent } from '@agent-office/shared';
+import type { Approval, Automation, StateSnapshot, Task, TaskEvent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import { initialState, reduce, type OfficeState } from '../src/state/reduce';
 
@@ -15,7 +15,7 @@ const ev = (taskId: number, seq: number): { type: 'task.event'; event: TaskEvent
   event: { id: seq, taskId, seq, at: '2026-01-01T00:00:00Z', kind: 'said', summary: `e${seq}`, detail: null },
 });
 const snapshot: StateSnapshot = {
-  team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [],
+  team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [], automations: [], schedulesRun: true,
   settings: { defaultBudgetUsd: 5, concurrency: 3, claude: { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: null, held: null }, providers: [], providerOrder: ['claude', 'chatgpt', 'gemini'] }, todaySpendUsd: 0,
   roster: { available: true, error: null, updatedAt: null },
   planUsage: { windows: {}, limitedUntil: null, updatedAt: null },
@@ -26,6 +26,20 @@ describe('reduce', () => {
   it('plan.usage replaces the plan usage', () => {
     const usage = { windows: { five_hour: { utilization: 42, resetsAt: null } }, limitedUntil: null, updatedAt: 'now' };
     expect(reduce(s, { type: 'plan.usage', usage }).snapshot!.planUsage).toEqual(usage);
+  });
+  it('automation.updated replaces the automations', () => {
+    const a: Automation = {
+      id: 1, name: 'Daily report', enabled: true, schedule: { kind: 'daily', time: '09:00' }, steps: [], nextRunAt: null, offReason: null,
+      lastRun: null, lastTaskId: null, problem: null,
+    };
+    expect(reduce(s, { type: 'automation.updated', automations: [a] }).snapshot!.automations).toEqual([a]);
+  });
+  it('automation.updated drops ended runs that are no longer the latest', () => {
+    const run = (id: number, status: Task['status']): Task => ({ ...task(id, status), automationRunId: id });
+    const tasks = [task(1, 'done'), run(2, 'failed'), run(3, 'done'), run(4, 'working')];
+    const a = { id: 1, lastTaskId: 3 } as Automation;
+    const next = reduce({ ...s, snapshot: { ...snapshot, tasks } }, { type: 'automation.updated', automations: [a] });
+    expect(next.snapshot!.tasks.map((t) => t.id)).toEqual([1, 3, 4]);
   });
   it('upserts tasks', () => {
     const next = reduce(s, { type: 'task.updated', task: task(1, 'done') });

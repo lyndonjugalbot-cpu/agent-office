@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, PROVIDERS, TASK_STATUSES, isModelOf, isProviderOrder } from './constants.js';
+import {
+  AUTOMATION_NAME_MAX, BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, PROVIDERS,
+  SKIP_REASONS, TASK_STATUSES, isModelOf, isProviderOrder,
+} from './constants.js';
+import { Schedule } from './schedule.js';
 
 const ProviderSchema = z.enum(PROVIDERS);
 const TaskStatusSchema = z.enum(TASK_STATUSES);
@@ -83,6 +87,8 @@ export const Task = z.object({
   currentAction: z.string().nullable(),
   /** The provider the task runs on when it fell back from its agent's (spec §6); null on the agent's own. */
   runningOn: z.string().nullable().optional(),
+  /** The automation run that created the task; null for the owner's own tasks. */
+  automationRunId: z.number().nullable().optional(),
 });
 export type Task = z.infer<typeof Task>;
 
@@ -162,6 +168,46 @@ export const PlanUsage = z.object({
 });
 export type PlanUsage = z.infer<typeof PlanUsage>;
 
+export const AutomationStep = z.object({ agentId: z.number(), projectId: z.number(), instructions: z.string(), budgetUsd: z.number() });
+export type AutomationStep = z.infer<typeof AutomationStep>;
+
+/** One start of an automation. A skipped run has a `skipReason` and no task; otherwise `status` is its task's. */
+export const AutomationRun = z.object({
+  id: z.number(),
+  automationId: z.number(),
+  trigger: z.enum(['schedule', 'manual']),
+  /** When it should have started. */
+  dueAt: z.string(),
+  createdAt: z.string(),
+  skipReason: z.enum(SKIP_REASONS).nullable(),
+  /** How many skips in a row this run stands for. */
+  skipCount: z.number(),
+  taskId: z.number().nullable(),
+  status: TaskStatusSchema.nullable(),
+  costUsd: z.number(),
+  /** Risky steps that were declined. */
+  declined: z.number(),
+  /** The agent's last message, shortened. */
+  result: z.string().nullable(),
+});
+export type AutomationRun = z.infer<typeof AutomationRun>;
+
+export const Automation = z.object({
+  id: z.number(),
+  name: z.string(),
+  enabled: z.boolean(),
+  schedule: Schedule,
+  steps: z.array(AutomationStep),
+  nextRunAt: z.string().nullable(),
+  offReason: z.enum(['agent_fired']).nullable(),
+  lastRun: AutomationRun.nullable(),
+  /** The newest task any of its runs created. */
+  lastTaskId: z.number().nullable(),
+  /** One plain sentence about what needs the owner's attention, or null. */
+  problem: z.string().nullable(),
+});
+export type Automation = z.infer<typeof Automation>;
+
 export const StateSnapshot = z.object({
   team: z.array(HiredAgent),
   departments: z.array(Department),
@@ -169,6 +215,9 @@ export const StateSnapshot = z.object({
   projects: z.array(Project),
   tasks: z.array(Task),
   approvals: z.array(Approval),
+  automations: z.array(Automation),
+  /** Whether this server starts automations on time. Only the desktop app does; elsewhere the owner starts them. */
+  schedulesRun: z.boolean(),
   settings: SettingsView,
   todaySpendUsd: z.number(),
   roster: RosterStatus,
@@ -238,6 +287,28 @@ export const CreateTaskBody = z.object({
   budgetUsd: money.optional(),
 });
 export type CreateTaskBody = z.infer<typeof CreateTaskBody>;
+
+const automationName = z.string().trim().min(1).max(AUTOMATION_NAME_MAX);
+/** Exactly one step until pipelines exist. */
+const automationSteps = z.array(CreateTaskBody).length(1);
+
+export const CreateAutomationBody = z.object({
+  name: automationName,
+  schedule: Schedule,
+  steps: automationSteps,
+  enabled: z.boolean().default(true),
+});
+export type CreateAutomationBody = z.infer<typeof CreateAutomationBody>;
+
+export const EditAutomationBody = z
+  .object({
+    name: automationName.optional(),
+    schedule: Schedule.optional(),
+    steps: automationSteps.optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict();
+export type EditAutomationBody = z.infer<typeof EditAutomationBody>;
 
 export const ReplyBody = z.object({ text: z.string().min(1) });
 export type ReplyBody = z.infer<typeof ReplyBody>;

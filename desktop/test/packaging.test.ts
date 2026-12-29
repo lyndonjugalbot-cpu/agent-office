@@ -26,3 +26,20 @@ test('desktop packaging ships custom macOS and Windows icons and publishes both 
   expect(workflow).toContain('publish-release:');
   expect(workflow).toContain('gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY"');
 });
+
+test('the tray icons exist and the build ships them', () => {
+  for (const icon of ['trayTemplate.png', 'trayTemplate@2x.png', 'trayAttentionTemplate.png', 'trayAttentionTemplate@2x.png', 'tray.png', 'tray-attention.png']) {
+    expect(existsSync(new URL(`../build/tray/${icon}`, import.meta.url)), icon).toBe(true);
+  }
+  expect(read('../scripts/build.mjs')).toContain("cpSync(join(ROOT, 'build', 'tray'), join(DIST, 'tray'), { recursive: true });");
+});
+
+test('opens each packaged app before its installer is uploaded', () => {
+  const workflow = read('../../.github/workflows/desktop-release.yml');
+  const [mac = '', windows = ''] = workflow.split('  build-windows:');
+  for (const [job, app] of [[mac, 'mac-arm64/Agent Office.app/Contents/MacOS/Agent Office'], [windows, 'win-unpacked/Agent Office.exe']] as const) {
+    const check = job.indexOf(`node desktop/scripts/smoke.mjs "desktop/release/${app}"`);
+    expect(check).toBeGreaterThan(job.indexOf('--publish never'));
+    expect(check).toBeLessThan(job.indexOf('uses: actions/upload-artifact'));
+  }
+});
