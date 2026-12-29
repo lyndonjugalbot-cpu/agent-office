@@ -56,6 +56,10 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
+      - name: Open the packaged app and check that it works
+        timeout-minutes: 5
+        run: node desktop/scripts/smoke.mjs "desktop/release/mac-arm64/Agent Office.app/Contents/MacOS/Agent Office"
+
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
@@ -103,6 +107,10 @@ jobs:
         env:
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+
+      - name: Open the packaged app and check that it works
+        timeout-minutes: 5
+        run: node desktop/scripts/smoke.mjs "desktop/release/win-unpacked/Agent Office.exe"
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
