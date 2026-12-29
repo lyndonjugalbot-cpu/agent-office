@@ -338,3 +338,43 @@ describe('lists', () => {
     expect(h.jobs.snapshot().map((j) => j.id).sort()).toEqual([a, b].sort());
   });
 });
+
+describe('review fixes', () => {
+  it('changes the next steps after a finished step whose agent has since left', async () => {
+    start([says('Designed.'), says('Tested.')]);
+    const id = await proposed([]);
+    h.jobs.approve(id, [h.step('maya', 'd', { checkAfter: true }), h.step('leo')]);
+    await h.settle();
+    h.team.fire(h.agents.maya);
+    h.jobs.editSteps(id, [h.step('iris', 'Test')]);
+    h.jobs.continue(id, [h.step('iris', 'Test')]);
+    await h.settle();
+    expect(h.jobs.view(id)).toMatchObject({ status: 'done', steps: [{ agentId: h.agents.maya }, { agentId: h.agents.iris }] });
+  });
+
+  it("won't let a finished job's step run again while another job runs in its folder", async () => {
+    h = new JobsHarness([answers(PLAN), answers(PLAN), says('A done.'), HOLD]);
+    const a = await proposed([], 'A');
+    const b = await proposed([], 'B');
+    h.jobs.approve(a, [h.step('maya')]);
+    await h.settle();
+    expect(h.jobs.view(a).status).toBe('done');
+    h.jobs.approve(b, [h.step('leo')]);
+    expect(h.jobs.view(b).status).toBe('running');
+    expect(() => h.sched.reply(h.jobs.view(a).steps[0]!.taskId!, 'Why?')).toThrow(ConflictError);
+  });
+
+  it('tells clients when a job that just started is held before its first step', async () => {
+    h = new JobsHarness([answers(PLAN), answers(PLAN), HOLD]);
+    const a = await proposed([], 'A');
+    const b = await proposed([], 'B');
+    h.jobs.approve(a, [h.step('maya')]);
+    h.jobs.approve(b, [h.step('iris')]);
+    h.team.fire(h.agents.iris);
+    h.emitted.length = 0;
+    h.sched.stop(h.jobs.view(a).steps[0]!.taskId!);
+    await h.settle();
+    expect(h.jobs.view(b).hold).toBe('agent_gone');
+    expect(h.emitted.some((e) => e.type === 'job.updated' && e.job.id === b && e.job.hold === 'agent_gone')).toBe(true);
+  });
+});

@@ -209,10 +209,17 @@ export class Jobs {
     const planning = this.planningTask(id);
     if (!planning || !['planning', 'question', 'proposed'].includes(job.phase)) throw new ConflictError('The CEO has finished planning this job.');
     if (!REPLYABLE_STATUSES.includes(planning.status)) throw new ConflictError('The CEO is still working on it.');
+    this.topUp(planning);
     // beforeRequeue puts the job back to planning.
     this.d.scheduler.reply(planning.id, text.trim(), { hidden: `The team and the rules as they are now:\n\n${this.briefing()}` });
     this.changed(id);
     return this.view(id);
+  }
+
+  /** Each round of planning gets its own dollar: the planning task's budget leaves at least that much to spend. */
+  private topUp(t: TaskRow): void {
+    if (t.budgetUsd - t.costUsd >= CEO_PLAN_BUDGET_USD) return;
+    this.d.store.tasks.update(t.id, { budgetUsd: Math.round((t.costUsd + CEO_PLAN_BUDGET_USD) * 1e6) / 1e6 });
   }
 
   /** Reads the CEO's finished answer once: a plan, a question, or one automatic reply about what was wrong. */
@@ -229,6 +236,7 @@ export class Jobs {
       return;
     }
     store.jobs.update(job.id, { autoReplied: true });
+    this.topUp(t);
     try {
       this.d.scheduler.reply(t.id, `The app couldn't read your answer: ${answer.error}`);
     } catch {
@@ -276,8 +284,10 @@ export class Jobs {
   }
 
   private replaceRest(job: JobRow, steps: JobStep[]): JobRow {
+    // Only the new steps are checked: a step that already ran keeps its agent, even one who has left since.
     const started = this.steps(job).slice(0, (this.current(job.id)?.index ?? -1) + 1);
-    const all = this.lastNoCheck(this.checkSteps([...started, ...steps]));
+    if (started.length + steps.length > JOB_STEPS_MAX) throw new ValidationError(`A job has at most ${JOB_STEPS_MAX} steps.`);
+    const all = this.lastNoCheck([...started, ...this.checkSteps(steps)]);
     return this.d.store.jobs.update(job.id, { stepsJson: JSON.stringify(all) });
   }
 
@@ -318,8 +328,9 @@ export class Jobs {
       }
       return;
     }
-    if (job.phase !== 'approved') return;
+    // Even a finished or ended job's step may not run beside another job's in the same folder.
     if (this.busyByOthers(job)) throw new ConflictError(BUSY);
+    if (job.phase !== 'approved') return;
     if (job.hold !== null && row.jobStep === this.current(job.id)?.index) this.d.store.jobs.update(job.id, { hold: null });
   }
 
@@ -353,6 +364,8 @@ export class Jobs {
 
   private hold(job: JobRow, hold: JobHold): void {
     this.d.store.jobs.update(job.id, { hold });
+    // A job held as it starts (startNext started it for another job's task) has no event of its own yet.
+    this.changed(job.id);
     if (hold !== 'check') this.startNext(job.projectId);
   }
 

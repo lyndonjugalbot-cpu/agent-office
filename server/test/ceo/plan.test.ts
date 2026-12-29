@@ -42,6 +42,16 @@ describe('parsePlan', () => {
     expect(r.kind === 'plan' && r.plan.steps.map((s) => s.checkAfter)).toEqual([true, false]);
   });
 
+  it('reads a block whose text holds three backticks', () => {
+    const r = parsePlan(fence(plan([step(4, { instructions: 'Wrap the code in ```js fences.' })])), team);
+    expect(r).toMatchObject({ kind: 'plan', plan: { steps: [{ instructions: 'Wrap the code in ```js fences.' }] } });
+  });
+
+  it("says why a json block couldn't be read", () => {
+    const r = parsePlan(fence('{ "steps": [ }'), team);
+    expect(r.kind === 'error' && r.error).toMatch(/^Your json block couldn't be read: /);
+  });
+
   it('reads a question', () => {
     expect(parsePlan(`I need to know one thing.\n${fence('{ "question": "Email or a file?" }')}`, team)).toEqual({ kind: 'question', text: 'Email or a file?' });
   });

@@ -115,3 +115,22 @@ describe('giving the CEO a job', () => {
     ], 5));
   });
 });
+
+describe('the planning budget', () => {
+  it("gives the CEO a fresh dollar for each answer the owner sends", async () => {
+    h = new JobsHarness([answers({ question: 'Email or a file?' }, 0.995), answers({ summary: 's', steps: [{ agent: 'Leo', instructions: 'b', budgetUsd: 1 }] })]);
+    const job = h.jobs.create({ projectId: h.projectId, text: 'A contact form' });
+    await h.settle();
+    expect(h.jobs.view(job.id).status).toBe('question');
+    h.jobs.reply(job.id, 'Email, please');
+    await h.settle();
+    expect(h.jobs.view(job.id).status).toBe('proposed');
+  });
+
+  it('still asks the CEO by itself to fix an unreadable answer when the first dollar is nearly spent', async () => {
+    h = new JobsHarness([says('I will get to it.', 0.995), answers({ summary: 's', steps: [{ agent: 'Maya', instructions: 'd', budgetUsd: 1 }] })]);
+    const job = h.jobs.create({ projectId: h.projectId, text: 'x' });
+    await h.settle();
+    expect(h.jobs.view(job.id)).toMatchObject({ status: 'proposed', planError: null });
+  });
+});

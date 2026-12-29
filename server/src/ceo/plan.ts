@@ -17,19 +17,24 @@ const NO_ANSWER = 'End your final message with one json block: either a plan or 
 const money = (n: number) => `$${n.toFixed(2).replace(/\.00$/, '')}`;
 const RANGE = `${money(BUDGET_MIN_USD)} to ${money(BUDGET_MAX_USD)}`;
 
-/** The objects in the message's fenced blocks tagged json or nothing, last first. */
-function blocks(message: string): Record<string, unknown>[] {
+/**
+ * The objects in the message's fenced blocks tagged json or nothing, last first, and why the last block that isn't
+ * json couldn't be read. A block closes at a fence on its own line, so backticks inside a string don't end it.
+ */
+function blocks(message: string): { found: Record<string, unknown>[]; unreadable: string | null } {
   const found: Record<string, unknown>[] = [];
-  for (const m of message.matchAll(/```[ \t]*([A-Za-z0-9_-]*)[^\n]*\n([\s\S]*?)```/g)) {
+  let unreadable: string | null = null;
+  for (const m of message.matchAll(/```[ \t]*([A-Za-z0-9_-]*)[^\n]*\n([\s\S]*?)\n[ \t]*```/g)) {
     if (!['', 'json'].includes(m[1]!.toLowerCase())) continue;
     try {
       const v: unknown = JSON.parse(m[2]!);
       if (v !== null && typeof v === 'object' && !Array.isArray(v)) found.push(v as Record<string, unknown>);
-    } catch {
+    } catch (err) {
       // not json: an earlier block may be
+      unreadable = err instanceof Error ? err.message : String(err);
     }
   }
-  return found.reverse();
+  return { found: found.reverse(), unreadable };
 }
 
 function agentOf(agent: unknown, n: number, team: { id: number; nickname: string }[]): number | string {
@@ -45,8 +50,9 @@ function agentOf(agent: unknown, n: number, team: { id: number; nickname: string
 
 /** Reads the CEO's answer: the last json block, checked against the team (CEO spec §5.2). Pure. */
 export function parsePlan(message: string | null, team: { id: number; nickname: string }[]): PlanAnswer {
-  const obj = message === null ? undefined : blocks(message)[0];
-  if (!obj) return { kind: 'error', error: NO_ANSWER };
+  const read = message === null ? { found: [], unreadable: null } : blocks(message);
+  const obj = read.found[0];
+  if (!obj) return { kind: 'error', error: read.unreadable !== null ? `Your json block couldn't be read: ${read.unreadable}` : NO_ANSWER };
   if (!('steps' in obj)) {
     const q = typeof obj.question === 'string' ? obj.question.trim() : '';
     return q ? { kind: 'question', text: q } : { kind: 'error', error: NO_ANSWER };
