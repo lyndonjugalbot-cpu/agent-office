@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, shell } from 'electron';
+import { app, BrowserWindow, dialog, session, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startOfficeServer, type RunningOfficeServer } from '../../server/src/boot.js';
+import { accessCookie, newAccessKey } from './access-key.js';
 import { isExternalHttpUrl, isLocalAppUrl } from './navigation.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -77,12 +78,16 @@ if (!app.requestSingleInstanceLock()) {
     try {
       const webDist = resolveWebDist();
       const bundledRosterDir = resolveBundledRoster();
+      const accessKey = newAccessKey();
       server = await startOfficeServer({
         port: 0,
         dev: false,
         webDist,
+        accessKey,
         ...(bundledRosterDir ? { bundledRosterDir } : {}),
       });
+      // Before the first page load, so the window's first request already carries the key.
+      await session.defaultSession.cookies.set(accessCookie(server.url, accessKey));
       mainWindow = createWindow(server.url);
     } catch (err) {
       dialog.showErrorBox('Agent Office failed to start', err instanceof Error ? err.message : String(err));
