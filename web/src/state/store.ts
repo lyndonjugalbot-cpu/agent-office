@@ -27,7 +27,7 @@ interface OfficeActions {
   setTurn(turn: Turn): void;
   /** Selects the agent, shows the office and bumps `agentShown` so the view goes to their floor. */
   showAgent(id: number): void;
-  /** The owner opened this failed, over-budget or interrupted task: its red marker goes until it ends that way again. */
+  /** The owner opened this task that failed, was interrupted or reached its step limit: its red marker goes until it ends that way again. */
   markAlertSeen(taskId: number, finishedAt: string | null): void;
   /** A form on screen gained (1) or lost (-1) changes not saved yet (CEO spec §9.4): leaving it asks first. */
   formUnsaved(delta: 1 | -1): void;

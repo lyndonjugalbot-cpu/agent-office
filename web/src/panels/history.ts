@@ -1,4 +1,8 @@
 import type { Task } from '@agent-office/shared';
+import { statusLabel } from './status';
+
+/** What a history row says beside the task: how it ended. Nothing is priced (no-budgets spec §4). */
+export const rowText = (t: Task): string => statusLabel(t.status);
 
 /** The agent's tasks the owner gave, newest first: the fetched ones with their live rows on top, without automation runs. */
 export function ownTasks(fetched: Task[], live: Task[], agentId: number): Task[] {

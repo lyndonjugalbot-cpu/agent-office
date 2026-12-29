@@ -11,13 +11,20 @@ describe('eventLine', () => {
   it('shows other kinds as their summary', () => expect(eventLine(ev('action', 'Read a.ts'))).toBe('Read a.ts'));
   it('waiting reads as its summary', () =>
     expect(eventLine(ev('waiting', 'Waiting for your Claude plan · resets 3:45pm'))).toBe('Waiting for your Claude plan · resets 3:45pm'));
-  it('finished: cost and one turn', () =>
-    expect(eventLine(ev('finished', 'Finished', { subtype: 'success', costUsd: 0.01, numTurns: 1 }))).toBe('Done · ≈ $0.01 usage · 1 turn'));
-  it('finished: plural turns', () =>
-    expect(eventLine(ev('finished', 'Finished', { subtype: 'success', costUsd: 1.5, numTurns: 12 }))).toBe('Done · ≈ $1.50 usage · 12 turns'));
+  it('finished: one step, no cost', () =>
+    expect(eventLine(ev('finished', 'Finished', { subtype: 'success', costUsd: 0.42, numTurns: 1 }))).toBe('Done · 1 step'));
+  it('finished: plural steps', () =>
+    expect(eventLine(ev('finished', 'Finished', { subtype: 'success', costUsd: 1.5, numTurns: 5 }))).toBe('Done · 5 steps'));
   it('finished: a non-success subtype keeps the summary', () =>
-    expect(eventLine(ev('finished', 'Ended: error_max_turns', { subtype: 'error_max_turns', costUsd: 0.2, numTurns: 3 }))).toBe('Ended: error_max_turns · ≈ $0.20 usage · 3 turns'));
-  it('finished: missing cost and turns', () => expect(eventLine(ev('finished', 'Finished', { subtype: 'success' }))).toBe('Done'));
+    expect(eventLine(ev('finished', 'Ended: error_during_execution', { subtype: 'error_during_execution', costUsd: 0.2, numTurns: 3 }))).toBe('Ended: error_during_execution · 3 steps'));
+  it('finished: a run that reached its step limit says so in plain words', () =>
+    expect(eventLine(ev('finished', 'Ended: error_max_turns', { subtype: 'error_max_turns', costUsd: 0.2, numTurns: 60 }))).toBe('Reached its step limit · 60 steps'));
+  it('finished: missing cost and steps', () => expect(eventLine(ev('finished', 'Finished', { subtype: 'success' }))).toBe('Done'));
+  it('never shows a dollar amount', () => {
+    for (const d of [{ subtype: 'success', costUsd: 3.21, numTurns: 2 }, { subtype: 'error_max_turns', costUsd: 9, numTurns: 60 }, { costUsd: 1 }]) {
+      expect(eventLine(ev('finished', 'Finished', d))).not.toMatch(/\$|usage/);
+    }
+  });
   it('finished: no detail at all', () => expect(eventLine(ev('finished', 'Finished'))).toBe('Done'));
 });
 
@@ -41,8 +48,8 @@ describe('other providers in the activity log', () => {
     expect(isSandboxed(ev('action', 'Ran ls', { toolName: 'Bash' }))).toBe(false);
     expect(isSandboxed(ev('said', 'hi', { sandboxed: true }))).toBe(false);
   });
-  it('a finished run on another provider shows no cost: it reports none', () => {
-    expect(eventLine(ev('finished', 'Finished', { costUsd: 0, numTurns: 1, subtype: 'success', provider: 'chatgpt' }))).toBe('Done · 1 turn');
+  it('a finished run on another provider reads the same as one on Claude', () => {
+    expect(eventLine(ev('finished', 'Finished', { costUsd: 0, numTurns: 1, subtype: 'success', provider: 'chatgpt' }))).toBe('Done · 1 step');
   });
 });
 

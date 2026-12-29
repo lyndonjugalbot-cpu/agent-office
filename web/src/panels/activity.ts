@@ -1,16 +1,15 @@
 import type { Approval, TaskEvent } from '@agent-office/shared';
-import { usageText } from './budget';
+import { statusLabel } from './status';
 
-/** The one-line text of a timeline entry; `finished` shows the outcome, cost and turns. */
+/** The one-line text of a timeline entry; `finished` shows the outcome and the run's steps, never what it used. */
 export function eventLine(e: TaskEvent): string {
   if (e.kind === 'replied') return `You: ${e.summary}`;
   if (e.kind !== 'finished') return e.summary;
-  const d = (e.detail ?? {}) as { costUsd?: unknown; numTurns?: unknown; subtype?: unknown; provider?: unknown };
-  const head = d.subtype === 'success' || d.subtype === undefined ? 'Done' : e.summary;
-  // Only Claude reports a cost; another provider's run (its detail names the provider) has none to show.
-  const cost = typeof d.costUsd === 'number' && d.provider === undefined ? ` · ${usageText(d.costUsd)}` : '';
-  const turns = typeof d.numTurns === 'number' ? ` · ${d.numTurns} ${d.numTurns === 1 ? 'turn' : 'turns'}` : '';
-  return `${head}${cost}${turns}`;
+  const d = (e.detail ?? {}) as { numTurns?: unknown; subtype?: unknown };
+  // A run that stopped at its step limit reads as the task's status does, not as the engine's name for it.
+  const head = d.subtype === 'success' || d.subtype === undefined ? 'Done' : d.subtype === 'error_max_turns' ? statusLabel('limit_reached') : e.summary;
+  const steps = typeof d.numTurns === 'number' ? ` · ${d.numTurns} ${d.numTurns === 1 ? 'step' : 'steps'}` : '';
+  return `${head}${steps}`;
 }
 
 /** An action another provider took inside its sandbox, with nothing asked (spec §7). */

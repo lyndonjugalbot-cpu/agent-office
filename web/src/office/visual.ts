@@ -6,7 +6,7 @@ export interface AgentVisual {
   status: AgentStatus;
   /** The speech bubble: the status task's current action while it is working or waiting for the owner. */
   action: string | null;
-  /** Red marker: the status task failed, hit its budget or was interrupted, and the owner has not opened it since. */
+  /** Red marker: the status task failed, reached its step limit or was interrupted, and the owner has not opened it since. */
   alert: boolean;
   /** Green tick: the agent's newest task finished done less than DONE_TICK_MS ago. */
   tick: boolean;

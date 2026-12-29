@@ -1,4 +1,4 @@
-import { BUDGET_MAX_USD, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, type RosterStatus } from '@agent-office/shared';
+import { CONCURRENCY_MAX, CONCURRENCY_MIN, type RosterStatus } from '@agent-office/shared';
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
@@ -12,7 +12,6 @@ const errText = (e: unknown, fallback: string): string => (e instanceof Error ? 
 export function SettingsPanel() {
   const snapshot = useOffice((s) => s.snapshot)!;
   const setScreen = useOffice((s) => s.setScreen);
-  const [budget, setBudget] = useState(String(snapshot.settings.defaultBudgetUsd));
   const [concurrency, setConcurrency] = useState(snapshot.settings.concurrency);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,10 +55,7 @@ export function SettingsPanel() {
     setError(null);
     setSaved(false);
     try {
-      await api.putSettings({
-        defaultBudgetUsd: Number(budget),
-        concurrency,
-      });
+      await api.putSettings({ concurrency });
       setSaved(true);
     } catch (err) {
       setError(errText(err, 'Could not save the settings'));
@@ -117,11 +113,6 @@ export function SettingsPanel() {
         </section>
         <ProvidersSection providers={snapshot.settings.providers} order={snapshot.settings.providerOrder} />
         <form onSubmit={save} className="space-y-3">
-          <label className="block">Task size cap (API-price estimate)
-            <input data-testid="settings-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" value={budget}
-              aria-describedby="settings-budget-help" onChange={(e) => setBudget(e.target.value)} className={field} />
-          </label>
-          <p id="settings-budget-help" className="text-muted">Nothing is billed. This is Claude's own estimate, used to stop a runaway task.</p>
           <label className="block">Tasks at the same time
             <select data-testid="settings-concurrency" aria-describedby="settings-concurrency-help" value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className={field}>
               {Array.from({ length: CONCURRENCY_MAX - CONCURRENCY_MIN + 1 }, (_, i) => CONCURRENCY_MIN + i).map((n) => (
