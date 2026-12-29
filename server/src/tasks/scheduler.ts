@@ -71,6 +71,8 @@ export class TaskScheduler {
       onSignInFailed?: (message: string) => void;
       /** Each provider's plan limit: none of its work starts before its `limitedUntil` (spec §6.2, §5). */
       plan: PlanUsageStore;
+      /** Before the owner's Reply or Resume requeues a task: may refuse it (throw) or update what the task belongs to. */
+      beforeRequeue?: (row: TaskRow) => void;
       now?: () => Date;
     },
   ) {
@@ -164,6 +166,7 @@ export class TaskScheduler {
     this.activeAgent(row.agentId);
     if (!REPLYABLE_STATUSES.includes(row.status)) throw new ConflictError('Task is still running');
     if (!hasBudgetLeft(row.budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
+    this.d.beforeRequeue?.(row);
     return this.requeue(row, this.promptFor(row, o.hidden ? `${text}\n\n${o.hidden}` : text), {}, text);
   }
 
@@ -174,6 +177,7 @@ export class TaskScheduler {
     const budgetUsd = row.budgetUsd + (extraBudgetUsd ?? 0);
     // Only Claude's tasks have a dollar cap; another provider's continue with a fresh step cap (spec §5).
     if (this.providerOf(row) === 'claude' && !hasBudgetLeft(budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
+    this.d.beforeRequeue?.(row);
     return this.requeue(row, this.promptFor(row), extraBudgetUsd ? { budgetUsd } : {});
   }
 
