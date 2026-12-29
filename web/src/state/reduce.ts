@@ -1,6 +1,7 @@
-import type { ServerEvent, StateSnapshot, TaskEvent } from '@agent-office/shared';
+import type { Automation, ServerEvent, StateSnapshot, Task, TaskEvent } from '@agent-office/shared';
+import { FINISHED } from './live';
 
-export type Screen = 'office' | 'hiring' | 'departments' | 'projects' | 'settings' | 'approvals';
+export type Screen = 'office' | 'hiring' | 'departments' | 'projects' | 'settings' | 'approvals' | 'automations';
 
 export interface OfficeState {
   snapshot: StateSnapshot | null;
@@ -27,6 +28,15 @@ export function mergeEvents(list: TaskEvent[] | undefined, incoming: TaskEvent[]
   for (const e of list ?? []) bySeq.set(e.seq, e);
   for (const e of incoming) bySeq.set(e.seq, e);
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * The tasks the office still shows: a run that ended leaves once a newer run of its automation has started, so an old
+ * failure can't keep an agent marked red (automations spec §7.3). The owner's own tasks always stay.
+ */
+function withoutOldRuns(tasks: Task[], automations: Automation[]): Task[] {
+  const latest = new Set(automations.map((a) => a.lastTaskId));
+  return tasks.filter((t) => t.automationRunId == null || !FINISHED.includes(t.status) || latest.has(t.id));
 }
 
 /**
@@ -58,7 +68,7 @@ export function reduce(s: OfficeState, e: ServerEvent): OfficeState {
     case 'project.updated':
       return withSnap({ projects: e.projects });
     case 'automation.updated':
-      return withSnap({ automations: e.automations });
+      return withSnap({ automations: e.automations, tasks: withoutOldRuns(snap.tasks, e.automations) });
     case 'roster.updated':
       return withSnap({ roster: e.roster });
     case 'settings.updated':

@@ -1,0 +1,135 @@
+import type { Automation, AutomationRun } from '@agent-office/shared';
+import { describe, expect, it } from 'vitest';
+import {
+  dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, nextRunText, planNote, runLine, whenText, withKind, type AutomationDraft,
+} from '../src/panels/automations/view';
+
+const automation = (over: Partial<Automation> = {}): Automation => ({
+  id: 1, name: 'Tidy up', enabled: true, schedule: { kind: 'weekly', day: 1, time: '18:30' },
+  steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', budgetUsd: 1.5 }],
+  nextRunAt: null, offReason: null, lastRun: null, lastTaskId: null, problem: null, ...over,
+});
+const run = (over: Partial<AutomationRun> = {}): AutomationRun => ({
+  id: 1, automationId: 1, trigger: 'schedule', dueAt: '2026-12-29T09:00:00.000Z', createdAt: '2026-12-29T09:00:00.000Z',
+  skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', ...over,
+});
+const full: AutomationDraft = { ...emptyDraft(5), name: 'Tidy up', agentId: 2, projectId: 3, instructions: 'Tidy the notes' };
+
+describe('drafts', () => {
+  it('an empty draft runs daily at 9:00 with the default budget', () =>
+    expect(emptyDraft(2.5)).toEqual({ name: '', agentId: null, projectId: null, instructions: '', schedule: { kind: 'daily', time: '09:00' }, budget: '2.5' }));
+
+  it('the daily report fills in everything but the agent and project', () =>
+    expect(dailyReportDraft(5)).toEqual({
+      name: 'Daily project report', agentId: null, projectId: null, schedule: { kind: 'daily', time: '09:00' }, budget: '5',
+      instructions:
+        "Review this project folder and write a short report in reports/, named with today's date (for example 2027-01-15.md). Cover what changed recently, what needs attention, and suggested next steps. Don't change any other files.",
+    }));
+
+  it('a complete draft becomes the request, trimmed', () =>
+    expect(draftBody({ ...full, name: ' Tidy up ', instructions: ' Tidy the notes\n' })).toEqual({
+      name: 'Tidy up', enabled: true, schedule: { kind: 'daily', time: '09:00' },
+      steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', budgetUsd: 5 }],
+    }));
+
+  it.each<[string, Partial<AutomationDraft>]>([
+    ['a blank name', { name: '  ' }],
+    ['a name over 80 characters', { name: 'x'.repeat(81) }],
+    ['no agent', { agentId: null }],
+    ['no project', { projectId: null }],
+    ['blank instructions', { instructions: ' \n' }],
+    ['a budget of 0.05', { budget: '0.05' }],
+    ['a budget of 101', { budget: '101' }],
+    ['a cleared time', { schedule: { kind: 'daily', time: '' } }],
+  ])('%s is not ready to save', (_, over) => expect(draftBody({ ...full, ...over })).toBeNull());
+
+  it('an automation survives the trip through the form', () => {
+    const a = automation();
+    expect(draftBody(draftOf(a))).toEqual({ name: a.name, enabled: true, schedule: a.schedule, steps: a.steps });
+  });
+});
+
+describe('editBody', () => {
+  it('never says on or off, so editing a switched-off automation leaves it off', () => {
+    const a = automation({ enabled: false });
+    expect(editBody({ ...draftOf(a), name: 'New name' })).toEqual({ name: 'New name', schedule: a.schedule, steps: a.steps });
+  });
+  it('is null while incomplete', () => expect(editBody({ ...draftOf(automation()), name: '' })).toBeNull());
+});
+
+describe('schedules', () => {
+  it('changing the kind keeps the time', () => {
+    expect(withKind({ kind: 'daily', time: '07:15' }, 'weekdays')).toEqual({ kind: 'weekdays', time: '07:15' });
+    expect(withKind({ kind: 'daily', time: '07:15' }, 'weekly')).toEqual({ kind: 'weekly', day: 1, time: '07:15' });
+    expect(withKind({ kind: 'hours', every: 4 }, 'daily')).toEqual({ kind: 'daily', time: '09:00' });
+    expect(withKind({ kind: 'daily', time: '07:15' }, 'hours')).toEqual({ kind: 'hours', every: 6 });
+  });
+
+  it('notes how much an hourly schedule uses the plan', () => {
+    expect(planNote({ kind: 'hours', every: 1 })).toBe("This runs 24 times a day and counts against your plan's limits.");
+    expect(planNote({ kind: 'hours', every: 12 })).toBe("This runs 2 times a day and counts against your plan's limits.");
+    expect(planNote({ kind: 'daily', time: '09:00' })).toBeNull();
+  });
+
+  it('says when something runs or ran', () => {
+    const now = new Date(2026, 11, 29, 8, 0);
+    const text = (d: Date): string => whenText(d, now, 'en-US').replace(/\s/g, ' ');
+    expect(text(new Date(2026, 11, 29, 9, 0))).toBe('Today at 9:00 AM');
+    expect(text(new Date(2026, 11, 30, 9, 0))).toBe('Tomorrow at 9:00 AM');
+    expect(text(new Date(2026, 11, 28, 9, 0))).toBe('Yesterday at 9:00 AM');
+    expect(text(new Date(2027, 0, 4, 18, 30))).toBe('Mon, Jan 4 at 6:30 PM');
+  });
+});
+
+it('says when an automation runs next, and never promises a time that has passed', () => {
+  const now = new Date(2026, 11, 29, 8, 0);
+  const text = (d: Date | null): string => nextRunText(d && d.toISOString(), now, 'en-US').replace(/\s/g, ' ');
+  expect(text(new Date(2026, 11, 29, 9, 0))).toBe('Next run: Today at 9:00 AM');
+  expect(text(new Date(2026, 11, 28, 9, 0))).toBe('Due since yesterday at 9:00 AM');
+  expect(text(new Date(2026, 11, 26, 9, 0))).toBe('Due since Sat, Dec 26 at 9:00 AM');
+  expect(text(null)).toBe('Off');
+});
+
+it('hasProblem is true when any automation needs attention', () => {
+  expect(hasProblem([])).toBe(false);
+  expect(hasProblem([automation(), automation({ problem: 'The last run failed.' })])).toBe(true);
+  expect(hasProblem([automation()])).toBe(false);
+});
+
+describe('runLine', () => {
+  it('shows the status and what the agent said', () =>
+    expect(runLine(run())).toEqual({ status: 'Done', late: false, notes: [], result: 'All good.' }));
+  it('says so when a finished run left no message', () =>
+    expect(runLine(run({ result: null }))).toMatchObject({ status: 'Done', result: 'No message' }));
+  it('expects no message from a run that is still going', () =>
+    expect(runLine(run({ status: 'working', result: null }))).toMatchObject({ status: 'Working', result: '' }));
+  it('a run whose task is not there yet is starting', () =>
+    expect(runLine(run({ status: null, taskId: null, result: null }))).toMatchObject({ status: 'Starting', result: '' }));
+  it('is late when it began more than 5 minutes after it was due', () => {
+    expect(runLine(run({ createdAt: '2026-12-29T09:05:00.000Z' })).late).toBe(false);
+    expect(runLine(run({ createdAt: '2026-12-29T09:05:01.000Z' })).late).toBe(true);
+  });
+  it('counts declined steps and shows the usage', () => {
+    expect(runLine(run({ declined: 1 })).notes).toContain('1 risky step declined');
+    expect(runLine(run({ declined: 2 })).notes).toContain('2 risky steps declined');
+    expect(runLine(run({ costUsd: 0.5 })).notes).toEqual(['≈ $0.50 usage']);
+  });
+  it.each<[Partial<AutomationRun>, string]>([
+    [{ skipReason: 'still_running', skipCount: 1 }, 'Skipped: an earlier run was still going'],
+    [{ skipReason: 'still_running', skipCount: 3 }, 'Skipped 3 times: an earlier run was still going'],
+    [{ skipReason: 'folder_missing', skipCount: 1 }, "Skipped: the project folder wasn't found"],
+    [{ skipReason: 'could_not_start', skipCount: 1 }, "Couldn't start"],
+    [{ skipReason: 'could_not_start', skipCount: 2 }, "Couldn't start 2 times"],
+  ])('a run that did not start says why: %o', (over, status) =>
+    expect(runLine(run({ ...over, status: null, taskId: null, result: null, createdAt: '2026-12-29T12:00:00.000Z' }))).toEqual({ status, late: false, notes: [], result: '' }));
+});
+
+it('mergeRuns puts the newest page over the loaded ones and keeps the older pages', () => {
+  const loaded = [run({ id: 5, status: 'working' }), run({ id: 4 }), run({ id: 3 }), run({ id: 2 })];
+  const page = [run({ id: 6, status: 'working' }), run({ id: 5 }), run({ id: 3 })];
+  expect(mergeRuns(page, loaded).map((r) => [r.id, r.status])).toEqual([[6, 'working'], [5, 'done'], [3, 'done'], [2, 'done']]);
+  expect(mergeRuns([], loaded)).toEqual([]);
+  // An older page (asked for with beforeId 5) decides only what is below 5.
+  expect(mergeRuns([run({ id: 3, status: 'failed' }), run({ id: 1 })], loaded, 5).map((r) => [r.id, r.status])).toEqual([[5, 'working'], [3, 'failed'], [1, 'done']]);
+  expect(mergeRuns([], loaded, 3).map((r) => r.id)).toEqual([5, 4, 3]);
+});

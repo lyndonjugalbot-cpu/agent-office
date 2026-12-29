@@ -1,6 +1,7 @@
 import { ACTIVE_STATUSES } from '@agent-office/shared';
-import { Building2, Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
+import { Building2, CalendarClock, Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
 import { useOffice } from '../state/store';
+import { hasProblem } from './automations/view';
 import { planPill } from './planPill';
 
 /** Project selector, working count, pending approvals, the plan pill and the navigation buttons. */
@@ -12,14 +13,17 @@ export function TopBar() {
   const inFloor = useOffice((s) => s.place.kind === 'floor');
   const resetCamera = useOffice((s) => s.resetCamera);
   const working = snapshot.tasks.filter((t) => ACTIVE_STATUSES.includes(t.status)).length;
-  const base = 'flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm backdrop-blur-md';
+  const base = 'flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-sm backdrop-blur-md';
   const pill = `${base} border-line bg-surface`;
   const btn = `${pill} hover:border-accent`;
   const plan = planPill(snapshot.planUsage, snapshot.settings.claude, new Date());
+  // In a narrow window the navigation shows only its icons, so Settings stays on screen; the names stay for hovering and screen readers.
+  const label = 'max-[1200px]:sr-only';
+  const automationProblem = hasProblem(snapshot.automations);
   const icon = { size: 16, 'aria-hidden': true } as const;
 
   return (
-    <header className="flex items-center gap-3 px-4 py-2 text-sm">
+    <header className="flex items-center gap-2 px-4 py-2 text-sm">
       {!inFloor && (
         <button
           data-testid="overview-button"
@@ -33,14 +37,14 @@ export function TopBar() {
           Overview
         </button>
       )}
-      <span className={`${pill} relative focus-within:ring-2 focus-within:ring-accent`}>
-      <Layers {...icon} />
+      <span className={`${pill} relative min-w-0 shrink! focus-within:ring-2 focus-within:ring-accent`}>
+      <Layers {...icon} className="shrink-0" />
       <select
         data-testid="topbar-project"
         aria-label="Project"
         value={selectedProjectId ?? ''}
         onChange={(e) => selectProject(e.target.value === '' ? null : Number(e.target.value))}
-        className="bg-transparent text-ink outline-none [color-scheme:dark] [&>option]:bg-night"
+        className="min-w-0 max-w-44 truncate bg-transparent text-ink outline-none [color-scheme:dark] [&>option]:bg-night"
       >
         <option value="">No project</option>
         {snapshot.projects.map((p) => (
@@ -63,10 +67,15 @@ export function TopBar() {
         {plan.text}
       </button>
       <span className="flex-1" />
-      <button data-testid="open-departments" className={btn} onClick={() => setScreen('departments')}><Building2 {...icon} />Departments</button>
-      <button data-testid="open-projects" className={btn} onClick={() => setScreen('projects')}><Folder {...icon} />Projects</button>
-      <button data-testid="open-hiring" className={btn} onClick={() => setScreen('hiring')}><UserPlus {...icon} />Hire</button>
-      <button data-testid="open-settings" className={btn} onClick={() => setScreen('settings')}><Settings {...icon} />Settings</button>
+      <button data-testid="open-departments" title="Departments" className={btn} onClick={() => setScreen('departments')}><Building2 {...icon} /><span className={label}>Departments</span></button>
+      <button data-testid="open-projects" title="Projects" className={btn} onClick={() => setScreen('projects')}><Folder {...icon} /><span className={label}>Projects</span></button>
+      <button data-testid="open-automations" className={`${btn} relative`} onClick={() => setScreen('automations')}
+        title="Automations" aria-label={automationProblem ? 'Automations, one needs attention' : 'Automations'}>
+        <CalendarClock {...icon} /><span className={label}>Automations</span>
+        {automationProblem && <span data-testid="automations-dot" aria-hidden className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-danger" />}
+      </button>
+      <button data-testid="open-hiring" title="Hire" className={btn} onClick={() => setScreen('hiring')}><UserPlus {...icon} /><span className={label}>Hire</span></button>
+      <button data-testid="open-settings" title="Settings" className={btn} onClick={() => setScreen('settings')}><Settings {...icon} /><span className={label}>Settings</span></button>
     </header>
   );
 }

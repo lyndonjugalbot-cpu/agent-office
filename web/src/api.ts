@@ -1,5 +1,5 @@
 import type {
-  Approval, ApprovalDecisionBody, ClaudeStatus, CreateDepartmentBody, CreateProjectBody, CreateTaskBody, Department, EditAgentBody, EditDepartmentBody, EditProjectBody, HireBody, HiredAgent,
+  Approval, ApprovalDecisionBody, Automation, AutomationRun, ClaudeStatus, CreateAutomationBody, CreateDepartmentBody, CreateProjectBody, CreateTaskBody, Department, EditAgentBody, EditAutomationBody, EditDepartmentBody, EditProjectBody, HireBody, HiredAgent,
   Project, Provider, ProviderStatus, RosterAgent, RosterCard, RosterStatus, SettingsPutBody, SettingsView, StateSnapshot, Task, TaskEvent,
 } from '@agent-office/shared';
 
@@ -26,7 +26,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
-const qs = (params: Record<string, string | number | undefined>): string => {
+const qs = (params: Record<string, string | number | boolean | undefined>): string => {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') p.set(k, String(v));
   const s = p.toString();
@@ -59,7 +59,8 @@ export const api = {
   createProject: (b: CreateProjectBody) => post<Project>('/api/projects', b),
   editProject: (id: number, b: EditProjectBody) => request<Project>('PATCH', `/api/projects/${id}`, b),
   gitInit: (id: number) => post<Project>(`/api/projects/${id}/git-init`),
-  tasks: (q: { projectId?: number; agentId?: number }) => get<Task[]>(`/api/tasks${qs(q)}`),
+  /** `automated`: only automation runs (true) or only the owner's own tasks (false). */
+  tasks: (q: { projectId?: number; agentId?: number; automated?: boolean }) => get<Task[]>(`/api/tasks${qs(q)}`),
   task: (id: number, beforeSeq?: number) =>
     get<{ task: Task; events: TaskEvent[]; approvals: Approval[] }>(`/api/tasks/${id}${qs({ beforeSeq })}`),
   createTask: (b: CreateTaskBody) => post<Task>('/api/tasks', b),
@@ -68,6 +69,13 @@ export const api = {
   resume: (id: number, extraBudgetUsd?: number) =>
     post<Task>(`/api/tasks/${id}/resume`, extraBudgetUsd === undefined ? {} : { extraBudgetUsd }),
   decide: (id: number, b: ApprovalDecisionBody) => post<Approval>(`/api/approvals/${id}`, b),
+  automations: () => get<Automation[]>('/api/automations'),
+  createAutomation: (b: CreateAutomationBody) => post<Automation>('/api/automations', b),
+  editAutomation: (id: number, b: EditAutomationBody) => request<Automation>('PATCH', `/api/automations/${id}`, b),
+  deleteAutomation: (id: number) => request<void>('DELETE', `/api/automations/${id}`),
+  runAutomation: (id: number) => post<AutomationRun>(`/api/automations/${id}/run`),
+  /** Newest first; older ones with `beforeId`. */
+  automationRuns: (id: number, beforeId?: number) => get<AutomationRun[]>(`/api/automations/${id}/runs${qs({ beforeId })}`),
   settings: () => get<SettingsView>('/api/settings'),
   putSettings: (b: SettingsPutBody) => request<SettingsView>('PUT', '/api/settings', b),
 };

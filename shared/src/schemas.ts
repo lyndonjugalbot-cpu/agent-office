@@ -216,6 +216,8 @@ export const StateSnapshot = z.object({
   tasks: z.array(Task),
   approvals: z.array(Approval),
   automations: z.array(Automation),
+  /** Whether this server starts automations on time. Only the desktop app does; elsewhere the owner starts them. */
+  schedulesRun: z.boolean(),
   settings: SettingsView,
   todaySpendUsd: z.number(),
   roster: RosterStatus,

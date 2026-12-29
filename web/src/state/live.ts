@@ -1,7 +1,7 @@
 import type { ServerEvent, StateSnapshot, TaskStatus } from '@agent-office/shared';
 
 /** A task reaching one of these has its final cost, so the day's spend is refetched (spec §11.4). */
-const FINISHED: TaskStatus[] = ['done', 'failed', 'stopped', 'budget_reached', 'interrupted'];
+export const FINISHED: TaskStatus[] = ['done', 'failed', 'stopped', 'budget_reached', 'interrupted'];
 
 export interface LiveSyncDeps {
   fetchState(): Promise<StateSnapshot>;

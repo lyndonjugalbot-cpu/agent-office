@@ -4,7 +4,7 @@ import { createLiveSync } from '../src/state/live';
 import { initialState, reduce, type OfficeState } from '../src/state/reduce';
 
 const base: StateSnapshot = {
-  team: [], departments: [], divisions: [], projects: [], tasks: [], approvals: [], automations: [],
+  team: [], departments: [], divisions: [], projects: [], tasks: [], approvals: [], automations: [], schedulesRun: true,
   settings: { defaultBudgetUsd: 5, concurrency: 3, claude: { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: null, held: null }, providers: [], providerOrder: ['claude', 'chatgpt', 'gemini'] }, todaySpendUsd: 0,
   roster: { available: true, error: null, updatedAt: null },
   planUsage: { windows: {}, limitedUntil: null, updatedAt: null },

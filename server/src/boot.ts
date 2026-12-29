@@ -62,6 +62,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
       ...(o.home !== undefined ? { home: o.home } : {}),
       ...(o.bundledRosterDir !== undefined ? { bundledRosterDir: o.bundledRosterDir } : {}),
       ...(o.engine !== undefined ? { engine: o.engine } : {}),
+      schedulesRun: Boolean(o.automationClock),
     });
     deps.scheduler.recoverOnStartup();
     if (o.syncRosterOnStart !== false) {
