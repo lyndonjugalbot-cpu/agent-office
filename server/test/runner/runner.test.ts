@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { NOT_SIGNED_IN_MESSAGE, RATE_LIMIT_MESSAGE, SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CEO_DIVISION, type ServerEvent } from '@agent-office/shared';
+import { CEO_DIVISION, RUN_STEP_LIMIT, type ServerEvent } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { appPaths } from '../../src/config/paths.js';
@@ -119,6 +119,8 @@ describe('Runner', () => {
     build([[{ result: { costUsd: 0 } }]]);
     await runner.run({ ...req, agent: ceo });
     expect(engine.calls[0]!.readOnly).toBe(true);
+    // The CEO's planning run gets the same step limit as any run (no-budgets spec §3).
+    expect(engine.calls[0]!.stepLimit).toBe(RUN_STEP_LIMIT);
     const fellBack = store.tasks.update(task.id, { runProvider: 'chatgpt', sessionId: null });
     build([[{ result: { costUsd: 0 } }]]);
     await runner.run({ ...req, agent: ceo, task: fellBack });
@@ -135,22 +137,23 @@ describe('Runner', () => {
     expect(store.events.list(task.id).find((e) => e.kind === 'action_failed')?.summary).toBeDefined();
   });
 
-  it('passes cwd, model, remaining budget, resume and persona', async () => {
+  it('passes cwd, model, the step limit, resume and persona', async () => {
     await runFake([{ result: { costUsd: 0 } }]);
     expect(engine.calls[0]).toMatchObject({
-      cwd: project.folderPath, model: agent.model, budgetUsd: 3.5, resumeSessionId: 's1', prompt: 'go',
+      cwd: project.folderPath, model: agent.model, stepLimit: RUN_STEP_LIMIT, resumeSessionId: 's1', prompt: 'go',
     });
+    expect(engine.calls[0]).not.toHaveProperty('budgetUsd');
     expect(engine.calls[0]!.systemPromptAppend).toContain('- You are Vid in the Marketing department, working for one person.');
   });
 
-  it('budget subtype maps to budget_reached', async () => {
-    const o = await runFake([{ result: { subtype: 'error_max_budget_usd', costUsd: 5 } }]);
-    expect(o).toEqual({ status: 'budget_reached', costUsd: 5, error: null });
+  it('a Claude run that reaches its step limit is limit_reached', async () => {
+    const o = await runFake([{ result: { subtype: 'error_max_turns', costUsd: 0.2 } }]);
+    expect(o).toEqual({ status: 'limit_reached', costUsd: 0.2, error: null });
   });
 
-  it('I2: the budget subtype is budget_reached even when flagged is_error', async () => {
-    const o = await runFake([{ result: { subtype: 'error_max_budget_usd', costUsd: 5, isError: true } }]);
-    expect(o).toEqual({ status: 'budget_reached', costUsd: 5, error: null });
+  it('I2: the step limit is limit_reached even when flagged is_error', async () => {
+    const o = await runFake([{ result: { subtype: 'error_max_turns', costUsd: 0.2, isError: true } }]);
+    expect(o).toEqual({ status: 'limit_reached', costUsd: 0.2, error: null });
   });
 
   it('other subtype fails, naming the subtype in a sentence', async () => {
@@ -269,15 +272,11 @@ describe('Runner', () => {
 });
 
 describe('Runner fix round 1', () => {
-  it('I1: no budget left returns budget_reached without calling the engine', async () => {
-    const t = store.tasks.update(task.id, { costUsd: 5 });
-    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'budget_reached', costUsd: 0, error: null });
-    expect(engine.calls).toHaveLength(0);
-  });
-  it('M1: a remainder under $0.01 is budget_reached without calling the engine', async () => {
-    const t = store.tasks.update(task.id, { costUsd: 4.995 });
-    expect(await runner.run({ ...req, task: t })).toEqual({ status: 'budget_reached', costUsd: 0, error: null });
-    expect(engine.calls).toHaveLength(0);
+  it('a task whose old budget is spent still runs', async () => {
+    const t = store.tasks.update(task.id, { budgetUsd: 0.5, costUsd: 0.9 });
+    build([[{ result: { costUsd: 0 } }]]);
+    expect(await runner.run({ ...req, task: t })).toMatchObject({ status: 'done' });
+    expect(engine.calls).toHaveLength(1);
   });
   it('M4: an AbortError when nobody stopped the run is a failure, not a stop', async () => {
     build([[]]);
@@ -460,9 +459,9 @@ describe('Runner group C round 2', () => {
         yield { kind: 'session', sessionId: 's1', apiKeySource: 'none' };
         yield { kind: 'error', code: 'overloaded', text: 'Overloaded' };
         yield next;
-        yield { kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: 1, durationMs: 1, isError: true };
+        yield { kind: 'result', subtype: 'error_max_structured_output_retries', costUsd: 0, numTurns: 1, durationMs: 1, isError: true };
       };
-      expect((await runner.run(req)).error).toBe('The agent stopped with an error (error_max_turns).');
+      expect((await runner.run(req)).error).toBe('The agent stopped with an error (error_max_structured_output_retries).');
     }
   });
 });
@@ -907,15 +906,24 @@ describe('Runner: each agent on its own provider', () => {
     expect(await runner.run(onChatGPT())).toMatchObject({ status: 'waiting_for_plan', resetsAt: new Date(new Date(T).getTime() + 2 * 3_600_000) });
   });
 
-  it('the step cap ends as budget_reached', async () => {
+  it('a ChatGPT run at its step limit is limit_reached', async () => {
     buildBoth([], [{ result: { subtype: 'error_max_turns', costUsd: 0 } }]);
-    expect(await runner.run(onChatGPT())).toEqual({ status: 'budget_reached', costUsd: 0, error: null });
+    expect(await runner.run(onChatGPT())).toEqual({ status: 'limit_reached', costUsd: 0, error: null });
+    expect(chatgptEngine.calls[0]!.stepLimit).toBe(RUN_STEP_LIMIT);
   });
 
-  it('a ChatGPT task runs even when the dollar budget is spent: its cap is steps', async () => {
-    store.tasks.update(task.id, { costUsd: 5 });
-    buildBoth([], [{ result: { costUsd: 0 } }]);
-    expect(await runner.run(onChatGPT())).toMatchObject({ status: 'done' });
+  it('a fallback run gets the same step limit, and its max-turns ending is limit_reached', async () => {
+    // A Claude agent's task that fell back to ChatGPT.
+    const fellBack = store.tasks.update(task.id, { runProvider: 'chatgpt', sessionId: null });
+    buildBoth([], [{ result: { subtype: 'error_max_turns', costUsd: 0 } }]);
+    expect(await runner.run({ ...req, task: fellBack })).toMatchObject({ status: 'limit_reached' });
+    expect(chatgptEngine.calls[0]!.stepLimit).toBe(RUN_STEP_LIMIT);
+    // A ChatGPT agent's task that fell back to Claude.
+    const gpt = onChatGPT();
+    const back = store.tasks.update(task.id, { runProvider: 'claude', sessionId: null });
+    buildBoth([{ result: { subtype: 'error_max_turns', costUsd: 0.1 } }], []);
+    expect(await runner.run({ ...gpt, task: back })).toMatchObject({ status: 'limit_reached' });
+    expect(claudeEngine.calls[0]!.stepLimit).toBe(RUN_STEP_LIMIT);
   });
 
   it('marks ChatGPT actions as sandboxed, and Claude\'s not', async () => {
