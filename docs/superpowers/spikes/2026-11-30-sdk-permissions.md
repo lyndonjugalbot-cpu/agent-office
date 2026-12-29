@@ -17,6 +17,11 @@ and the sanitised fixture `server/test/fixtures/sdk-messages.json` was reviewed 
 - **Conditions 2, 4, 5 verified (2026-12-19):** `pnpm test:smoke` passed end-to-end on the recorded findings
   with `apiKeySource: 'none'` and zero overage events.
 
+**Local network check (2026-12-29): blocked.** `pnpm --filter @agent-office/server spike:local-api` ran one agent on
+macOS with the shipped gate and sandbox. Both of its plain `curl` calls (a GET to `localhost` and a POST to `127.0.0.1`)
+failed to connect to a stand-in server that was answering outside the sandbox, and no request arrived. The check covers
+Claude agents on macOS and plain `curl` only.
+
 ## What the defaults mean
 
 | Finding | Default | Effect on the gate |
