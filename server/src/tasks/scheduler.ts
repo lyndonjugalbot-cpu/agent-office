@@ -19,7 +19,8 @@ import { asProvider, type Team } from '../team/team.js';
 
 const SNAPSHOT_RECENT = 50;
 /** Unfinished tasks: always in the snapshot. A task waiting for the plan resumes by itself, so it is one too. */
-const LIVE: TaskStatus[] = ['queued', 'waiting_for_plan', ...ACTIVE_STATUSES];
+/** Tasks that haven't ended. */
+export const LIVE: TaskStatus[] = ['queued', 'waiting_for_plan', ...ACTIVE_STATUSES];
 const NOT_LIVE = TASK_STATUSES.filter((s) => !LIVE.includes(s));
 export const FIRED_MESSAGE = 'This agent has left the team.';
 const NO_BUDGET_MESSAGE = 'Add budget to continue this task';

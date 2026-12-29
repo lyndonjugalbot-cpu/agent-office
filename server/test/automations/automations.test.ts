@@ -50,6 +50,43 @@ describe('create and edit', () => {
     const weekly: Schedule = { kind: 'weekly', day: 1, time: '08:00' };
     expect(h.automations.edit(id, { schedule: weekly })).toMatchObject({ enabled: false, nextRunAt: null, schedule: weekly });
   });
+  it('turning off stops a scheduled run that has not started yet', () => {
+    h.sched.create({ agentId: h.agents[0]!, projectId: h.projectId, instructions: 'mine' }); // the agent is busy, so the run queues
+    const { id } = h.automations.create(h.body());
+    for (const [day, status] of [[29, 'queued'], [30, 'waiting_for_plan']] as const) {
+      h.automations.edit(id, { enabled: true });
+      due(id, local(day, 9));
+      h.store.tasks.update(h.task(id).id, { status });
+      h.automations.edit(id, { name: 'Still on' });
+      expect(h.task(id).status).toBe(status);
+      h.automations.edit(id, { enabled: false });
+      expect(h.task(id)).toMatchObject({ status: 'stopped', startedAt: null });
+    }
+    expect(view(id)).toMatchObject({ enabled: false, lastRun: { status: 'stopped' }, problem: null });
+  });
+  it('turning off leaves a run that started, or that the owner started or took over', () => {
+    const working = h.automations.create(h.body()).id;
+    due(working, local(29, 9));
+    h.automations.edit(working, { enabled: false });
+    expect(h.task(working).status).toBe('working');
+    // It started, then reached the plan's limit: it still finishes.
+    h.store.tasks.update(h.task(working).id, { status: 'waiting_for_plan' });
+    h.automations.edit(working, { enabled: true });
+    h.automations.edit(working, { enabled: false });
+    expect(h.task(working).status).toBe('waiting_for_plan');
+    h.store.tasks.update(h.task(working).id, { status: 'working' }); // as it really is, for the cleanup
+
+    const byHand = h.automations.create(h.body()).id;
+    h.automations.runNow(byHand);
+    h.automations.edit(byHand, { enabled: false });
+    expect(h.task(byHand).status).toBe('queued');
+
+    const taken = h.automations.create(h.body()).id;
+    due(taken, local(30, 9));
+    h.automations.takeOver(h.task(taken).id);
+    h.automations.edit(taken, { enabled: false });
+    expect(h.task(taken).status).toBe('queued');
+  });
   it('refuses an unknown or fired agent and an unknown project', () => {
     const step = { agentId: h.agents[0]!, projectId: h.projectId, instructions: 'x' };
     const { id } = h.automations.create(h.body());
@@ -183,6 +220,22 @@ describe('firing and removing', () => {
     expect(h.store.tasks.get(taskId!)).toBeDefined();
     expect(h.events.at(-1)).toEqual({ type: 'automation.updated', automations: [] });
   });
+});
+
+it('cannot be removed while the owner has an older run going again', async () => {
+  const { id } = h.automations.create(h.body());
+  const older = h.automations.runNow(id).taskId!;
+  h.sched.stop(older);
+  await h.ended(older);
+  const newer = h.automations.runNow(id).taskId!;
+  h.sched.stop(newer);
+  await h.ended(newer);
+  h.sched.resume(older);
+  expect(h.store.tasks.get(older)!.status).toBe('working');
+  expect(() => h.automations.remove(id)).toThrow(ConflictError);
+  h.sched.stop(older);
+  await h.ended(older);
+  expect(() => h.automations.remove(id)).not.toThrow();
 });
 
 describe('while the owner is away', () => {

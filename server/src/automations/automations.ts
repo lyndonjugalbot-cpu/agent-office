@@ -7,7 +7,7 @@ import { ConflictError, NotFoundError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
 import type { AutomationRow, AutomationRunRow, Store, TaskRow } from '../store/types.js';
-import { FIRED_MESSAGE, type TaskScheduler } from '../tasks/scheduler.js';
+import { FIRED_MESSAGE, LIVE, type TaskScheduler } from '../tasks/scheduler.js';
 
 /** Runs kept per automation. Older ones are deleted with their tasks and activity. */
 export const RUNS_KEPT = 200;
@@ -43,7 +43,7 @@ export class Automations {
   constructor(
     private readonly d: {
       store: Store;
-      scheduler: Pick<TaskScheduler, 'create'>;
+      scheduler: Pick<TaskScheduler, 'create' | 'stop'>;
       projects: Pick<Projects, 'get'>;
       events: EventBus;
       defaultBudgetUsd: () => number;
@@ -94,6 +94,7 @@ export class Automations {
         ...(turnedOn ? { offReason: null } : {}),
       });
     });
+    if (before.enabled && !enabled) this.stopWaitingRun(id);
     this.announce();
     return this.view(row);
   }
@@ -102,7 +103,9 @@ export class Automations {
   remove(id: number): void {
     const { store } = this.d;
     this.live(id);
-    if (!ended(store.automationRuns.latestTask(id))) throw new ConflictError('Stop the current run before deleting this automation.');
+    // Not only its newest run: the owner may have replied to an older one.
+    const going = store.tasks.list({ statuses: LIVE, automated: true }).some((t) => this.runOf(t.id)?.automationId === id);
+    if (going) throw new ConflictError('Stop the current run before deleting this automation.');
     const at = this.now().toISOString();
     store.automations.update(id, { enabled: false, nextRunAt: null, deletedAt: at, updatedAt: at });
     this.announce();
@@ -233,6 +236,14 @@ export class Automations {
   private createTask(run: AutomationRunRow): void {
     const { agentId, projectId, instructions, budgetUsd } = this.step(run.automationId);
     this.d.scheduler.create({ agentId, projectId, instructions, budgetUsd }, { automationRunId: run.id });
+  }
+
+  /** Off means nothing more starts by itself: a scheduled run still waiting for its turn or for the plan never starts. */
+  private stopWaitingRun(id: number): void {
+    const task = this.d.store.automationRuns.latestTask(id);
+    if (!task || task.startedAt !== null || !LIVE.includes(task.status)) return;
+    const run = this.runOf(task.id);
+    if (run?.trigger === 'schedule' && run.unattended) this.d.scheduler.stop(task.id);
   }
 
   /** The run's task couldn't be created: the run becomes a skip. Never throws. */
