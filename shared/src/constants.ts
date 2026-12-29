@@ -14,8 +14,8 @@ export const PROVIDER_LABELS: Record<Provider, string> = { claude: 'Claude', cha
 export const PROVIDER_MODELS: Record<Provider, readonly string[]> = { claude: MODELS, chatgpt: ['default'], gemini: ['default'] };
 export const DEFAULT_MODELS: Record<Provider, string> = { claude: DEFAULT_MODEL, chatgpt: 'default', gemini: 'default' };
 /** Providers whose engine exists. The others can be seen but not hired yet. */
-/** Tool steps per run for providers that report no cost (ChatGPT, Gemini): their size cap (spec §5). */
-export const PROVIDER_TURN_CAP = 60;
+/** Steps a task gets each time the owner starts or continues it, the CEO's planning included: Claude's SDK turns, ChatGPT's tool steps (no-budgets spec §3). */
+export const RUN_STEP_LIMIT = 60;
 export const RUNNABLE_PROVIDERS: readonly Provider[] = ['claude', 'chatgpt'];
 export const DEFAULT_PROVIDER_ORDER: readonly Provider[] = ['claude', 'chatgpt', 'gemini'];
 
@@ -26,10 +26,6 @@ export function isProviderOrder(v: unknown): v is Provider[] {
   return Array.isArray(v) && v.length === PROVIDERS.length && PROVIDERS.every((p) => v.includes(p));
 }
 export const CHEAP_TEST_MODEL: Model = 'claude-haiku-5-5';
-export const DEFAULT_BUDGET_USD = 5;
-/** The allowed range for any budget in USD (a task's, the default, or the extra one to continue with). */
-export const BUDGET_MIN_USD = 0.1;
-export const BUDGET_MAX_USD = 100;
 export const DEFAULT_CONCURRENCY = 3;
 export const CONCURRENCY_MIN = 1;
 export const CONCURRENCY_MAX = 4;
@@ -42,12 +38,13 @@ export const TASK_STATUSES = [
   'done',
   'failed',
   'stopped',
-  'budget_reached',
+  /** The task used its RUN_STEP_LIMIT steps: continuing it gives it as many again (no-budgets spec §3). */
+  'limit_reached',
   'interrupted',
 ] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export const ACTIVE_STATUSES: TaskStatus[] = ['working', 'waiting_for_you'];
-export const RESUMABLE_STATUSES: TaskStatus[] = ['failed', 'stopped', 'budget_reached', 'interrupted'];
+export const RESUMABLE_STATUSES: TaskStatus[] = ['failed', 'stopped', 'limit_reached', 'interrupted'];
 export const REPLYABLE_STATUSES: TaskStatus[] = ['done', ...RESUMABLE_STATUSES];
 export const RESUME_PROMPT = 'Continue the task from where you stopped.';
 export const DENY_DEFAULT_MESSAGE = 'The owner denied this action.';
@@ -107,8 +104,6 @@ export const isCeo = (a: { division: string }): boolean => a.division === CEO_DI
 export const CEO_NICKNAME = 'CEO';
 export const CEO_EMOJI = '👔';
 export const CEO_COLOR = '#d4af37';
-/** Each planning task's budget. */
-export const CEO_PLAN_BUDGET_USD = 1;
 export const JOB_TEXT_MAX = 4000;
 export const JOB_STEPS_MAX = 6;
 /** One earlier step's final message in a handover, and all of them together (CEO spec §7.1). */
@@ -125,7 +120,7 @@ export const JOB_HOLDS = ['blocked', 'check', 'agent_gone', 'folder_missing', 'c
 export type JobHold = (typeof JOB_HOLDS)[number];
 /**
  * What a job shows. `plan_failed`: the CEO's answer couldn't be read twice. `queued`: approved, waiting for the job
- * before it in the project. `stopped`: its current task failed, was stopped, reached its budget or was interrupted.
+ * before it in the project. `stopped`: its current task failed, was stopped, reached its step limit or was interrupted.
  */
 export const JOB_STATUSES = ['planning', 'question', 'proposed', 'plan_failed', 'queued', 'running', 'held', 'stopped', 'done', 'ended'] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];

@@ -27,11 +27,14 @@ const BEHIND_PROBLEMS: Partial<Record<TaskStatus, string>> = {
 };
 const ENDED_PROBLEMS: Partial<Record<TaskStatus, string>> = {
   failed: 'The last run failed.',
-  budget_reached: 'The last run reached its budget.',
+  limit_reached: 'The last run reached its step limit.',
   interrupted: 'The last run was interrupted.',
 };
 
 const HELD_PROBLEM = 'The last run is waiting for you.';
+
+/** A step with exactly what an automation shows and runs of it: the stored row's unused budget stays behind (no-budgets spec §7). */
+const plain = ({ agentId, projectId, instructions, checkAfter }: AutomationStep): AutomationStep => ({ agentId, projectId, instructions, checkAfter });
 
 const ended = (t: TaskRow | undefined): boolean => t === undefined || REPLYABLE_STATUSES.includes(t.status);
 
@@ -59,7 +62,6 @@ export class Automations {
       scheduler: Pick<TaskScheduler, 'create' | 'stop'>;
       projects: Pick<Projects, 'get'>;
       events: EventBus;
-      defaultBudgetUsd: () => number;
       now?: () => Date;
       /** The jobs, which run a multi-step automation's runs. Asked for when needed: they are made after this. */
       pipelines?: () => Pipelines;
@@ -266,8 +268,8 @@ export class Automations {
       pipelines.startPipeline(run, steps);
       return;
     }
-    const { agentId, projectId, instructions, budgetUsd } = steps[0]!;
-    this.d.scheduler.create({ agentId, projectId, instructions, budgetUsd }, { automationRunId: run.id });
+    const { agentId, projectId, instructions } = steps[0]!;
+    this.d.scheduler.create({ agentId, projectId, instructions }, { automationRunId: run.id });
   }
 
   /**
@@ -329,7 +331,7 @@ export class Automations {
   private steps(id: number): AutomationStep[] {
     const steps = this.d.store.automations.steps(id);
     if (steps.length === 0) throw new Error(`Automation ${id} has no step`);
-    return steps;
+    return steps.map(plain);
   }
 
   private schedule(a: AutomationRow): Schedule {
@@ -347,8 +349,7 @@ export class Automations {
   }
 
   /**
-   * Every step's agent is on the team and its project exists, one project for all. Fills in the default budget; the
-   * last step is never checked.
+   * Every step's agent is on the team and its project exists, one project for all. The last step is never checked.
    */
   private checkSteps(steps: CreateAutomationBody['steps']): AutomationStep[] {
     if (steps.some((s) => s.projectId !== steps[0]!.projectId)) throw new ValidationError('Every step works in one project.');
@@ -356,7 +357,7 @@ export class Automations {
       if (!this.d.store.agents.get(s.agentId)) throw new NotFoundError('Agent not found');
       this.d.projects.get(s.projectId);
       const step = {
-        agentId: s.agentId, projectId: s.projectId, instructions: s.instructions, budgetUsd: s.budgetUsd ?? this.d.defaultBudgetUsd(),
+        agentId: s.agentId, projectId: s.projectId, instructions: s.instructions,
         checkAfter: i < steps.length - 1 && (s.checkAfter ?? false),
       };
       if (this.agentGone(step)) throw new ConflictError(FIRED_MESSAGE);
@@ -376,7 +377,7 @@ export class Automations {
     const lastTask = automationRuns.latestTask(a.id);
     return {
       id: a.id, name: a.name, enabled: a.enabled, schedule: this.schedule(a), nextRunAt: a.nextRunAt,
-      steps: automations.steps(a.id).map(({ agentId, projectId, instructions, budgetUsd, checkAfter }) => ({ agentId, projectId, instructions, budgetUsd, checkAfter })),
+      steps: automations.steps(a.id).map(plain),
       offReason: a.offReason === AGENT_FIRED ? AGENT_FIRED : null,
       lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, problem: this.problem(a, last, lastTask),
     };

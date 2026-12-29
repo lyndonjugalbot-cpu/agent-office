@@ -127,7 +127,7 @@ describe('analyse', () => {
     for (const mutate of [
       (o: Observations) => { o.run1.error = 'boom'; },
       (o: Observations) => { o.run1.initTools = []; },
-      (o: Observations) => { o.run1.resultSubtype = 'error_max_budget_usd'; },
+      (o: Observations) => { o.run1.resultSubtype = 'error_max_turns'; },
     ]) {
       const o = good();
       mutate(o);

@@ -18,20 +18,39 @@ beforeEach(() => { h = new Harness(); });
 afterEach(async () => { vi.restoreAllMocks(); await h.close(); });
 
 describe('create and edit', () => {
-  it('works out the next run, fills in the default budget and announces it', () => {
+  it('works out the next run and announces it', () => {
     const a = h.automations.create(h.body());
     expect(a).toEqual({
       id: a.id, name: 'Daily report', enabled: true, schedule: DAILY, nextRunAt: nextRun(DAILY, h.now).toISOString(), offReason: null,
-      steps: [{ agentId: h.agents[0], projectId: h.projectId, instructions: 'Write the report', budgetUsd: 5, checkAfter: false }],
+      steps: [{ agentId: h.agents[0], projectId: h.projectId, instructions: 'Write the report', checkAfter: false }],
       lastRun: null, lastTaskId: null, problem: null,
     });
     expect(h.automations.list()).toEqual([a]);
     expect(h.events.at(-1)).toEqual({ type: 'automation.updated', automations: [a] });
   });
-  it('keeps a given budget, and one created off has no next run', () => {
+  it('one created off has no next run, and a budget sent with a step is dropped', () => {
     const steps = [{ agentId: h.agents[0]!, projectId: h.projectId, instructions: 'x', budgetUsd: 2 }];
     const a = h.automations.create(h.body({ enabled: false, steps }));
-    expect(a).toMatchObject({ enabled: false, nextRunAt: null, steps: [{ budgetUsd: 2 }] });
+    expect(a).toMatchObject({ enabled: false, nextRunAt: null });
+    expect(a.steps).toEqual([{ agentId: h.agents[0], projectId: h.projectId, instructions: 'x', checkAfter: false }]);
+    expect(h.store.automations.steps(a.id).map((s) => s.budgetUsd)).toEqual([0]);
+    const sent = { ...steps[0]!, budgetUsd: 1000 };
+    const edited = h.automations.edit(a.id, { steps: [sent] });
+    expect(edited.steps[0]).not.toHaveProperty('budgetUsd');
+    expect(h.store.automations.steps(a.id).map((s) => s.budgetUsd)).toEqual([0]);
+  });
+  it('an automation saved with step budgets runs, and its view has none (no-budgets spec §7)', async () => {
+    h.script(DONE);
+    const { id } = h.automations.create(h.body());
+    // As 0.3.0 saved it: the step carries the budget its owner set.
+    const saved = { agentId: h.agents[0]!, projectId: h.projectId, instructions: 'Write the report', budgetUsd: 5, checkAfter: false };
+    h.store.automations.setSteps(id, [saved]);
+    expect(h.store.automations.steps(id)[0]!.budgetUsd).toBe(5);
+    expect(h.automations.list().find((a) => a.id === id)!.steps).toEqual([{ agentId: h.agents[0], projectId: h.projectId, instructions: 'Write the report', checkAfter: false }]);
+    const { taskId } = h.automations.runNow(id);
+    expect(h.store.tasks.get(taskId!)!.budgetUsd).toBe(0);
+    await h.ended(taskId!);
+    expect(h.store.tasks.get(taskId!)!.status).toBe('done');
   });
   it('turning off clears the next run; turning on works it out from now', () => {
     const { id } = h.automations.create(h.body());
@@ -368,8 +387,8 @@ describe('problem', () => {
     await h.ended(h.task(id).id);
     expect(problem(id)).toBe('The last run failed.');
     const task = h.task(id).id;
-    h.store.tasks.update(task, { status: 'budget_reached' });
-    expect(problem(id)).toBe('The last run reached its budget.');
+    h.store.tasks.update(task, { status: 'limit_reached' });
+    expect(problem(id)).toBe('The last run reached its step limit.');
     h.store.tasks.update(task, { status: 'interrupted' });
     expect(problem(id)).toBe('The last run was interrupted.');
     h.store.tasks.update(task, { status: 'working' });

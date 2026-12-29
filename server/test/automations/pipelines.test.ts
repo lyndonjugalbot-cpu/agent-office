@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CreateAutomationBody } from '@agent-office/shared';
-import { DONE, FAIL, Harness, HOLD } from './harness.js';
+import { DONE, FAIL, Harness, HOLD, LIMIT } from './harness.js';
 
 /** CEO spec §8: an automation with several steps runs each time as an approved job with no CEO. */
 let h: Harness;
@@ -14,8 +14,8 @@ afterEach(async () => {
 const twoSteps = (o: { check?: boolean } = {}): CreateAutomationBody => ({
   name: 'Review and fix', schedule: { kind: 'daily', time: '09:00' }, enabled: true,
   steps: [
-    { agentId: h.agents[0]!, projectId: h.projectId, instructions: 'Review the project', budgetUsd: 1, checkAfter: o.check ?? false },
-    { agentId: h.agents[1]!, projectId: h.projectId, instructions: 'Fix the top problem', budgetUsd: 2, checkAfter: false },
+    { agentId: h.agents[0]!, projectId: h.projectId, instructions: 'Review the project', checkAfter: o.check ?? false },
+    { agentId: h.agents[1]!, projectId: h.projectId, instructions: 'Fix the top problem', checkAfter: false },
   ],
 });
 const jobOf = (runId: number) => h.store.jobs.list({ automationRunId: runId })[0];
@@ -40,6 +40,22 @@ describe('a scheduled pipeline', () => {
     expect(view.jobId).toBe(job.id);
     expect(view.steps.map((s) => s.status)).toEqual(['done', 'done']);
     expect(view.status).toBe('done');
+  });
+
+  it('a pipeline step at its step limit stops the run there, and the problem says so (no-budgets spec §5)', async () => {
+    h.script(LIMIT, DONE, DONE);
+    const a = h.automations.create(twoSteps());
+    const run = h.automations.runNow(a.id);
+    const job = jobOf(run.id)!;
+    await h.until(() => h.store.tasks.list({ jobId: job.id })[0]?.status === 'limit_reached');
+    await settle();
+    expect(h.store.tasks.list({ jobId: job.id }).map((t) => [t.jobStep, t.status, t.budgetUsd])).toEqual([[0, 'limit_reached', 0]]);
+    expect(h.automations.list().find((x) => x.id === a.id)!.problem).toBe('The last run reached its step limit.');
+    expect(h.automations.runs(a.id)[0]).toMatchObject({ status: 'limit_reached', jobStatus: 'stopped' });
+    // Continue gives the step another run, and the second step follows.
+    h.sched.resume(h.store.tasks.list({ jobId: job.id })[0]!.id);
+    await h.until(() => h.store.jobs.get(job.id)!.phase === 'done');
+    expect(h.automations.list().find((x) => x.id === a.id)!.problem).toBeNull();
   });
 
   it('a one-step automation still runs as a plain task, with no job', async () => {

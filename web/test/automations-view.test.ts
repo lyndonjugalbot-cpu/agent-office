@@ -6,22 +6,24 @@ import {
 
 const automation = (over: Partial<Automation> = {}): Automation => ({
   id: 1, name: 'Tidy up', enabled: true, schedule: { kind: 'weekly', day: 1, time: '18:30' },
-  steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', budgetUsd: 1.5, checkAfter: false }],
+  steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', checkAfter: false }],
   nextRunAt: null, offReason: null, lastRun: null, lastTaskId: null, problem: null, ...over,
 });
 const run = (over: Partial<AutomationRun> = {}): AutomationRun => ({
   id: 1, automationId: 1, trigger: 'schedule', dueAt: '2026-12-29T09:00:00.000Z', createdAt: '2026-12-29T09:00:00.000Z',
   skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', jobId: null, jobStatus: null, steps: [], ...over,
 });
-const full: AutomationDraft = { ...emptyDraft(5), name: 'Tidy up', agentId: 2, projectId: 3, instructions: 'Tidy the notes' };
+const full: AutomationDraft = { ...emptyDraft(), name: 'Tidy up', agentId: 2, projectId: 3, instructions: 'Tidy the notes' };
 
 describe('drafts', () => {
-  it('an empty draft runs daily at 9:00 with the default budget', () =>
-    expect(emptyDraft(2.5)).toEqual({ name: '', agentId: null, projectId: null, instructions: '', schedule: { kind: 'daily', time: '09:00' }, budget: '2.5' }));
+  it('an empty draft runs daily at 9:00', () => {
+    expect(emptyDraft()).toEqual({ name: '', agentId: null, projectId: null, instructions: '', schedule: { kind: 'daily', time: '09:00' } });
+    expect(emptyDraft()).not.toHaveProperty('budget');
+  });
 
   it('the daily report fills in everything but the agent and project', () =>
-    expect(dailyReportDraft(5)).toEqual({
-      name: 'Daily project report', agentId: null, projectId: null, schedule: { kind: 'daily', time: '09:00' }, budget: '5',
+    expect(dailyReportDraft()).toEqual({
+      name: 'Daily project report', agentId: null, projectId: null, schedule: { kind: 'daily', time: '09:00' },
       instructions:
         "Review this project folder and write a short report in reports/, named with today's date (for example 2027-01-15.md). Cover what changed recently, what needs attention, and suggested next steps. Don't change any other files.",
     }));
@@ -29,7 +31,7 @@ describe('drafts', () => {
   it('a complete draft becomes the request, trimmed', () =>
     expect(draftBody({ ...full, name: ' Tidy up ', instructions: ' Tidy the notes\n' })).toEqual({
       name: 'Tidy up', enabled: true, schedule: { kind: 'daily', time: '09:00' },
-      steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', budgetUsd: 5, checkAfter: false }],
+      steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', checkAfter: false }],
     }));
 
   it.each<[string, Partial<AutomationDraft>]>([
@@ -38,8 +40,6 @@ describe('drafts', () => {
     ['no agent', { agentId: null }],
     ['no project', { projectId: null }],
     ['blank instructions', { instructions: ' \n' }],
-    ['a budget of 0.05', { budget: '0.05' }],
-    ['a budget of 101', { budget: '101' }],
     ['a cleared time', { schedule: { kind: 'daily', time: '' } }],
   ])('%s is not ready to save', (_, over) => expect(draftBody({ ...full, ...over })).toBeNull());
 
@@ -47,28 +47,45 @@ describe('drafts', () => {
     const a = automation();
     expect(draftBody(draftOf(a))).toEqual({ name: a.name, enabled: true, schedule: a.schedule, steps: a.steps });
   });
+
+  it('a draft made from an automation saved with step budgets saves without them (no-budgets spec §7)', () => {
+    // As a 0.3.0 server answered: every step carries a budget.
+    const old = automation({
+      steps: [
+        { agentId: 2, projectId: 3, instructions: 'Review', budgetUsd: 5, checkAfter: true },
+        { agentId: 4, projectId: 3, instructions: 'Fix', budgetUsd: 5, checkAfter: false },
+      ] as unknown as Automation['steps'],
+    });
+    const d = draftOf(old);
+    expect(d).not.toHaveProperty('budget');
+    for (const card of d.more ?? []) expect(card).not.toHaveProperty('budget');
+    expect(draftBody(d)!.steps).toEqual([
+      { agentId: 2, projectId: 3, instructions: 'Review', checkAfter: true },
+      { agentId: 4, projectId: 3, instructions: 'Fix', checkAfter: false },
+    ]);
+    expect(editBody(d)!.steps).toEqual(draftBody(d)!.steps);
+  });
 });
 
 describe('pipeline drafts', () => {
   const pipeline = automation({
     steps: [
-      { agentId: 2, projectId: 3, instructions: 'Review', budgetUsd: 1.5, checkAfter: true },
-      { agentId: 4, projectId: 3, instructions: 'Fix', budgetUsd: 2, checkAfter: false },
+      { agentId: 2, projectId: 3, instructions: 'Review', checkAfter: true },
+      { agentId: 4, projectId: 3, instructions: 'Fix', checkAfter: false },
     ],
   });
   it('the steps after the first become cards, and come back in order', () => {
     const d = draftOf(pipeline);
-    expect(d).toMatchObject({ agentId: 2, instructions: 'Review', checkAfter: true, more: [{ agentId: 4, instructions: 'Fix', budget: '2', checkAfter: false }] });
+    expect(d).toMatchObject({ agentId: 2, instructions: 'Review', checkAfter: true, more: [{ agentId: 4, instructions: 'Fix', checkAfter: false }] });
     expect(draftBody(d)!.steps).toEqual(pipeline.steps);
   });
   it('the first step is never checked when it is the only one', () =>
-    expect(draftBody({ ...full, checkAfter: true, more: [] })!.steps).toEqual([{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', budgetUsd: 5, checkAfter: false }]));
+    expect(draftBody({ ...full, checkAfter: true, more: [] })!.steps).toEqual([{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', checkAfter: false }]));
   it('the last card is never checked', () =>
-    expect(draftBody({ ...full, more: [{ agentId: 4, instructions: 'Fix', budget: '1', checkAfter: true }] })!.steps.map((s) => s.checkAfter)).toEqual([false, false]));
+    expect(draftBody({ ...full, more: [{ agentId: 4, instructions: 'Fix', checkAfter: true }] })!.steps.map((s) => s.checkAfter)).toEqual([false, false]));
   it.each<[string, Partial<AutomationDraft>]>([
-    ['a card with no agent', { more: [{ agentId: null, instructions: 'Fix', budget: '1', checkAfter: false }] }],
-    ['a card with no words', { more: [{ agentId: 4, instructions: ' ', budget: '1', checkAfter: false }] }],
-    ['a card with a bad budget', { more: [{ agentId: 4, instructions: 'Fix', budget: '0', checkAfter: false }] }],
+    ['a card with no agent', { more: [{ agentId: null, instructions: 'Fix', checkAfter: false }] }],
+    ['a card with no words', { more: [{ agentId: 4, instructions: ' ', checkAfter: false }] }],
   ])('%s is not ready to save', (_, over) => expect(draftBody({ ...full, ...over })).toBeNull());
   it('lists the agents in order', () => {
     expect(agentsText(pipeline, [{ id: 2, nickname: 'Maya' }, { id: 4, nickname: 'Leo' }])).toBe('Maya → Leo');
@@ -125,7 +142,7 @@ it('hasProblem is true when any automation needs attention', () => {
 
 describe('runLine', () => {
   it("a multi-step run shows its job's status, not its newest step's", () => {
-    const step = (taskId: number | null) => ({ agentId: 2, instructions: 'x', budgetUsd: 1, checkAfter: false, taskId, status: null, result: null, costUsd: 0 });
+    const step = (taskId: number | null) => ({ agentId: 2, instructions: 'x', checkAfter: false, taskId, status: null, result: null, costUsd: 0 });
     const two = [step(7), step(null)];
     expect(runLine(run({ jobId: 4, jobStatus: 'held', steps: two })).status).toBe('Waiting for you');
     expect(runLine(run({ jobId: 4, jobStatus: 'running', status: 'working', steps: [step(7), step(8)] })).status).toBe('Step 2 of 2');
@@ -147,10 +164,15 @@ describe('runLine', () => {
     expect(runLine(run({ createdAt: '2026-12-29T09:05:00.000Z' })).late).toBe(false);
     expect(runLine(run({ createdAt: '2026-12-29T09:05:01.000Z' })).late).toBe(true);
   });
-  it('counts declined steps and shows the usage', () => {
-    expect(runLine(run({ declined: 1 })).notes).toContain('1 risky step declined');
-    expect(runLine(run({ declined: 2 })).notes).toContain('2 risky steps declined');
-    expect(runLine(run({ costUsd: 0.5 })).notes).toEqual(['≈ $0.50 usage']);
+  it('counts declined steps', () => {
+    expect(runLine(run({ declined: 1 })).notes).toEqual(['1 risky step declined']);
+    expect(runLine(run({ declined: 2 })).notes).toEqual(['2 risky steps declined']);
+  });
+  it('never says what a run used (no-budgets spec §4)', () => {
+    const line = runLine(run({ costUsd: 0.5, declined: 1 }));
+    expect(line.notes).toEqual(['1 risky step declined']);
+    expect(JSON.stringify(line)).not.toMatch(/\$|usage/);
+    expect(runLine(run({ costUsd: 0.5 })).notes).toEqual([]);
   });
   it.each<[Partial<AutomationRun>, string]>([
     [{ skipReason: 'still_running', skipCount: 1 }, 'Skipped: an earlier run was still going'],

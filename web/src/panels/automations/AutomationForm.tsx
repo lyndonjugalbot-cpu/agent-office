@@ -1,11 +1,10 @@
 import {
-  AUTOMATION_NAME_MAX, BUDGET_MAX_USD, BUDGET_MIN_USD, isCeo, JOB_STEPS_MAX, nextRun, Schedule, type Automation,
+  AUTOMATION_NAME_MAX, isCeo, JOB_STEPS_MAX, nextRun, Schedule, type Automation,
 } from '@agent-office/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../api';
 import { useOffice } from '../../state/store';
 import { useNow } from '../../state/useNow';
-import { BUDGET_HINT, parseBudget } from '../budget';
 import { StepsEditor } from '../ceo/StepsEditor';
 import { draftBody, draftOf, editBody, whenText, planNote, withKind, type AutomationDraft } from './view';
 
@@ -19,7 +18,6 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 export function AutomationForm({ automation, start, onDone }: { automation?: Automation; start: AutomationDraft; onDone: () => void }) {
   const team = useOffice((s) => s.snapshot!.team);
   const allProjects = useOffice((s) => s.snapshot!.projects);
-  const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const setScreen = useOffice((s) => s.setScreen);
   const [draft, setDraft] = useState<AutomationDraft>(automation ? draftOf(automation) : start);
   // What the form opened with: leaving with anything else asks first (CEO spec §9.4).
@@ -36,19 +34,15 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
   const projects = allProjects.filter((p) => p.folderExists || p.id === keep);
   const agent = agents.find((a) => a.id === draft.agentId);
   const project = projects.find((p) => p.id === draft.projectId);
-  // Only Claude reports a cost; another provider's run is held to its step cap, so its budget is never asked for.
-  const priced = !agent || agent.provider === 'claude';
+  // Another provider's agent works in its own sandbox, and the form says so.
+  const sandboxed = !!agent && agent.provider !== 'claude';
   // An agent who left counts as not chosen yet: the owner picks another one before saving.
   const ready: AutomationDraft = {
     ...draft,
     agentId: agent?.id ?? null,
     projectId: project?.id ?? null,
-    budget: priced || parseBudget(draft.budget) !== null ? draft.budget : String(defaultBudget),
-    // Cards whose agent left count as not chosen; an agent without a cost has no budget field, so it takes the default.
-    more: (draft.more ?? []).map((m) => {
-      const a = agents.find((x) => x.id === m.agentId);
-      return { ...m, agentId: a?.id ?? null, budget: !a || a.provider === 'claude' || parseBudget(m.budget) !== null ? m.budget : String(defaultBudget) };
-    }),
+    // Cards whose agent left count as not chosen.
+    more: (draft.more ?? []).map((m) => ({ ...m, agentId: agents.find((x) => x.id === m.agentId)?.id ?? null })),
   };
   const dirty = JSON.stringify(draft) !== initial;
   // Leaving the screen, or opening another automation's runs, asks first too.
@@ -96,7 +90,7 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
         </select>
       </label>
       {agents.length === 0 && <p className="text-xs text-warn">You have no agents yet. <button type="button" className={link} onClick={() => setScreen('hiring')}>Hire one</button></p>}
-      {!priced && <p data-testid="automation-sandboxed" className="text-xs text-muted">This agent works only inside the project folder and can't go online.</p>}
+      {sandboxed && <p data-testid="automation-sandboxed" className="text-xs text-muted">This agent works only inside the project folder and can't go online.</p>}
       <label className="block">Project
         <select data-testid="automation-project" required value={project?.id ?? ''} onChange={(e) => set({ projectId: Number(e.target.value) })} className={field}>
           <option value="" disabled>Choose a project</option>
@@ -136,12 +130,6 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
       </div>
       {note && <p className="text-xs text-warn">{note}</p>}
       {next && <p data-testid="automation-next" className="text-xs text-muted">{automation && !automation.enabled ? 'Once switched on, it runs next' : 'Next run'}: {next}</p>}
-      {priced && (
-        <label className="block">Budget for each run (USD)
-          <input data-testid="automation-budget" type="number" required min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" value={draft.budget} onChange={(e) => set({ budget: e.target.value })} className={field} />
-          <span className="text-xs text-muted">{BUDGET_HINT}</span>
-        </label>
-      )}
       <div className="space-y-2">
         {(draft.more?.length ?? 0) > 0 && (
           <label className="flex items-center gap-2">
@@ -149,7 +137,7 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
             Check with me after step 1, before the next step
           </label>
         )}
-        <StepsEditor steps={draft.more ?? []} onChange={(more) => set({ more })} first={2} min={0} max={JOB_STEPS_MAX - 1} total={false} testId="automation-steps" />
+        <StepsEditor steps={draft.more ?? []} onChange={(more) => set({ more })} first={2} min={0} max={JOB_STEPS_MAX - 1} testId="automation-steps" />
         {(draft.more?.length ?? 0) > 0 && <p className="text-xs text-muted">Each step starts when the one before it is done, in the same project, with its results.</p>}
       </div>
       <p className="text-xs text-muted">Risky steps wait 15 minutes for your answer, then they're declined and the agent carries on without them.</p>

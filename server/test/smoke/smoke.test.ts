@@ -127,7 +127,7 @@ describe.skipIf(!ENABLED)('smoke: the Claude engine on the Claude subscription',
     });
     const proj = store.projects.insert({ name: 'Smoke', folderPath: project, brief: 'Smoke test', createdAt: T() });
     const task = store.tasks.insert({
-      projectId: proj.id, agentId: agent.id, instructions: PROMPT, status: 'working', budgetUsd: 0.5, costUsd: 0, sessionId: null,
+      projectId: proj.id, agentId: agent.id, instructions: PROMPT, status: 'working', budgetUsd: 0, costUsd: 0, sessionId: null,
       error: null, createdAt: T(), startedAt: T(), finishedAt: null, nextPrompt: null,
     });
 

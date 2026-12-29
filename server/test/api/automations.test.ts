@@ -66,7 +66,13 @@ describe('automation routes', () => {
     const made = await call('POST', '/api/automations', body());
     expect(made.statusCode).toBe(201);
     const a: Automation = made.json();
-    expect(a).toMatchObject({ name: 'Daily report', enabled: true, problem: null, steps: [{ budgetUsd: 5 }] });
+    expect(a).toMatchObject({ name: 'Daily report', enabled: true, problem: null });
+    expect(a.steps[0]).not.toHaveProperty('budgetUsd');
+    // A client that still sends a budget is answered, and the budget is dropped (no-budgets spec §6).
+    const old = await call('POST', '/api/automations', { ...body(), name: 'Old client', steps: body().steps.map((s: object) => ({ ...s, budgetUsd: 1000 })) });
+    expect(old.statusCode).toBe(201);
+    expect(old.json().steps[0]).not.toHaveProperty('budgetUsd');
+    expect((await call('DELETE', `/api/automations/${old.json().id}`)).statusCode).toBe(204);
     expect((await call('GET', '/api/automations')).json()).toEqual([a]);
     const edited = await call('PATCH', `/api/automations/${a.id}`, { name: 'Morning report', enabled: false });
     expect(edited.statusCode).toBe(200);

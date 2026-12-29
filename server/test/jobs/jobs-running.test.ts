@@ -3,7 +3,7 @@ import type { JobStep } from '@agent-office/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConflictError, NotFoundError, ValidationError } from '../../src/errors.js';
 import { buildHandover, stepNote } from '../../src/jobs/handover.js';
-import { FAIL, HOLD, JobsHarness, T, answers, says } from './harness.js';
+import { FAIL, HOLD, JobsHarness, LIMIT, T, answers, says } from './harness.js';
 import type { FakeStep } from '../../src/runner/fake-engine.js';
 
 let h: JobsHarness;
@@ -336,6 +336,59 @@ describe('lists', () => {
     expect(h.jobs.list({}).map((j) => j.id)).toEqual([b, a]);
     expect(h.jobs.list({ beforeId: b }).map((j) => j.id)).toEqual([a]);
     expect(h.jobs.snapshot().map((j) => j.id).sort()).toEqual([a, b].sort());
+  });
+});
+
+describe('no budgets (no-budgets spec §5, §7)', () => {
+  it('a step that reaches its step limit stops the job, and the next job in the project can start', async () => {
+    h = new JobsHarness([answers(PLAN), answers(PLAN), LIMIT, says('B done.'), says('Designed after all.'), says('Built.')]);
+    const a = await proposed([], 'A');
+    const b = await proposed([], 'B');
+    h.jobs.approve(a, [h.step('maya'), h.step('leo')]);
+    h.jobs.approve(b, [h.step('iris')]);
+    await h.settle();
+    const first = h.jobs.view(a);
+    expect(first).toMatchObject({ status: 'stopped', currentStep: 0 });
+    expect(first.steps.map((s) => s.status)).toEqual(['limit_reached', null]);
+    expect(h.tasksOf(a).filter((t) => t.jobStep === 1)).toEqual([]);
+    expect(h.jobs.view(b).status).toBe('done');
+    // Continue gives the step another run, and the rest of the job follows.
+    h.sched.resume(first.steps[0]!.taskId!);
+    await h.settle();
+    expect(h.jobs.view(a).status).toBe('done');
+  });
+
+  it('a job approved by 0.3.0 with step budgets runs, and its view has none', async () => {
+    start([says('Designed.'), says('Built.')]);
+    const id = await proposed([]);
+    h.jobs.approve(id, [h.step('maya', 'd', { checkAfter: true }), h.step('leo')]);
+    await h.settle();
+    expect(h.jobs.view(id).status).toBe('held');
+    // As 0.3.0 saved it: every step carries the budget its owner approved.
+    h.store.jobs.update(id, { stepsJson: JSON.stringify([
+      { agentId: h.agents.maya, instructions: 'd', budgetUsd: 5, checkAfter: true },
+      { agentId: h.agents.leo, instructions: 'Build', budgetUsd: 5, checkAfter: false },
+    ]) });
+    h.jobs.continue(id);
+    await h.settle();
+    const job = h.jobs.view(id);
+    expect(job.status).toBe('done');
+    for (const s of job.steps) expect(s).not.toHaveProperty('budgetUsd');
+    expect(h.tasksOf(id).map((t) => t.budgetUsd)).toEqual([0, 0, 0]);
+  });
+
+  it('a plan the CEO proposed in 0.3.0 shows without its budgets', async () => {
+    start([]);
+    const id = await proposed([]);
+    h.store.jobs.update(id, { planJson: JSON.stringify({ kind: 'plan', plan: { summary: 's', steps: [{ agentId: h.agents.maya, instructions: 'd', budgetUsd: 1, checkAfter: false }], missing: [] } }) });
+    expect(h.jobs.view(id).plan).toEqual({ summary: 's', steps: [{ agentId: h.agents.maya, instructions: 'd', checkAfter: false }], missing: [] });
+  });
+
+  it('stores the steps the owner approves without a budget, whatever was sent', async () => {
+    start([HOLD]);
+    const id = await proposed([]);
+    h.jobs.approve(id, [{ ...h.step('maya'), budgetUsd: 1000 } as JobStep]);
+    expect(JSON.parse(h.store.jobs.get(id)!.stepsJson!)).toEqual([{ agentId: h.agents.maya, instructions: 'Work as maya', checkAfter: false }]);
   });
 });
 

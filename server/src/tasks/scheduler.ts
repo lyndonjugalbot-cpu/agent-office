@@ -13,7 +13,7 @@ import { redactSecrets } from '../redact.js';
 import { explainError } from '../runner/explain-error.js';
 import { buildFirstPrompt, taskInstructions } from '../runner/persona.js';
 import { buildHandoff, gitChanges } from './handoff.js';
-import { hasBudgetLeft, isSignInFailure, type RunOutcome, type Runner } from '../runner/runner.js';
+import { isSignInFailure, type RunOutcome, type Runner } from '../runner/runner.js';
 import type { Store, TaskRow } from '../store/types.js';
 import { asProvider, type Team } from '../team/team.js';
 
@@ -23,7 +23,6 @@ const SNAPSHOT_RECENT = 50;
 export const LIVE: TaskStatus[] = ['queued', 'waiting_for_plan', ...ACTIVE_STATUSES];
 const NOT_LIVE = TASK_STATUSES.filter((s) => !LIVE.includes(s));
 export const FIRED_MESSAGE = 'This agent has left the team.';
-const NO_BUDGET_MESSAGE = 'Add budget to continue this task';
 /** setTimeout's longest delay: a later reset re-arms when this one fires. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -64,7 +63,7 @@ export class TaskScheduler {
       team: Team;
       projects: Projects;
       /** `providerOrder`: where a task falls back when its provider reaches its limit (spec §6); empty: no fallback. */
-      settings: () => { concurrency: number; defaultBudgetUsd: number; providerOrder: readonly Provider[] };
+      settings: () => { concurrency: number; providerOrder: readonly Provider[] };
       /** A provider's work starts only while this is true for it (its sign-in known and good). */
       signedIn: (p: Provider) => boolean;
       /** A run ended with a sign-in failure (`message`, its error): the owner's sign-in should be checked again. */
@@ -108,7 +107,7 @@ export class TaskScheduler {
   }
 
   view(taskId: number): Task {
-    const { nextPrompt: _n, sessionCostUsd: _s, sessionProvider: _p, handover: _h, runProvider, ...rest } = this.get(taskId);
+    const { nextPrompt: _n, sessionCostUsd: _s, sessionProvider: _p, handover: _h, budgetUsd: _b, stepsUsed: _u, runProvider, ...rest } = this.get(taskId);
     return { ...rest, currentAction: this.d.runner.currentAction(taskId), runningOn: runProvider ?? null };
   }
 
@@ -141,7 +140,7 @@ export class TaskScheduler {
    * `handover`: the job it is for, its step (none for the CEO's planning task) and what it hears about the job.
    */
   create(b: CreateTaskBody, o: { automationRunId?: number; jobId?: number; jobStep?: number; handover?: string } = {}): Task {
-    const { store, settings } = this.d;
+    const { store } = this.d;
     const agentId = this.activeAgent(b.agentId);
     if (isCeo(this.d.team.getRow(agentId)) && o.jobId === undefined) throw new ConflictError('Give the CEO a job instead.');
     const project = this.d.projects.get(b.projectId);
@@ -150,7 +149,8 @@ export class TaskScheduler {
     const handover = o.handover ?? null;
     const row = store.tasks.insert({
       projectId: project.id, agentId, instructions: b.instructions, status: 'queued',
-      budgetUsd: b.budgetUsd ?? settings().defaultBudgetUsd, costUsd: 0, sessionId: null, error: null,
+      // The budget column is unused but NOT NULL, so every task writes 0 (no-budgets spec §7).
+      budgetUsd: 0, costUsd: 0, sessionId: null, error: null,
       createdAt: this.now().toISOString(), startedAt: null, finishedAt: null,
       automationRunId, jobId: o.jobId ?? null, jobStep: o.jobStep ?? null, handover,
       nextPrompt: buildFirstPrompt(project.brief, taskInstructions({ instructions: b.instructions, automationRunId, handover })),
@@ -165,24 +165,21 @@ export class TaskScheduler {
     const row = this.get(taskId);
     this.activeAgent(row.agentId);
     if (!REPLYABLE_STATUSES.includes(row.status)) throw new ConflictError('Task is still running');
-    if (!hasBudgetLeft(row.budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
     this.d.beforeRequeue?.(row);
     return this.requeue(row, this.promptFor(row, o.hidden ? `${text}\n\n${o.hidden}` : text), {}, text);
   }
 
-  resume(taskId: number, extraBudgetUsd?: number): Task {
+  /** Continuing starts the step limit again, so nothing has to be added first (no-budgets spec §3). */
+  resume(taskId: number): Task {
     const row = this.get(taskId);
     if (!RESUMABLE_STATUSES.includes(row.status)) throw new ConflictError('Task cannot be resumed from its current state');
     this.activeAgent(row.agentId);
-    const budgetUsd = row.budgetUsd + (extraBudgetUsd ?? 0);
-    // Only Claude's tasks have a dollar cap; another provider's continue with a fresh step cap (spec §5).
-    if (this.providerOf(row) === 'claude' && !hasBudgetLeft(budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
     this.d.beforeRequeue?.(row);
-    return this.requeue(row, this.promptFor(row), extraBudgetUsd ? { budgetUsd } : {});
+    return this.requeue(row, this.promptFor(row), {});
   }
 
   private requeue(row: TaskRow, nextPrompt: string, patch: Partial<TaskRow>, reply?: string): Task {
-    this.d.store.tasks.update(row.id, { ...patch, status: 'queued', nextPrompt, error: null, finishedAt: null });
+    this.d.store.tasks.update(row.id, { ...patch, status: 'queued', nextPrompt, error: null, finishedAt: null, stepsUsed: 0 });
     // Record the owner's words before clients see the queue change or a handoff reads the history.
     if (reply !== undefined) {
       const event = this.d.store.events.append(row.id, 'replied', reply, undefined, this.now().toISOString());

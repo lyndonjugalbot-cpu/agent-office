@@ -7,7 +7,7 @@ const never = { canUseTool: async () => { throw new Error('not consulted'); }, p
 
 const params = (over: Partial<EngineRunParams> = {}): EngineRunParams => ({
   prompt: 'Make notes.txt', cwd: '/work/project', systemPromptAppend: 'You are Ada, a Senior Developer.', model: 'default',
-  budgetUsd: 5, permissions: never, abortSignal: new AbortController().signal, ...over,
+  stepLimit: 60, permissions: never, abortSignal: new AbortController().signal, ...over,
 });
 
 type Call = { kind: 'start' | 'resume'; id?: string; options: ThreadOptions; input?: string; signal?: AbortSignal };
@@ -100,9 +100,9 @@ describe('CodexEngine', () => {
 
   it('stops at the step cap with a max-turns result', async () => {
     const f = fakeClient([started, cmd('a'), cmd('b'), cmd('c'), 'hang']);
-    const out = await collect(new CodexEngine({ client: () => f.client, credential: () => 'none', turnCap: 2 }).run(params()));
+    const out = await collect(new CodexEngine({ client: () => f.client, credential: () => 'none' }).run(params({ stepLimit: 2 })));
     expect(out.map((m) => m.kind)).toEqual(['session', 'tool_use', 'tool_use', 'result']);
-    expect(out.at(-1)).toMatchObject({ kind: 'result', subtype: 'error_max_turns', costUsd: 0, isError: false });
+    expect(out.at(-1)).toMatchObject({ kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: 2, isError: false });
     expect(f.calls[0]!.signal?.aborted).toBe(true);
   });
 

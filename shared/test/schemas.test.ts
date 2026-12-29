@@ -20,6 +20,12 @@ import {
   DEPARTMENT_TEMPLATE_LABELS,
   CreateAutomationBody,
   EditAutomationBody,
+  AutomationStepBody,
+  JobStep,
+  ResumeBody,
+  RUN_STEP_LIMIT,
+  TASK_STATUSES,
+  RESUMABLE_STATUSES,
 } from '../src/index.js';
 
 describe('shared schemas', () => {
@@ -90,10 +96,8 @@ describe('automation bodies', () => {
     expect(CreateAutomationBody.safeParse({ ...body, name: 'x'.repeat(81) }).success).toBe(false);
     expect(CreateAutomationBody.safeParse({ ...body, name: '   ' }).success).toBe(false);
   });
-  it('needs instructions, and a budget in the allowed range', () => {
+  it('needs instructions', () => {
     expect(CreateAutomationBody.safeParse({ ...body, steps: [{ ...step, instructions: '' }] }).success).toBe(false);
-    expect(CreateAutomationBody.safeParse({ ...body, steps: [{ ...step, budgetUsd: 0 }] }).success).toBe(false);
-    expect(CreateAutomationBody.safeParse({ ...body, steps: [{ ...step, budgetUsd: 2 }] }).success).toBe(true);
   });
   it('an edit takes any of the fields, never fills one in, and rejects unknown ones', () => {
     expect(EditAutomationBody.parse({ name: 'New' })).toEqual({ name: 'New' });
@@ -103,23 +107,39 @@ describe('automation bodies', () => {
 });
 
 describe('jobs', () => {
-  const step = { agentId: 2, instructions: 'Build it', budgetUsd: 3, checkAfter: false };
+  const step = { agentId: 2, instructions: 'Build it', checkAfter: false };
   it('take a project and 1 to 4,000 characters of text', () => {
     expect(CreateJobBody.safeParse({ projectId: 1, text: 'x' }).success).toBe(true);
     expect(CreateJobBody.safeParse({ projectId: 1, text: '' }).success).toBe(false);
     expect(CreateJobBody.safeParse({ projectId: 1, text: '   ' }).success).toBe(false);
     expect(CreateJobBody.safeParse({ projectId: 1, text: 'x'.repeat(JOB_TEXT_MAX + 1) }).success).toBe(false);
   });
-  it('take 1 to 6 steps with budgets in range', () => {
+  it('take 1 to 6 steps', () => {
     expect(JobStepsBody.safeParse({ steps: [step] }).success).toBe(true);
     expect(JobStepsBody.safeParse({ steps: [] }).success).toBe(false);
     expect(JobStepsBody.safeParse({ steps: Array(JOB_STEPS_MAX + 1).fill(step) }).success).toBe(false);
-    expect(JobStepsBody.safeParse({ steps: [{ ...step, budgetUsd: 0.05 }] }).success).toBe(false);
     expect(JobStepsBody.safeParse({ steps: [{ ...step, instructions: ' ' }] }).success).toBe(false);
-    expect(JobStepsBody.parse({ steps: [{ agentId: 2, instructions: 'x', budgetUsd: 1 }] }).steps[0]!.checkAfter).toBe(false);
+    expect(JobStepsBody.parse({ steps: [{ agentId: 2, instructions: 'x' }] }).steps[0]!.checkAfter).toBe(false);
   });
   it('continue with or without new steps', () => {
     expect(ContinueJobBody.safeParse({}).success).toBe(true);
     expect(ContinueJobBody.safeParse({ steps: [step] }).success).toBe(true);
+  });
+});
+
+describe('no budgets', () => {
+  it('a task body that still sends a budget is accepted and the budget dropped', () =>
+    expect(CreateTaskBody.parse({ agentId: 1, projectId: 2, instructions: 'x', budgetUsd: 5 })).toEqual({ agentId: 1, projectId: 2, instructions: 'x' }));
+  it('job and automation steps drop a budget', () => {
+    expect(JobStep.parse({ agentId: 1, instructions: 'x', budgetUsd: 1000 })).toEqual({ agentId: 1, instructions: 'x', checkAfter: false });
+    expect(AutomationStepBody.parse({ agentId: 1, projectId: 2, instructions: 'x', budgetUsd: 5 })).not.toHaveProperty('budgetUsd');
+  });
+  it('resume takes no extra budget', () => expect(ResumeBody.parse({ extraBudgetUsd: 3 })).toEqual({}));
+  it('settings refuse a default budget', () => expect(SettingsPutBody.safeParse({ defaultBudgetUsd: 5 }).success).toBe(false));
+  it('one step limit and the renamed status', () => {
+    expect(RUN_STEP_LIMIT).toBe(60);
+    expect(TASK_STATUSES).toContain('limit_reached');
+    expect((TASK_STATUSES as readonly string[]).includes('budget_reached')).toBe(false);
+    expect(RESUMABLE_STATUSES).toEqual(['failed', 'stopped', 'limit_reached', 'interrupted']);
   });
 });

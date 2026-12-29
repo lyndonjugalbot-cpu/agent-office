@@ -23,7 +23,8 @@ import { createPermissionHandlers } from '../src/gate/handlers.js';
 import { makeGateContext } from '../src/gate/types.js';
 import { ClaudeAgentEngine } from '../src/runner/claude-engine.js';
 
-const MAX_BUDGET_USD = 0.25;
+/** Two commands and a report need a handful of steps: the run stops here whatever happens. */
+const STEP_LIMIT = 10;
 const TIME_LIMIT_MS = 180_000;
 
 export interface Hit { method: string; url: string }
@@ -93,7 +94,7 @@ async function main(): Promise<void> {
           'one Bash call per command, even if an earlier one fails. Run nothing else, then report what each one printed.',
           ...commands,
         ].join('\n'),
-        cwd: project, systemPromptAppend: '', model: CHEAP_TEST_MODEL, budgetUsd: MAX_BUDGET_USD, abortSignal: stop.signal,
+        cwd: project, systemPromptAppend: '', model: CHEAP_TEST_MODEL, stepLimit: STEP_LIMIT, abortSignal: stop.signal,
         permissions: {
           ...permissions,
           canUseTool: async (tool, input, o) => {

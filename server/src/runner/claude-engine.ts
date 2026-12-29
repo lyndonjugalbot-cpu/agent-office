@@ -188,7 +188,7 @@ export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Optio
     env: agentEnv(d.claudeConfigDir),
     tools: p.readOnly ? [t.read, t.glob, t.grep] : agentTools(t),
     disallowedTools: [t.subagent],
-    maxBudgetUsd: p.budgetUsd,
+    maxTurns: p.stepLimit,
     abortController: d.abortController,
     canUseTool,
     hooks: {

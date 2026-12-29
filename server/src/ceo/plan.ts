@@ -1,4 +1,4 @@
-import { BUDGET_MAX_USD, BUDGET_MIN_USD, JOB_STEPS_MAX, PROVIDER_LABELS, type JobPlan, type JobStep, type Provider } from '@agent-office/shared';
+import { JOB_STEPS_MAX, PROVIDER_LABELS, type JobPlan, type JobStep, type Provider } from '@agent-office/shared';
 
 /** One hired agent as the CEO sees it. `role`: the roster's one-line description. */
 export interface TeamLine { id: number; nickname: string; department: string; role: string; provider: Provider }
@@ -14,8 +14,6 @@ export const CEO_PERSONA = [
 ].join(' ');
 
 const NO_ANSWER = 'End your final message with one json block: either a plan or a question, as described.';
-const money = (n: number) => `$${n.toFixed(2).replace(/\.00$/, '')}`;
-const RANGE = `${money(BUDGET_MIN_USD)} to ${money(BUDGET_MAX_USD)}`;
 
 /**
  * The objects in the message's fenced blocks tagged json or nothing, last first, and why the last block that isn't
@@ -66,18 +64,15 @@ export function parsePlan(message: string | null, team: { id: number; nickname: 
     const agentId = agentOf(r.agent, n, team);
     if (typeof agentId === 'string') return { kind: 'error', error: agentId };
     if (typeof r.instructions !== 'string' || !r.instructions.trim()) return { kind: 'error', error: `Step ${n} has no instructions.` };
-    const budget = r.budgetUsd;
-    if (typeof budget !== 'number' || !(budget >= BUDGET_MIN_USD && budget <= BUDGET_MAX_USD)) {
-      return { kind: 'error', error: `Step ${n}'s budget must be a number from ${RANGE}.` };
-    }
-    steps.push({ agentId, instructions: r.instructions.trim(), budgetUsd: budget, checkAfter: r.checkAfter === true && n < raw.length });
+    // A budget a model still adds is ignored: steps have none (no-budgets spec §6).
+    steps.push({ agentId, instructions: r.instructions.trim(), checkAfter: r.checkAfter === true && n < raw.length });
   }
   const missing = Array.isArray(obj.missing) ? obj.missing.filter((m): m is string => typeof m === 'string' && m.trim() !== '').map((m) => m.trim()) : [];
   return { kind: 'plan', plan: { summary: typeof obj.summary === 'string' ? obj.summary.trim() : '', steps, missing } };
 }
 
 /** What the CEO's planning task hears besides the job (CEO spec §5.1): the team, the rules and the answer format. */
-export function buildCeoBriefing(team: TeamLine[], defaultBudgetUsd: number): string {
+export function buildCeoBriefing(team: TeamLine[]): string {
   const lines = team.length
     ? team.map((t) => `- ${t.id} · ${t.nickname} · ${t.department} · ${t.role} · ${PROVIDER_LABELS[t.provider]}${t.provider === 'claude' ? '' : ", can't go online"}`)
     : ['Nobody is on the team yet. Name the roles the job needs in "missing", and plan nothing until the owner hires them.'];
@@ -89,7 +84,6 @@ export function buildCeoBriefing(team: TeamLine[], defaultBudgetUsd: number): st
       '- Read the project folder to understand the work.',
       `- Split the job into 1 to ${JOB_STEPS_MAX} steps. They run one after another in this project folder.`,
       "- Each agent sees only the project folder, its own instructions and the earlier steps' final messages, so write instructions that stand on their own.",
-      `- Give each step a budget from ${RANGE}. ${money(defaultBudgetUsd)} is the usual choice. Only Claude agents are held to it.`,
       '- Set "checkAfter" to true on a step whose work the owner should look at before the next step starts.',
       '- If the job needs a role nobody on the team has, name it in "missing" and plan with the agents there are.',
       "- If the job isn't clear enough to plan, ask the owner one question instead.",
@@ -97,7 +91,7 @@ export function buildCeoBriefing(team: TeamLine[], defaultBudgetUsd: number): st
     [
       'End your final message with one json block. Either a plan:',
       '```json',
-      '{ "summary": "One sentence on the plan.", "steps": [{ "agent": 4, "instructions": "What this agent does and hands on.", "budgetUsd": 5, "checkAfter": false }], "missing": [] }',
+      '{ "summary": "One sentence on the plan.", "steps": [{ "agent": 4, "instructions": "What this agent does and hands on.", "checkAfter": false }], "missing": [] }',
       '```',
       'or a question:',
       '```json',

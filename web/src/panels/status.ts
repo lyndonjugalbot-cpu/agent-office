@@ -11,7 +11,7 @@ const LABELS: Record<AgentStatus, string> = {
   done: 'Done',
   failed: 'Failed',
   stopped: 'Stopped',
-  budget_reached: 'Reached its size cap',
+  limit_reached: 'Reached its step limit',
   interrupted: 'Interrupted',
 };
 
@@ -24,7 +24,7 @@ export function statusText(status: AgentStatus, limitedUntil: string | null, now
 }
 
 /** Statuses that show a red marker in the office until the owner opens the task. */
-export const ALERT_STATUSES: TaskStatus[] = ['failed', 'budget_reached', 'interrupted'];
+export const ALERT_STATUSES: TaskStatus[] = ['failed', 'limit_reached', 'interrupted'];
 
 const newer = (a: Task, b: Task): boolean => a.createdAt > b.createdAt || (a.createdAt === b.createdAt && a.id > b.id);
 

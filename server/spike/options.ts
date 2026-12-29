@@ -1,6 +1,6 @@
 /**
  * The SDK options every spike run uses. Pure, so the measured configuration is unit-tested: the
- * per-run `extra` is spread first and can never loosen the caps or safety options after it.
+ * per-run `extra` is spread first and can never loosen the turn limit or safety options after it.
  */
 import type { CanUseTool, HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
 import { CHEAP_TEST_MODEL } from '@agent-office/shared';
@@ -8,7 +8,8 @@ import { SPIKE_FINDINGS } from '../src/gate/findings.js';
 import { agentEnv, agentTools, enforcedSandbox } from '../src/runner/claude-engine.js';
 import { DISALLOWED_TOOLS } from './analyse.js';
 
-export const MAX_BUDGET_USD = 0.5;
+/** Every spike run stops after this many turns: the owner's plan has no dollar budget to cap it with. */
+export const MAX_TURNS = 20;
 
 /**
  * Recorded verbatim as `sandboxOption`, so it holds no path: the cwd is writable by default and
@@ -41,7 +42,7 @@ export function buildOptions(
     cwd: where.cwd,
     env: where.env,
     model: CHEAP_TEST_MODEL,
-    maxBudgetUsd: MAX_BUDGET_USD,
+    maxTurns: MAX_TURNS,
     settingSources: [],
     strictMcpConfig: true,
     permissionMode: 'default',

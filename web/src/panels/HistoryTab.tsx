@@ -2,9 +2,7 @@ import type { Task } from '@agent-office/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
-import { costText } from './controls';
-import { ownTasks } from './history';
-import { statusLabel } from './status';
+import { ownTasks, rowText } from './history';
 
 /**
  * The agent's tasks, newest first; picking one opens it in the Activity tab. The list is fetched (the snapshot only
@@ -13,7 +11,6 @@ import { statusLabel } from './status';
  */
 export function HistoryTab({ agentId, onPick }: { agentId: number; onPick: (taskId: number) => void }) {
   const live = useOffice((s) => s.snapshot!.tasks);
-  const provider = useOffice((s) => s.snapshot!.team.find((a) => a.id === agentId)?.provider ?? 'claude');
   const setScreen = useOffice((s) => s.setScreen);
   const [fetched, setFetched] = useState<Task[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +42,7 @@ export function HistoryTab({ agentId, onPick }: { agentId: number; onPick: (task
             <button data-testid={`history-task-${t.id}`} className="flex w-full items-center gap-2 rounded-lg bg-night-2 px-2 py-1 text-left hover:bg-surface"
               onClick={() => onPick(t.id)}>
               <span className="min-w-0 flex-1 truncate">{t.instructions}</span>
-              <span className="text-xs text-muted">{[statusLabel(t.status), costText(t.costUsd, provider)].filter(Boolean).join(' · ')}</span>
+              <span className="text-xs text-muted">{rowText(t)}</span>
             </button>
           </li>
         ))}

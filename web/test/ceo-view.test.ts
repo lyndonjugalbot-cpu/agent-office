@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { firstWords, holdText, jobNeedsOwner, olderCursor, planDraft, statusText, stepLabel, stepsBody, type StepDraft } from '../src/panels/ceo/view';
 
 const step = (over: Partial<JobStepView> = {}): JobStepView => ({
-  agentId: 2, instructions: 'Do it', budgetUsd: 1, checkAfter: false, taskId: null, status: null, costUsd: 0, result: null, ...over,
+  agentId: 2, instructions: 'Do it', checkAfter: false, taskId: null, status: null, costUsd: 0, result: null, ...over,
 });
 const job = (over: Partial<Job> = {}): Job => ({
   id: 1, projectId: 1, text: 'Build a contact page with a form and a thank-you note', automationRunId: null,
@@ -78,33 +78,38 @@ describe('stepLabel', () => {
 describe('planDraft and stepsBody', () => {
   const team = [agent(2), agent(3, { provider: 'chatgpt' }), agent(4, { firedAt: '2026-12-01T00:00:00.000Z' }), agent(1, { division: '_ceo', rosterSlug: '_ceo' })];
   it('turns steps into drafts and back', () => {
-    const drafts = planDraft([{ agentId: 2, instructions: 'Design', budgetUsd: 1.5, checkAfter: true }, { agentId: 2, instructions: 'Build', budgetUsd: 2, checkAfter: false }]);
+    const drafts = planDraft([{ agentId: 2, instructions: 'Design', checkAfter: true }, { agentId: 2, instructions: 'Build', checkAfter: false }]);
     expect(drafts).toEqual([
-      { agentId: 2, instructions: 'Design', budget: '1.5', checkAfter: true },
-      { agentId: 2, instructions: 'Build', budget: '2', checkAfter: false },
+      { agentId: 2, instructions: 'Design', checkAfter: true },
+      { agentId: 2, instructions: 'Build', checkAfter: false },
     ]);
-    expect(stepsBody(drafts, team, 1)).toEqual([
-      { agentId: 2, instructions: 'Design', budgetUsd: 1.5, checkAfter: true },
-      { agentId: 2, instructions: 'Build', budgetUsd: 2, checkAfter: false },
+    expect(stepsBody(drafts, team)).toEqual([
+      { agentId: 2, instructions: 'Design', checkAfter: true },
+      { agentId: 2, instructions: 'Build', checkAfter: false },
+    ]);
+  });
+  it('a plan that still carries budgets becomes drafts and steps without them (no-budgets spec §6)', () => {
+    const old = [{ agentId: 2, instructions: 'Design', budgetUsd: 1.5, checkAfter: true }, { agentId: 3, instructions: 'Build', budgetUsd: 2, checkAfter: false }];
+    const drafts = planDraft(old);
+    for (const d of drafts) expect(d).not.toHaveProperty('budget');
+    expect(stepsBody(drafts, team)).toEqual([
+      { agentId: 2, instructions: 'Design', checkAfter: true },
+      { agentId: 3, instructions: 'Build', checkAfter: false },
     ]);
   });
   it('never asks to check after the last step', () => {
-    const d: StepDraft[] = [{ agentId: 2, instructions: 'Only', budget: '1', checkAfter: true }];
-    expect(stepsBody(d, team, 1)).toEqual([{ agentId: 2, instructions: 'Only', budgetUsd: 1, checkAfter: false }]);
+    const d: StepDraft[] = [{ agentId: 2, instructions: 'Only', checkAfter: true }];
+    expect(stepsBody(d, team)).toEqual([{ agentId: 2, instructions: 'Only', checkAfter: false }]);
   });
-  it('gives an agent without a cost the default budget, whatever was typed', () => {
-    const d: StepDraft[] = [{ agentId: 3, instructions: 'Build', budget: 'abc', checkAfter: false }];
-    expect(stepsBody(d, team, 1.25)).toEqual([{ agentId: 3, instructions: 'Build', budgetUsd: 1.25, checkAfter: false }]);
-  });
-  it('is null while a step has no agent, a gone agent, the CEO, no words or a bad budget, or there are too many', () => {
-    const ok: StepDraft = { agentId: 2, instructions: 'x', budget: '1', checkAfter: false };
-    expect(stepsBody([], team, 1)).toBeNull();
-    expect(stepsBody([{ ...ok, agentId: null }], team, 1)).toBeNull();
-    expect(stepsBody([{ ...ok, agentId: 4 }], team, 1)).toBeNull();
-    expect(stepsBody([{ ...ok, agentId: 1 }], team, 1)).toBeNull();
-    expect(stepsBody([{ ...ok, instructions: '  ' }], team, 1)).toBeNull();
-    expect(stepsBody([{ ...ok, budget: '0' }], team, 1)).toBeNull();
-    expect(stepsBody(Array.from({ length: 7 }, () => ok), team, 1)).toBeNull();
+  it('is null while a step has no agent, a gone agent, the CEO or no words, or there are too many', () => {
+    const ok: StepDraft = { agentId: 2, instructions: 'x', checkAfter: false };
+    expect(stepsBody([], team)).toBeNull();
+    expect(stepsBody([{ ...ok, agentId: null }], team)).toBeNull();
+    expect(stepsBody([{ ...ok, agentId: 4 }], team)).toBeNull();
+    expect(stepsBody([{ ...ok, agentId: 1 }], team)).toBeNull();
+    expect(stepsBody([{ ...ok, instructions: '  ' }], team)).toBeNull();
+    expect(stepsBody(Array.from({ length: 6 }, () => ok), team)).toHaveLength(6);
+    expect(stepsBody(Array.from({ length: 7 }, () => ok), team)).toBeNull();
   });
 });
 

@@ -1,18 +1,23 @@
 import type { Task } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { agentStatus, currentAction, statusLabel, statusTask, statusText } from '../src/panels/status';
+import { ALERT_STATUSES, agentStatus, currentAction, statusLabel, statusTask, statusText } from '../src/panels/status';
 
 const task = (id: number, agentId: number, status: Task['status'], createdAt = '2026-01-01T00:00:00Z'): Task => ({
-  id, projectId: 1, agentId, instructions: 'x', status, budgetUsd: 5, costUsd: 0, sessionId: null,
+  id, projectId: 1, agentId, instructions: 'x', status, costUsd: 0, sessionId: null,
   error: null, createdAt, startedAt: null, finishedAt: null, currentAction: null,
 });
 
 describe('statusLabel', () => {
   it.each([
     ['idle', 'Idle'], ['queued', 'Queued'], ['working', 'Working'], ['waiting_for_you', 'Waiting for you'],
-    ['waiting_for_plan', 'Waiting for plan'], ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped'], ['budget_reached', 'Reached its size cap'],
+    ['waiting_for_plan', 'Waiting for plan'], ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped'], ['limit_reached', 'Reached its step limit'],
     ['interrupted', 'Interrupted'],
   ] as const)('%s -> %s', (status, label) => expect(statusLabel(status)).toBe(label));
+});
+
+describe('ALERT_STATUSES', () => {
+  it('a task at its step limit shows the red marker, as a failed or interrupted one does', () =>
+    expect(ALERT_STATUSES).toEqual(['failed', 'limit_reached', 'interrupted']));
 });
 
 describe('agentStatus', () => {

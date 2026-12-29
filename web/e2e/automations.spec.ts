@@ -75,7 +75,8 @@ test('the form follows the schedule and says what a ChatGPT agent can do', async
   await expect(form.getByTestId('automation-next')).toContainText('at 6:30 PM');
   await form.getByTestId('automation-time').fill('');
   await expect(form.getByTestId('automation-next')).toHaveCount(0);
-  await expect(form.getByTestId('automation-budget')).toBeVisible();
+  await expect(form.getByTestId('automation-budget')).toHaveCount(0);
+  await expect(form.getByTestId('automation-sandboxed')).toHaveCount(0);
   await form.getByTestId('automation-agent').selectOption(String(chatgpt));
   await expect(form).toContainText("This agent works only inside the project folder and can't go online.");
   await expect(form.getByTestId('automation-budget')).toHaveCount(0);

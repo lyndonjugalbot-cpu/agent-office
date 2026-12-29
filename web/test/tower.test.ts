@@ -11,7 +11,7 @@ import { project } from '../src/office/iso';
 const T0 = Date.parse('2026-01-01T00:00:00Z');
 const iso = (ms: number): string => new Date(T0 + ms).toISOString();
 const task = (id: number, agentId: number, status: Task['status'], over: Partial<Task> = {}): Task => ({
-  id, projectId: 1, agentId, instructions: 'x', status, budgetUsd: 5, costUsd: 0, sessionId: null,
+  id, projectId: 1, agentId, instructions: 'x', status, costUsd: 0, sessionId: null,
   error: null, createdAt: iso(id * 1000), startedAt: null, finishedAt: null, currentAction: null, ...over,
 });
 

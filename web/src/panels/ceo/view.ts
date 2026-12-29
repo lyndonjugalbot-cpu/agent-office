@@ -1,8 +1,7 @@
 import { isCeo, JOB_STEPS_MAX, JOBS_RECENT, type HiredAgent, type Job, type JobStep, type Task } from '@agent-office/shared';
-import { parseBudget } from '../budget';
 
-/** One step as the step editor holds it: the budget as typed. */
-export interface StepDraft { agentId: number | null; instructions: string; budget: string; checkAfter: boolean }
+/** One step as the step editor holds it. */
+export interface StepDraft { agentId: number | null; instructions: string; checkAfter: boolean }
 
 /** The job waits for the owner: a question, a plan, an unreadable plan, a hold or a stopped step (CEO spec §9.3). */
 export function jobNeedsOwner(j: Job): boolean {
@@ -58,9 +57,9 @@ export function stepLabel(task: Pick<Task, 'jobId' | 'jobStep'>, jobs: Job[]): {
   return { step: `Step ${task.jobStep + 1} of ${j.steps.length}`, job: j.text === null ? null : firstWords(j.text, 32) };
 }
 
-/** Steps as the editor holds them. */
-export function planDraft(steps: ReadonlyArray<Pick<JobStep, 'agentId' | 'instructions' | 'budgetUsd' | 'checkAfter'>>): StepDraft[] {
-  return steps.map((s) => ({ agentId: s.agentId, instructions: s.instructions, budget: String(s.budgetUsd), checkAfter: s.checkAfter }));
+/** Steps as the editor holds them: only these three fields, whatever else a step carries. */
+export function planDraft(steps: ReadonlyArray<Pick<JobStep, 'agentId' | 'instructions' | 'checkAfter'>>): StepDraft[] {
+  return steps.map((s) => ({ agentId: s.agentId, instructions: s.instructions, checkAfter: s.checkAfter }));
 }
 
 /** The agents a step can name: present, and never the CEO. */
@@ -68,20 +67,16 @@ export function stepAgents(team: HiredAgent[]): HiredAgent[] {
   return team.filter((a) => a.firedAt === null && !isCeo(a));
 }
 
-/**
- * The steps to send, or null while one is incomplete. An agent with no cost gets the default budget (its run is held to
- * its step cap instead), and the last step never asks to check.
- */
-export function stepsBody(drafts: StepDraft[], team: HiredAgent[], defaultBudgetUsd: number): JobStep[] | null {
+/** The steps to send, or null while one is incomplete. The last step never asks to check. */
+export function stepsBody(drafts: StepDraft[], team: HiredAgent[]): JobStep[] | null {
   if (drafts.length === 0 || drafts.length > JOB_STEPS_MAX) return null;
   const agents = stepAgents(team);
   const out: JobStep[] = [];
   for (const [i, d] of drafts.entries()) {
     const agent = agents.find((a) => a.id === d.agentId);
     const instructions = d.instructions.trim();
-    const budgetUsd = agent?.provider === 'claude' ? parseBudget(d.budget) : defaultBudgetUsd;
-    if (!agent || !instructions || budgetUsd === null) return null;
-    out.push({ agentId: agent.id, instructions, budgetUsd, checkAfter: i < drafts.length - 1 && d.checkAfter });
+    if (!agent || !instructions) return null;
+    out.push({ agentId: agent.id, instructions, checkAfter: i < drafts.length - 1 && d.checkAfter });
   }
   return out;
 }

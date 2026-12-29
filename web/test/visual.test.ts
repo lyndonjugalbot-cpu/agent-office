@@ -5,7 +5,7 @@ import { agentVisual, isSeated, nextTickExpiry, type AgentVisual } from '../src/
 const T0 = Date.parse('2026-01-01T00:00:00Z');
 const iso = (ms: number): string => new Date(T0 + ms).toISOString();
 const task = (id: number, status: Task['status'], over: Partial<Task> = {}): Task => ({
-  id, projectId: 1, agentId: 1, instructions: 'x', status, budgetUsd: 5, costUsd: 0, sessionId: null,
+  id, projectId: 1, agentId: 1, instructions: 'x', status, costUsd: 0, sessionId: null,
   error: null, createdAt: iso(id * 1000), startedAt: null, finishedAt: null, currentAction: null, ...over,
 });
 
@@ -30,7 +30,7 @@ describe('agentVisual', () => {
 
   it('queued has no action', () => expect(agentVisual(1, [task(1, 'queued', { currentAction: 'x' })], {}, T0).action).toBeNull());
 
-  it.each(['failed', 'budget_reached', 'interrupted'] as const)('%s shows the red marker until the task is opened', (status) => {
+  it.each(['failed', 'limit_reached', 'interrupted'] as const)('%s shows the red marker until the task is opened', (status) => {
     const t = task(1, status, { finishedAt: iso(5000) });
     expect(agentVisual(1, [t], {}, T0)).toMatchObject({ status, alert: true });
     expect(agentVisual(1, [t], { 1: iso(5000) }, T0)).toMatchObject({ status, alert: false });

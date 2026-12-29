@@ -231,7 +231,7 @@ describe('REST', () => {
   });
 
   it('settings view has the limits and the sign-in status; an apiKey field is a 400', async () => {
-    expect((await get('/api/settings')).json()).toEqual({ defaultBudgetUsd: 5, concurrency: 3, claude: { ...auth, checkedAt: expect.any(String), held: null }, providers: expect.any(Array), providerOrder: ['claude', 'chatgpt', 'gemini'] });
+    expect((await get('/api/settings')).json()).toEqual({ concurrency: 3, claude: { ...auth, checkedAt: expect.any(String), held: null }, providers: expect.any(Array), providerOrder: ['claude', 'chatgpt', 'gemini'] });
     expect((await put('/api/settings', { apiKey: 'sk-ant-api03-' + 'x'.repeat(20) })).statusCode).toBe(400);
   });
 
@@ -322,7 +322,7 @@ describe('REST', () => {
     expect((await get('/api/tasks/999')).statusCode).toBe(404);
   });
 
-  it('tasks: stop, reply, resume with extra budget', async () => {
+  it('tasks: stop, reply, resume', async () => {
     const id = await createTask(await hire(), await createProject(), 'HOLD');
     await waitStatus(id, 'working');
     expect((await post(`/api/tasks/${id}/stop`)).statusCode).toBe(200);
@@ -334,12 +334,12 @@ describe('REST', () => {
     await post(`/api/tasks/${id}/stop`);
     await waitStatus(id, 'stopped');
     // The resume prompt matches no fake script, so the resumed run fails; the API calls are what is checked here.
-    const r = await post(`/api/tasks/${id}/resume`, { extraBudgetUsd: 1 });
+    // A budget an old client still sends is ignored (no-budgets spec §8).
+    const r = await post(`/api/tasks/${id}/resume`, { extraBudgetUsd: 1000 });
     expect(r.statusCode).toBe(200);
-    expect(r.json().budgetUsd).toBe(6);
+    expect(r.json()).not.toHaveProperty('budgetUsd');
     await waitStatus(id, 'failed');
     expect((await post(`/api/tasks/${id}/resume`)).statusCode).toBe(200); // no body at all
-    expect((await post(`/api/tasks/${id}/resume`, { extraBudgetUsd: 1000 })).statusCode).toBe(400);
   });
 });
 
@@ -505,7 +505,7 @@ describe('decisions', () => {
     }
   });
 
-  it('D6: raising concurrency kicks the queue; a new default budget applies to new tasks', async () => {
+  it('D6: raising concurrency kicks the queue', async () => {
     await put('/api/settings', { concurrency: 1 });
     const projectId = await createProject();
     const a = await createTask(await hire(SLUG), projectId, 'HOLD');
@@ -517,11 +517,12 @@ describe('decisions', () => {
     expect(r.json()).toMatchObject({ concurrency: 2 });
     expect(kick).toHaveBeenCalled();
     await waitStatus(b, 'working');
-    kick.mockClear();
-    await put('/api/settings', { defaultBudgetUsd: 2.5 });
-    expect(kick).toHaveBeenCalled();
-    expect((await get('/api/settings')).json().defaultBudgetUsd).toBe(2.5);
-    expect(emitted.filter((e) => e.type === 'settings.updated').length).toBeGreaterThanOrEqual(3);
+    expect(emitted.filter((e) => e.type === 'settings.updated').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('settings have no default budget, and a PUT with one is refused', async () => {
+    expect((await get('/api/settings')).json()).not.toHaveProperty('defaultBudgetUsd');
+    expect((await put('/api/settings', { defaultBudgetUsd: 5 })).statusCode).toBe(400);
   });
 
   it('D9: unexpected errors → 500 with a generic message; bad JSON → 400; unknown route → 404', async () => {

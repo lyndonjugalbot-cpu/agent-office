@@ -79,7 +79,7 @@ beforeEach(() => {
     preToolUse: vi.fn(async (): Promise<PermissionDecision | null> => null),
   };
   params = {
-    prompt: 'go', cwd: '/proj', systemPromptAppend: 'You are Vid.', model: 'claude-haiku-5-5', budgetUsd: 2.5,
+    prompt: 'go', cwd: '/proj', systemPromptAppend: 'You are Vid.', model: 'claude-haiku-5-5', stepLimit: 60,
     permissions: perms as unknown as EnginePermissions, abortSignal: runAc.signal,
   };
   deps = { findings, claudeConfigDir: '/app/.agent-office/claude', abortController: new AbortController(), blockedRoots: ROOTS };
@@ -111,10 +111,11 @@ describe('buildQueryOptions', () => {
     expect(o.disallowedTools).toEqual([findings.toolNames.subagent]);
   });
 
-  it('passes budget, model, cwd and resume', () =>
-    expect(buildQueryOptions({ ...params, resumeSessionId: 's1' }, deps)).toMatchObject({
-      maxBudgetUsd: params.budgetUsd, model: params.model, cwd: params.cwd, resume: 's1',
-    }));
+  it('passes the step limit, model, cwd and resume, and no dollar cap', () => {
+    const o = buildQueryOptions({ ...params, resumeSessionId: 's1' }, deps);
+    expect(o).toMatchObject({ maxTurns: 60, model: params.model, cwd: params.cwd, resume: 's1' });
+    expect(o).not.toHaveProperty('maxBudgetUsd');
+  });
 
   it('leaves resume out when there is no session to resume', () =>
     expect('resume' in buildQueryOptions(params, deps)).toBe(false));
@@ -456,8 +457,8 @@ describe('mapSdkMessage', () => {
   });
 
   it('maps an error result with its subtype', () => {
-    const m = { ...resultMsg, subtype: 'error_max_budget_usd', errors: [], result: undefined } as unknown as SDKMessage;
-    expect(mapSdkMessage(m)).toEqual([{ kind: 'result', subtype: 'error_max_budget_usd', costUsd: 0.0421, numTurns: 3, durationMs: 1234, isError: false }]);
+    const m = { ...resultMsg, subtype: 'error_max_turns', errors: [], result: undefined } as unknown as SDKMessage;
+    expect(mapSdkMessage(m)).toEqual([{ kind: 'result', subtype: 'error_max_turns', costUsd: 0.0421, numTurns: 3, durationMs: 1234, isError: false }]);
   });
 
   it('I2: maps is_error, api_error_status and the error text of a result', () => {
