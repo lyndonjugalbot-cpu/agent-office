@@ -5,7 +5,7 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../../api';
 import { useOffice } from '../../state/store';
 import { BUDGET_HINT, parseBudget } from '../budget';
-import { draftBody, draftOf, editBody, nextRunText, planNote, withKind, type AutomationDraft } from './view';
+import { draftBody, draftOf, editBody, whenText, planNote, withKind, type AutomationDraft } from './view';
 
 const field = 'mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1';
 const link = 'text-ink underline hover:text-muted';
@@ -43,7 +43,7 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
   const { schedule } = draft;
   const note = planNote(schedule);
   const now = new Date();
-  const next = Schedule.safeParse(schedule).success ? nextRunText(nextRun(schedule, now), now) : null;
+  const next = Schedule.safeParse(schedule).success ? whenText(nextRun(schedule, now), now) : null;
 
   const save = async (e: FormEvent): Promise<void> => {
     e.preventDefault();

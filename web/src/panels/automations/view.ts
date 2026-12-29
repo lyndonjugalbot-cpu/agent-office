@@ -1,7 +1,9 @@
 import {
-  AUTOMATION_NAME_MAX, runsPerDay, Schedule, type Automation, type CreateAutomationBody, type EditAutomationBody,
+  AUTOMATION_NAME_MAX, REPLYABLE_STATUSES, runsPerDay, Schedule,
+  type Automation, type AutomationRun, type CreateAutomationBody, type EditAutomationBody, type SkipReason,
 } from '@agent-office/shared';
-import { parseBudget } from '../budget';
+import { parseBudget, usageText } from '../budget';
+import { statusLabel } from '../status';
 
 /** What the form holds while the owner fills it in. */
 export interface AutomationDraft {
@@ -67,15 +69,47 @@ export function planNote(s: Schedule): string | null {
   return n > 1 ? `This runs ${n} times a day and counts against your plan's limits.` : null;
 }
 
-/** "Tomorrow at 9:00 AM", or the date from two days on. */
-export function nextRunText(at: Date, now: Date, locale?: string): string {
+/** "Tomorrow at 9:00 AM", or the date when it is further away than a day. */
+export function whenText(at: Date, now: Date, locale?: string): string {
   const time = at.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const isDay = (offset: number): boolean =>
+    at.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset).toDateString();
   const day =
-    at.toDateString() === now.toDateString() ? 'Today'
-    : at.toDateString() === tomorrow.toDateString() ? 'Tomorrow'
+    isDay(0) ? 'Today'
+    : isDay(1) ? 'Tomorrow'
+    : isDay(-1) ? 'Yesterday'
     : at.toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' });
   return `${day} at ${time}`;
 }
 
 export const hasProblem = (list: Automation[]): boolean => list.some((a) => a.problem !== null);
+
+const LATE_MS = 5 * 60_000;
+
+const times = (n: number): string => (n > 1 ? ` ${n} times` : '');
+const SKIPPED: Record<SkipReason, (count: number) => string> = {
+  still_running: (n) => `Skipped${times(n)}: an earlier run was still going`,
+  folder_missing: (n) => `Skipped${times(n)}: the project folder wasn't found`,
+  could_not_start: (n) => `Couldn't start${times(n)}`,
+};
+
+/** What a run's row says. `result` is empty while the run is going and when it never started. */
+export function runLine(r: AutomationRun): { status: string; late: boolean; notes: string[]; result: string } {
+  if (r.skipReason) return { status: SKIPPED[r.skipReason](r.skipCount), late: false, notes: [], result: '' };
+  const ended = r.status !== null && REPLYABLE_STATUSES.includes(r.status);
+  return {
+    status: r.status === null ? 'Starting' : statusLabel(r.status),
+    late: Date.parse(r.createdAt) - Date.parse(r.dueAt) > LATE_MS,
+    notes: [
+      ...(r.declined > 0 ? [`${r.declined} risky ${r.declined === 1 ? 'step' : 'steps'} declined`] : []),
+      ...(r.costUsd > 0 ? [usageText(r.costUsd)] : []),
+    ],
+    result: r.result ?? (ended ? 'No message' : ''),
+  };
+}
+
+/** A fresh first page over the runs already loaded: it decides everything it covers, and older pages stay. */
+export function mergeRuns(page: AutomationRun[], loaded: AutomationRun[]): AutomationRun[] {
+  const oldest = page.at(-1);
+  return oldest ? [...page, ...loaded.filter((r) => r.id < oldest.id)] : [];
+}
