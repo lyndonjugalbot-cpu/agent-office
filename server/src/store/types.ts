@@ -85,6 +85,8 @@ export interface Store {
     insert(r: Omit<AutomationRunRow, 'id'>): AutomationRunRow;
     update(id: number, patch: Partial<Omit<AutomationRunRow, 'id'>>): AutomationRunRow;
     get(id: number): AutomationRunRow | undefined;
+    /** Deletes a run that never got a task. */
+    remove(id: number): void;
     latest(automationId: number): AutomationRunRow | undefined;
     /** Newest first. */
     list(automationId: number, o: { beforeId?: number; limit: number }): AutomationRunRow[];

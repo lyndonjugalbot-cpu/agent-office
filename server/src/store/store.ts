@@ -240,6 +240,9 @@ export function openStore(file: string): Store {
       insert: (r) => runT.insert(r),
       update: (id, p) => runT.update(id, p),
       get: (id) => runT.get(id),
+      remove: (id) => {
+        db.prepare('DELETE FROM automation_runs WHERE id = ?').run(id);
+      },
       latest: (automationId) => store.automationRuns.list(automationId, { limit: 1 })[0],
       list: (automationId, o) => {
         const conds = ['automation_id = ?'];
