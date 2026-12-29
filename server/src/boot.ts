@@ -18,6 +18,8 @@ export interface StartServerOptions {
   home?: string;
   bundledRosterDir?: string;
   syncRosterOnStart?: boolean;
+  /** Required on every API request when set. Kept in memory only: never log it, save it or put it in the environment. */
+  accessKey?: string;
   /** Test-only engine override (fake mode). */
   engine?: AgentEngine;
 }
@@ -64,6 +66,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
       port: requestedPort,
       dev,
       ...(o.webDist !== undefined ? { webDist: o.webDist } : {}),
+      ...(o.accessKey !== undefined ? { accessKey: o.accessKey } : {}),
     });
     await app.listen({ host: '127.0.0.1', port: requestedPort });
     const actualPort = (app.server.address() as AddressInfo).port;
