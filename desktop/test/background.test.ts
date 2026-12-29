@@ -1,6 +1,6 @@
 import type { TaskStatus } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { closeAction, needsAttention, shouldStayAwake, startsHidden } from '../src/background.js';
+import { closeAction, loginOptions, loginProblem, needsAttention, parseBackgroundPatch, shouldStayAwake, startsHidden } from '../src/background.js';
 
 describe('closeAction', () => {
   it('hides the window only while the app keeps running', () => {
@@ -43,4 +43,39 @@ describe('shouldStayAwake', () => {
   it('lets it sleep once the owner took the run over, because the answer could take forever', () =>
     expect(stays('waiting_for_you', { unattended: false })).toBe(false));
   it("never stays awake for the owner's own task", () => expect(stays('working', { run: false })).toBe(false));
+});
+
+describe('start at login', () => {
+  const MAC = "Your Mac didn't accept this. Open System Settings → General → Login Items and add Agent Office there.";
+  const WINDOWS = "Windows didn't accept this. Check Startup apps in Windows Settings.";
+
+  it('Windows starts the app in the background; macOS says so itself', () => {
+    expect(loginOptions('win32', true)).toEqual({ openAtLogin: true, args: ['--background'] });
+    expect(loginOptions('win32', false)).toEqual({ openAtLogin: false, args: ['--background'] });
+    expect(loginOptions('darwin', true)).toEqual({ openAtLogin: true });
+  });
+
+  it('has no problem when it took effect, or was not asked for', () => {
+    expect(loginProblem({ platform: 'darwin', wanted: true, openAtLogin: true, status: 'enabled' })).toBeNull();
+    expect(loginProblem({ platform: 'win32', wanted: true, openAtLogin: true })).toBeNull();
+    expect(loginProblem({ platform: 'darwin', wanted: false, openAtLogin: false, status: 'not-registered' })).toBeNull();
+    expect(loginProblem({ platform: 'darwin', wanted: false, openAtLogin: false, status: 'not-found' })).toBeNull();
+  });
+
+  it('says how to add the app by hand when it did not take', () => {
+    expect(loginProblem({ platform: 'darwin', wanted: true, openAtLogin: false, status: 'not-registered' })).toBe(MAC);
+    expect(loginProblem({ platform: 'darwin', wanted: true, openAtLogin: true, status: 'requires-approval' })).toBe(MAC);
+    expect(loginProblem({ platform: 'darwin', wanted: true, openAtLogin: true, status: 'not-found' })).toBe(MAC);
+    expect(loginProblem({ platform: 'win32', wanted: true, openAtLogin: false })).toBe(WINDOWS);
+  });
+});
+
+describe('parseBackgroundPatch', () => {
+  it('takes only the known on/off settings', () => {
+    expect(parseBackgroundPatch({ keepRunning: false })).toEqual({ keepRunning: false });
+    expect(parseBackgroundPatch({ keepRunning: true, openAtLogin: true })).toEqual({ keepRunning: true, openAtLogin: true });
+    expect(parseBackgroundPatch({})).toEqual({});
+  });
+  it.each([null, undefined, 'x', 1, [], { keepRunning: 1 }, { openAtLogin: 'yes' }, { loginProblem: null }, { keepRunning: true, extra: true }])('refuses %o', (x) =>
+    expect(parseBackgroundPatch(x)).toBeNull());
 });

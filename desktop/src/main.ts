@@ -1,10 +1,13 @@
-import { app, BrowserWindow, dialog, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BACKGROUND_CHANNELS, type BackgroundView } from '@agent-office/shared';
 import { startOfficeServer, type RunningOfficeServer } from '../../server/src/boot.js';
 import { giveKeyToWindow, newAccessKey } from './access-key.js';
-import { BACKGROUND_ARG, closeAction, needsAttention, startsHidden } from './background.js';
+import {
+  BACKGROUND_ARG, closeAction, loginOptions, loginProblem, needsAttention, parseBackgroundPatch, shouldStayAwake, startsHidden,
+} from './background.js';
 import { isExternalHttpUrl, isLocalAppUrl } from './navigation.js';
 import { createTray, type OfficeTray } from './tray.js';
 
@@ -119,6 +122,53 @@ function createWindow(appUrl: string): BrowserWindow {
   return win;
 }
 
+/** Keeps the computer from dozing off while an automation's run is going. The screen can still turn off. */
+function stayAwakeDuringRuns({ deps }: RunningOfficeServer): void {
+  let blocker: number | null = null;
+  deps.events.subscribe((e) => {
+    if (e.type !== 'task.updated' || e.task.automationRunId == null) return;
+    const awake = shouldStayAwake(deps.scheduler.snapshotTasks(), (id) => deps.automations.unattended(id) !== null);
+    if (awake && blocker === null) {
+      blocker = powerSaveBlocker.start('prevent-app-suspension');
+    } else if (!awake && blocker !== null) {
+      powerSaveBlocker.stop(blocker);
+      blocker = null;
+    }
+  });
+}
+
+/** Answers the Background section in Settings. Only the app's own page is answered. */
+function serveBackgroundSettings({ deps, url }: RunningOfficeServer): void {
+  /** Starting at login was asked for since the app opened, so the owner hears about it when it didn't take. */
+  let wantsLogin = false;
+  const view = (): BackgroundView => {
+    const login = app.getLoginItemSettings(loginOptions(process.platform, true));
+    return {
+      keepRunning: keepRunning(),
+      openAtLogin: login.openAtLogin,
+      loginProblem: loginProblem({ platform: process.platform, wanted: wantsLogin, openAtLogin: login.openAtLogin, status: login.status }),
+    };
+  };
+  const fromApp = (e: IpcMainInvokeEvent): void => {
+    if (!isLocalAppUrl(e.senderFrame?.url ?? '', url)) throw new Error('Not allowed');
+  };
+  ipcMain.handle(BACKGROUND_CHANNELS.get, (e) => {
+    fromApp(e);
+    return view();
+  });
+  ipcMain.handle(BACKGROUND_CHANNELS.set, (e, x: unknown) => {
+    fromApp(e);
+    const patch = parseBackgroundPatch(x);
+    if (!patch) throw new Error('Unknown background setting');
+    if (patch.keepRunning !== undefined) deps.store.settings.set(KEEP_RUNNING, patch.keepRunning ? '1' : '0');
+    if (patch.openAtLogin !== undefined) {
+      wantsLogin = patch.openAtLogin;
+      app.setLoginItemSettings(loginOptions(process.platform, patch.openAtLogin));
+    }
+    return view();
+  });
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -143,6 +193,8 @@ if (!app.requestSingleInstanceLock()) {
       giveKeyToWindow(session.defaultSession, server.url, accessKey);
       tray = createTray({ iconDir: join(HERE, 'tray'), onOpen: showWindow, onQuit: () => app.quit() });
       watchAttention(server);
+      stayAwakeDuringRuns(server);
+      serveBackgroundSettings(server);
       const { wasOpenedAtLogin } = app.getLoginItemSettings();
       if (!startsHidden({ platform: process.platform, argv: process.argv, wasOpenedAtLogin })) showWindow();
     } catch (err) {

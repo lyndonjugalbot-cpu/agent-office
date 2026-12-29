@@ -1,5 +1,5 @@
 /** What the app does while its window is closed (automations spec §8). Pure rules: `main.ts` asks, Electron acts. */
-import type { Automation, Task } from '@agent-office/shared';
+import type { Automation, BackgroundPatch, Task } from '@agent-office/shared';
 
 /** Windows starts the app with this at login. */
 export const BACKGROUND_ARG = '--background';
@@ -28,4 +28,27 @@ export function shouldStayAwake(
   isUnattended: (taskId: number) => boolean,
 ): boolean {
   return tasks.some((t) => t.automationRunId != null && (t.status === 'working' || (t.status === 'waiting_for_you' && isUnattended(t.id))));
+}
+
+/** What to ask the system for. Windows compares the arguments too, so reading it back needs the same ones. */
+export function loginOptions(platform: NodeJS.Platform, openAtLogin: boolean): { openAtLogin: boolean; args?: string[] } {
+  return { openAtLogin, ...(platform === 'win32' ? { args: [BACKGROUND_ARG] } : {}) };
+}
+
+/** What to tell the owner when starting at login was asked for and the system says it isn't on. */
+export function loginProblem(o: { platform: NodeJS.Platform; wanted: boolean; openAtLogin: boolean; status?: string }): string | null {
+  if (!o.wanted) return null;
+  const mac = o.platform === 'darwin';
+  const refused = mac && (o.status === 'requires-approval' || o.status === 'not-found');
+  if (o.openAtLogin && !refused) return null;
+  return mac
+    ? "Your Mac didn't accept this. Open System Settings → General → Login Items and add Agent Office there."
+    : "Windows didn't accept this. Check Startup apps in Windows Settings.";
+}
+
+/** A change the page asked for, or null for anything but the known on/off settings. */
+export function parseBackgroundPatch(x: unknown): BackgroundPatch | null {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) return null;
+  const known = Object.entries(x).every(([key, value]) => (key === 'keepRunning' || key === 'openAtLogin') && typeof value === 'boolean');
+  return known ? (x as BackgroundPatch) : null;
 }
