@@ -7,6 +7,7 @@ import { Automations } from '../../src/automations/automations.js';
 import { PlanUsageStore } from '../../src/claude/plan-usage.js';
 import { appPaths } from '../../src/config/paths.js';
 import { EventBus } from '../../src/events/bus.js';
+import { Jobs } from '../../src/jobs/jobs.js';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
 import { Projects } from '../../src/projects/projects.js';
 import type { AgentEngine, EngineRunParams } from '../../src/runner/engine.js';
@@ -42,6 +43,7 @@ export class Harness {
   approvals!: Approvals;
   team!: Team;
   automations!: Automations;
+  jobs!: Jobs;
   /** The next runs' scripts, in order. Until some are given, every run holds until it is stopped. */
   private engine: AgentEngine = new FakeEngine([{ match: '', steps: HOLD }]);
 
@@ -60,6 +62,7 @@ export class Harness {
   /** A fresh set of services on the same database, as after the app restarts. */
   wire(): void {
     this.automations?.dispose();
+    this.jobs?.stop();
     const { store } = this;
     const home = join(this.base, 'home');
     const now = () => this.now;
@@ -79,8 +82,12 @@ export class Harness {
     this.sched = new TaskScheduler({
       store, runner, approvals: this.approvals, events: bus, team: this.team, projects, plan, now, signedIn: () => this.signedIn,
       settings: () => ({ concurrency: this.concurrency, defaultBudgetUsd: 5, providerOrder: [] }),
+      beforeRequeue: (row) => this.jobs.beforeRequeue(row),
     });
-    this.automations = new Automations({ store, scheduler: this.sched, projects, events: bus, defaultBudgetUsd: () => 5, now });
+    this.automations = new Automations({
+      store, scheduler: this.sched, projects, events: bus, defaultBudgetUsd: () => 5, now, pipelines: () => this.jobs,
+    });
+    this.jobs = new Jobs({ store, scheduler: this.sched, team: this.team, projects, events: bus, roster, defaultBudgetUsd: () => 5, now });
   }
 
   /** Quits the app, which interrupts whatever runs, and opens it again. */
@@ -89,6 +96,7 @@ export class Harness {
     await this.until(() => this.sched.activeCount() === 0);
     this.wire();
     this.sched.recoverOnStartup();
+    this.jobs.recover();
   }
 
   script(...runs: FakeStep[][]): void {
@@ -119,6 +127,7 @@ export class Harness {
 
   async close(): Promise<void> {
     this.automations.dispose();
+    this.jobs.stop();
     for (const t of this.store.tasks.list({ statuses: ['queued', 'working', 'waiting_for_you', 'waiting_for_plan'] })) this.sched.stop(t.id);
     await this.until(() => this.sched.activeCount() === 0);
     this.store.close();

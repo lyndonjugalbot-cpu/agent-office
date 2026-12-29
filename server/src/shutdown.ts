@@ -1,4 +1,5 @@
 import type { Approvals } from './approvals/approvals.js';
+import type { Jobs } from './jobs/jobs.js';
 import type { Store } from './store/types.js';
 import type { TaskScheduler } from './tasks/scheduler.js';
 
@@ -13,6 +14,8 @@ export async function shutdown(
   d: {
     scheduler: Pick<TaskScheduler, 'stopAll' | 'activeCount'>;
     approvals: Pick<Approvals, 'cancelAllPending'>;
+    /** Left out by callers that build no jobs service. */
+    jobs?: Pick<Jobs, 'stop'>;
     store: Pick<Store, 'close'>;
   },
   closeServer: () => Promise<unknown>,
@@ -28,6 +31,8 @@ export async function shutdown(
       log(err);
     }
   };
+  // First: no job moves on to its next step while the runs close. The next start recovers them (CEO spec §6.5).
+  await step(() => d.jobs?.stop());
   await step(() => d.scheduler.stopAll());
   await step(() => d.approvals.cancelAllPending());
   await step(async () => {

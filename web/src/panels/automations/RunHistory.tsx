@@ -1,9 +1,11 @@
-import { AUTOMATION_RUNS_PAGE, type Automation, type AutomationRun } from '@agent-office/shared';
+import { AUTOMATION_RUNS_PAGE, type Automation, type AutomationRun, type Job } from '@agent-office/shared';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useOffice } from '../../state/store';
 import { useNow } from '../../state/useNow';
 import { ActivityTab } from '../ActivityTab';
+import { holdText, statusText as jobText } from '../ceo/view';
+import { statusText } from '../status';
 import { mergeRuns, runLine, whenText } from './view';
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : 'Could not load the runs');
@@ -25,7 +27,7 @@ function RunRow({ run, now, onOpen }: { run: AutomationRun; now: Date; onOpen: (
   // A run that never started has no activity to open.
   return (
     <li>
-      {run.taskId === null ? (
+      {run.taskId === null && run.jobId === null ? (
         <div data-testid={`run-row-${run.id}`} className={box}>{text}</div>
       ) : (
         <button data-testid={`run-row-${run.id}`} className={`${box} outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-accent`} onClick={onOpen}>{text}</button>
@@ -90,7 +92,7 @@ export function RunHistory({ automation }: { automation: Automation }) {
     return (
       <div data-testid="run-details" className="space-y-3">
         <button className={back} onClick={() => closeRun(open)}>All runs</button>
-        <ActivityTab taskId={open.taskId} />
+        {open.jobId === null ? <ActivityTab taskId={open.taskId} /> : <PipelineRun run={open} />}
       </div>
     );
   }
@@ -102,6 +104,88 @@ export function RunHistory({ automation }: { automation: Automation }) {
       {hasMore && oldest && (
         <button data-testid="runs-more" disabled={busy} className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1 hover:border-accent disabled:opacity-50"
           onClick={() => void loadBefore(oldest.id)}>Show more</button>
+      )}
+    </div>
+  );
+}
+
+const small = 'rounded-full border border-line bg-surface px-3 py-1 text-sm outline-none hover:border-accent focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50';
+
+/** A multi-step run (CEO spec §9.4): each step with its agent and status, Continue and End while held, and each step's activity. */
+function PipelineRun({ run }: { run: AutomationRun }) {
+  const live = useOffice((s) => s.snapshot!.jobs.find((j) => j.id === run.jobId));
+  // A finished run's job may be outside the snapshot: fetch it once.
+  const [fetched, setFetched] = useState<Job | null>(null);
+  useEffect(() => {
+    if (live || run.jobId === null) return;
+    let current = true;
+    api.job(run.jobId).then((j) => current && setFetched(j), () => {});
+    return () => { current = false; };
+  }, [live, run.jobId]);
+  const job = live ?? fetched ?? undefined;
+  const team = useOffice((s) => s.snapshot!.team);
+  const limitedUntil = useOffice((s) => s.snapshot!.planUsage.limitedUntil);
+  const [taskId, setTaskId] = useState<number | null>(null);
+  const [ending, setEnding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const steps = job?.steps ?? run.steps;
+  const act = async (action: () => Promise<unknown>, fallback: string): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : fallback);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (taskId !== null) {
+    return (
+      <div className="space-y-2">
+        <button className={back} onClick={() => setTaskId(null)}>All steps</button>
+        <ActivityTab taskId={taskId} />
+      </div>
+    );
+  }
+  const hold = job ? holdText(job) : null;
+  const lastBlocked = !!job && job.hold === 'blocked' && (job.currentStep ?? -1) + 1 >= job.steps.length;
+  return (
+    <div data-testid="run-steps" className="space-y-2">
+      {job && <p data-testid="run-job-status" className="font-medium">{jobText(job)}</p>}
+      <ol className="space-y-1">
+        {steps.map((s, i) => {
+          const agent = team.find((a) => a.id === s.agentId);
+          return (
+            <li key={i} data-testid={`run-step-${i}`} data-status={s.status ?? 'waiting'} className="flex items-center gap-2 rounded-lg bg-night-2 px-3 py-2">
+              <span className="text-xs text-muted">{i + 1}</span>
+              <span className="min-w-0 flex-1 truncate">{agent?.nickname ?? 'An agent who left'}</span>
+              <span className="text-xs text-muted">{s.status ? statusText(s.status, limitedUntil, new Date()) : 'Not started'}</span>
+              {s.taskId !== null && <button data-testid={`run-step-open-${i}`} className={back} onClick={() => setTaskId(s.taskId)}>Activity</button>}
+            </li>
+          );
+        })}
+      </ol>
+      {hold && <p data-testid="run-hold" className="text-warn">{hold}</p>}
+      {error && <p role="alert" className="text-danger">{error}</p>}
+      {job && (
+        <div className="flex flex-wrap gap-2">
+          {job.status === 'held' && (
+            <button data-testid="run-continue" disabled={busy || lastBlocked} className={small} onClick={() => void act(() => api.continueJob(job.id), 'Could not continue')}>Continue</button>
+          )}
+          {job.status !== 'done' && job.status !== 'ended' && (ending ? (
+            <>
+              <span className="self-center text-xs text-danger">End this run? Its current step stops, and the rest won't run.</span>
+              <button data-testid="run-end-confirm" disabled={busy} className={small}
+                onClick={() => void act(() => api.endJob(job.id), 'Could not end the run').then(() => setEnding(false))}>End it</button>
+              <button className={small} onClick={() => setEnding(false)}>Keep it going</button>
+            </>
+          ) : (
+            <button data-testid="run-end" disabled={busy} className={small} onClick={() => setEnding(true)}>End</button>
+          ))}
+        </div>
       )}
     </div>
   );

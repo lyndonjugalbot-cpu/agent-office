@@ -1,4 +1,4 @@
-import type { TaskStatus } from '@agent-office/shared';
+import type { JobStatus, TaskStatus } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import {
   closeAction, crashAction, loginOn, loginOptions, loginProblem, needsAttention, parseBackgroundPatch, quitsWithLastWindow, shouldStayAwake, startsHidden,
@@ -46,16 +46,23 @@ describe('startsHidden', () => {
 
 describe('needsAttention', () => {
   it('is true for a waiting approval or an automation with a problem', () => {
-    expect(needsAttention({ pendingApprovals: 0, automations: [] })).toBe(false);
-    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }] })).toBe(false);
-    expect(needsAttention({ pendingApprovals: 1, automations: [] })).toBe(true);
-    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }, { problem: 'The last run failed.' }] })).toBe(true);
+    expect(needsAttention({ pendingApprovals: 0, automations: [], jobs: [] })).toBe(false);
+    // A scheduled pipeline's job shows through its automation's problem, which clears when a later run does well.
+    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }], jobs: [{ status: 'stopped', automationRunId: 3 }] })).toBe(false);
+    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }], jobs: [] })).toBe(false);
+    expect(needsAttention({ pendingApprovals: 1, automations: [], jobs: [] })).toBe(true);
+    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }, { problem: 'The last run failed.' }], jobs: [] })).toBe(true);
   });
+  it.each<JobStatus>(['question', 'proposed', 'plan_failed', 'held', 'stopped'])('is true while a job waits for the owner (%s)', (status) =>
+    expect(needsAttention({ pendingApprovals: 0, automations: [], jobs: [{ status }] })).toBe(true));
+  it.each<JobStatus>(['planning', 'queued', 'running', 'done', 'ended'])('is false while a job is %s', (status) =>
+    expect(needsAttention({ pendingApprovals: 0, automations: [], jobs: [{ status }] })).toBe(false));
 });
 
 describe('shouldStayAwake', () => {
   const stays = (status: TaskStatus, o: { run?: boolean; unattended?: boolean } = {}): boolean =>
-    shouldStayAwake([{ id: 7, status, automationRunId: o.run === false ? null : 3 }], (id) => id === 7 && (o.unattended ?? true));
+    shouldStayAwake([{ id: 7, status, automationRunId: o.run === false ? null : 3, jobId: null }], (id) => id === 7 && (o.unattended ?? true));
+  const job = (status: TaskStatus): boolean => shouldStayAwake([{ id: 8, status, automationRunId: null, jobId: 4 }], () => false);
 
   it('stays awake while a run works, or waits for an answer that will time out', () => {
     expect(stays('working')).toBe(true);
@@ -65,6 +72,8 @@ describe('shouldStayAwake', () => {
   it('lets it sleep once the owner took the run over, because the answer could take forever', () =>
     expect(stays('waiting_for_you', { unattended: false })).toBe(false));
   it("never stays awake for the owner's own task", () => expect(stays('working', { run: false })).toBe(false));
+  it("stays awake while a CEO job's task works", () => expect(job('working')).toBe(true));
+  it.each<TaskStatus>(['waiting_for_you', 'queued', 'done'])("lets it sleep while a CEO job's task is %s", (status) => expect(job(status)).toBe(false));
 });
 
 describe('start at login', () => {

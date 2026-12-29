@@ -6,7 +6,7 @@ import { officeSync } from '../../state/sync';
 import { useNow } from '../../state/useNow';
 import { AutomationForm } from './AutomationForm';
 import { RunHistory } from './RunHistory';
-import { dailyReportDraft, draftOf, emptyDraft, nextRunText, runLine, whenText, type AutomationDraft } from './view';
+import { agentsText, dailyReportDraft, draftOf, emptyDraft, nextRunText, runLine, whenText, type AutomationDraft } from './view';
 
 const btn = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs hover:border-accent disabled:opacity-50';
 const danger = 'rounded-full border border-danger bg-surface text-danger outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs disabled:opacity-50';
@@ -33,7 +33,6 @@ function AutomationRow({ automation: a, now, onOpen }: { automation: Automation;
 
   if (editing) return <li><AutomationForm automation={a} start={draftOf(a)} onDone={() => setEditing(false)} /></li>;
   const step = a.steps[0];
-  const agent = team.find((t) => t.id === step?.agentId);
   const project = projects.find((p) => p.id === step?.projectId);
   return (
     <li data-testid={`automation-row-${a.id}`} className="space-y-1 rounded-xl border border-line bg-night-2 p-3 backdrop-blur-md">
@@ -46,7 +45,7 @@ function AutomationRow({ automation: a, now, onOpen }: { automation: Automation;
           <span aria-hidden className={`absolute top-0.5 size-3.5 rounded-full bg-ink transition-[left] motion-reduce:transition-none ${a.enabled ? 'left-4.5' : 'left-0.5'}`} />
         </button>
       </div>
-      <p className="text-xs text-muted">{agent?.nickname ?? 'An agent who left'} · {project?.name ?? 'A removed project'}</p>
+      <p data-testid={`automation-agents-${a.id}`} className="text-xs text-muted">{agentsText(a, team)} · {project?.name ?? 'A removed project'}</p>
       <p className="text-xs text-ink">
         {scheduleText(a.schedule)}
         <span className="text-muted"> · {nextRunText(a.nextRunAt, now)}</span>
@@ -80,6 +79,10 @@ export function AutomationsScreen() {
   const schedulesRun = useOffice((s) => s.snapshot!.schedulesRun);
   const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const setScreen = useOffice((s) => s.setScreen);
+  const guard = useOffice((s) => s.guard);
+  const pendingLeave = useOffice((s) => s.pendingLeave);
+  const keepEditing = useOffice((s) => s.keepEditing);
+  const discardAndLeave = useOffice((s) => s.discardAndLeave);
   const [adding, setAdding] = useState<AutomationDraft | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
   const now = useNow();
@@ -97,6 +100,13 @@ export function AutomationsScreen() {
           <h1 className="text-lg font-semibold">Automations</h1>
           <button className="ml-auto text-muted hover:text-ink" onClick={() => setScreen('office')}>Close</button>
         </div>
+        {pendingLeave && (
+          <div data-testid="screen-leave" role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/60 p-2">
+            <span className="text-warn">You have changes you haven't saved.</span>
+            <button data-testid="screen-leave-discard" className="rounded-full border border-danger px-3 py-1 text-danger" onClick={discardAndLeave}>Discard them</button>
+            <button data-testid="screen-leave-keep" className="rounded-full border border-line px-3 py-1" onClick={keepEditing}>Keep editing</button>
+          </div>
+        )}
         {open ? (
           <>
             <button className="text-xs text-ink underline outline-none hover:text-muted focus-visible:ring-2 focus-visible:ring-accent" onClick={() => setOpenId(null)}>All automations</button>
@@ -108,7 +118,7 @@ export function AutomationsScreen() {
           <>
             {empty && !adding && <p className="text-muted">An automation gives an agent the same task on a schedule, so the work gets done without you starting it.</p>}
             {!schedulesRun && <p data-testid="automations-by-hand" className="text-xs text-warn">Schedules run only in the desktop app. Run now works here.</p>}
-            <ul className="space-y-2">{automations.map((a) => <AutomationRow key={a.id} automation={a} now={now} onOpen={() => setOpenId(a.id)} />)}</ul>
+            <ul className="space-y-2">{automations.map((a) => <AutomationRow key={a.id} automation={a} now={now} onOpen={() => guard(() => setOpenId(a.id))} />)}</ul>
             {adding ? (
               <AutomationForm start={adding} onDone={() => setAdding(null)} />
             ) : (

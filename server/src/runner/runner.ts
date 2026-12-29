@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { DEFAULT_MODELS, PROVIDER_LABELS, type Provider, type TaskEventKind } from '@agent-office/shared';
+import { DEFAULT_MODELS, PROVIDER_LABELS, isCeo, type Provider, type TaskEventKind } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
 import { isLimitText, limitResetAt, otherResetAt } from '../claude/limits.js';
 import { blockedRoots, type AppPaths } from '../config/paths.js';
@@ -194,7 +194,9 @@ export class Runner {
         findings: d.findings,
         ...(claude ? { claudeConfigDir: d.paths.claudeConfigDir, sessionId: () => sessionId } : {}),
       });
-      const permissions = createPermissionHandlers({ ctx, approvals: d.approvals, taskId: task.id, findings: d.findings });
+      // The CEO only reads, whichever provider it runs on (CEO spec §4).
+      const readOnly = isCeo(agent);
+      const permissions = createPermissionHandlers({ ctx, approvals: d.approvals, taskId: task.id, findings: d.findings, readOnly });
       const stream = this.engineFor(provider).run({
         taskId: task.id,
         prompt: r.prompt,
@@ -205,6 +207,7 @@ export class Runner {
         resumeSessionId: resumable ? task.sessionId! : undefined,
         permissions,
         abortSignal: controller.signal,
+        ...(readOnly ? { readOnly } : {}),
       });
       read: for await (const m of stream) {
         // P16, R14: only the Claude sign-in may run, and the check fails closed. A session with any other credential

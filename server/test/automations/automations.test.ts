@@ -22,7 +22,7 @@ describe('create and edit', () => {
     const a = h.automations.create(h.body());
     expect(a).toEqual({
       id: a.id, name: 'Daily report', enabled: true, schedule: DAILY, nextRunAt: nextRun(DAILY, h.now).toISOString(), offReason: null,
-      steps: [{ agentId: h.agents[0], projectId: h.projectId, instructions: 'Write the report', budgetUsd: 5 }],
+      steps: [{ agentId: h.agents[0], projectId: h.projectId, instructions: 'Write the report', budgetUsd: 5, checkAfter: false }],
       lastRun: null, lastTaskId: null, problem: null,
     });
     expect(h.automations.list()).toEqual([a]);
@@ -97,6 +97,11 @@ describe('create and edit', () => {
     }
     expect(h.automations.list()).toHaveLength(1);
     expect(view(id).steps[0]!.agentId).toBe(h.agents[0]);
+  });
+  it('refuses the CEO in a step: it only takes jobs', () => {
+    const ceo = h.team.ensureCeo();
+    const step = { agentId: ceo.id, projectId: h.projectId, instructions: 'x' };
+    expect(() => h.automations.create(h.body({ steps: [step] }))).toThrow(new ConflictError('The CEO only takes jobs.'));
   });
   it('an unknown or deleted automation is not found', () => {
     const { id } = h.automations.create(h.body());

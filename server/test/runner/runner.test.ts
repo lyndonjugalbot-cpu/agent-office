@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { NOT_SIGNED_IN_MESSAGE, RATE_LIMIT_MESSAGE, SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ServerEvent } from '@agent-office/shared';
+import { CEO_DIVISION, type ServerEvent } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { appPaths } from '../../src/config/paths.js';
@@ -110,6 +110,29 @@ describe('Runner', () => {
     expect(during).toBe('Read a.txt');
     expect(changed.length).toBeGreaterThan(0);
     expect(runner.currentAction(task.id)).toBeNull();
+  });
+
+  it('runs the CEO read-only on any provider, and nobody else (CEO spec §4)', async () => {
+    await runFake([{ result: { costUsd: 0 } }]);
+    expect(engine.calls[0]!.readOnly).toBeFalsy();
+    const ceo = store.agents.update(agent.id, { division: CEO_DIVISION });
+    build([[{ result: { costUsd: 0 } }]]);
+    await runner.run({ ...req, agent: ceo });
+    expect(engine.calls[0]!.readOnly).toBe(true);
+    const fellBack = store.tasks.update(task.id, { runProvider: 'chatgpt', sessionId: null });
+    build([[{ result: { costUsd: 0 } }]]);
+    await runner.run({ ...req, agent: ceo, task: fellBack });
+    expect(engine.calls[0]!.readOnly).toBe(true);
+  });
+
+  it("refuses the CEO's reads outside the project without asking the owner", async () => {
+    const ceo = store.agents.update(agent.id, { division: CEO_DIVISION });
+    const outside = join(home, 'notes.txt');
+    writeFileSync(outside, 'private');
+    build([[{ tool: 'Read', input: { file_path: outside } }, { result: { costUsd: 0 } }]]);
+    expect(await runner.run({ ...req, agent: ceo })).toMatchObject({ status: 'done' });
+    expect(store.approvals.list()).toEqual([]);
+    expect(store.events.list(task.id).find((e) => e.kind === 'action_failed')?.summary).toBeDefined();
   });
 
   it('passes cwd, model, remaining budget, resume and persona', async () => {

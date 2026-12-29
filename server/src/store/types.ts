@@ -1,4 +1,6 @@
-import type { Approval, AutomationStep, HiredAgent, Project, SkipReason, Task, TaskEvent, TaskEventKind, TaskStatus } from '@agent-office/shared';
+import type {
+  Approval, AutomationStep, HiredAgent, JobHold, JobPhase, Project, SkipReason, Task, TaskEvent, TaskEventKind, TaskStatus,
+} from '@agent-office/shared';
 
 /** `provider` is stored as text: a value the app doesn't know reads as Claude (`asProvider`). */
 export type AgentRow = Omit<HiredAgent, 'personaUpdateAvailable' | 'provider'> & { personaSnapshot: string; provider: string };
@@ -15,16 +17,29 @@ export interface DepartmentRow {
  * `sessionCostUsd`: the last cumulative cost the SDK reported for the task's session (Ruling R42). `sessionProvider`:
  * whose session `sessionId` is (null: Claude's, from before providers).
  */
-export type TaskRow = Omit<Task, 'currentAction' | 'runningOn' | 'automationRunId'> & {
+export type TaskRow = Omit<Task, 'currentAction' | 'runningOn' | 'automationRunId' | 'jobId' | 'jobStep'> & {
   nextPrompt: string | null; sessionCostUsd: number; sessionProvider: string | null;
   /** The provider the task runs on after a fallback (spec §6); null: its agent's own. */
   runProvider: string | null;
   /** The automation run that created the task; null for the owner's own. */
   automationRunId: number | null;
+  /** The job the task is for, and its step's index (null for the CEO's planning task). */
+  jobId: number | null;
+  jobStep: number | null;
+  /** What a job's step hears about the job and the earlier steps (CEO spec §7.1); null outside jobs. */
+  handover: string | null;
 };
-export type TaskInsert = Omit<TaskRow, 'id' | 'sessionCostUsd' | 'sessionProvider' | 'runProvider' | 'automationRunId'> & {
-  sessionCostUsd?: number; sessionProvider?: string | null; runProvider?: string | null; automationRunId?: number | null;
-};
+type TaskExtras = 'sessionCostUsd' | 'sessionProvider' | 'runProvider' | 'automationRunId' | 'jobId' | 'jobStep' | 'handover';
+export type TaskInsert = Omit<TaskRow, 'id' | TaskExtras> & Partial<Pick<TaskRow, TaskExtras>>;
+
+/** `planJson` is the CEO's latest readable answer; `stepsJson` the approved `JobStep[]`. */
+export interface JobRow {
+  id: number; projectId: number; text: string | null; automationRunId: number | null; phase: JobPhase;
+  planJson: string | null; planError: string | null; stepsJson: string | null; hold: JobHold | null;
+  /** The app has asked the CEO once by itself to fix an unreadable answer. */
+  autoReplied: boolean;
+  createdAt: string; approvedAt: string | null; endedAt: string | null;
+}
 
 /** `scheduleJson` is a `Schedule`. `nextRunAt` is null while the automation is off. */
 export interface AutomationRow {
@@ -61,8 +76,16 @@ export interface Store {
     get(id: number): TaskRow | undefined;
     /** `automated`: only tasks an automation run created, or only the owner's own. */
     list(o?: {
-      projectId?: number; agentId?: number; statuses?: TaskStatus[]; automated?: boolean; automationRunId?: number; limit?: number;
+      projectId?: number; agentId?: number; statuses?: TaskStatus[]; automated?: boolean; automationRunId?: number; jobId?: number;
+      limit?: number;
     }): TaskRow[];
+  };
+  jobs: {
+    insert(j: Omit<JobRow, 'id'>): JobRow;
+    update(id: number, patch: Partial<Omit<JobRow, 'id'>>): JobRow;
+    get(id: number): JobRow | undefined;
+    /** Newest first. `ceo`: only jobs the owner gave the CEO (not a scheduled pipeline's). */
+    list(o?: { projectId?: number; phases?: JobPhase[]; ceo?: boolean; automationRunId?: number; beforeId?: number; limit?: number }): JobRow[];
   };
   events: {
     append(taskId: number, kind: TaskEventKind, summary: string, detail?: unknown, at?: string): TaskEvent;
@@ -79,7 +102,7 @@ export interface Store {
     /** Those not deleted, oldest first. */
     list(): AutomationRow[];
     steps(id: number): AutomationStepRow[];
-    setSteps(id: number, steps: AutomationStep[]): void;
+    setSteps(id: number, steps: Array<Omit<AutomationStep, 'checkAfter'> & { checkAfter?: boolean }>): void;
   };
   automationRuns: {
     insert(r: Omit<AutomationRunRow, 'id'>): AutomationRunRow;

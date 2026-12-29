@@ -104,6 +104,13 @@ export const LOBBY_THEME: FloorTheme = {
   art: ['#d4af37', '#5b8db8', '#e8836b', '#7d9b76'], feature: 'shelf',
 };
 
+/** The CEO's floor (CEO spec §9.2): deep navy walls, a walnut floor and gold. */
+export const EXECUTIVE_THEME: FloorTheme = {
+  name: 'executive', wall: '#1f2a44', floorWork: '#5a3d27', floorBreak: '#523722', corridor: '#4a321f',
+  rug: '#17203a', rugBorder: '#d4af37', accent: '#d4af37', accent2: '#3b2416',
+  art: ['#d4af37', '#8aa5c4', '#7a3e22', '#e8dcc4'], feature: 'shelf',
+};
+
 function mixHex(base: string, colour: string, amount: number): string {
   const ch = (hex: string, i: number): number => parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
   const out = [0, 1, 2].map((i) => Math.round(ch(base, i) * (1 - amount) + ch(colour, i) * amount));
@@ -112,10 +119,11 @@ function mixHex(base: string, colour: string, amount: number): string {
 
 /**
  * A floor's interior theme: its division's board theme when it has one, else matched by department name when one fits, else built from the
- * department's own colour so every floor still looks designed. The lobby is warm and neutral.
+ * department's own colour so every floor still looks designed. The lobby is warm and neutral; the CEO's floor is navy and gold.
  */
 export function themeFor(floor: Pick<FloorMap, 'kind' | 'division' | 'template' | 'label' | 'color'>): FloorTheme {
   if (floor.kind === 'lobby') return LOBBY_THEME;
+  if (floor.kind === 'executive') return EXECUTIVE_THEME;
   const slug = floor.template && floor.template !== 'default' ? floor.template : floor.division;
   const named = slug !== null && slug !== undefined ? DIVISION_THEME[slug] : undefined;
   if (named && BY_NAME[named]) return BY_NAME[named];

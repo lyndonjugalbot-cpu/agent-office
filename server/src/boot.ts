@@ -65,6 +65,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
       schedulesRun: Boolean(o.automationClock),
     });
     deps.scheduler.recoverOnStartup();
+    deps.jobs.recover(); // after interrupted tasks are marked (CEO spec §6.5)
     if (o.syncRosterOnStart !== false) {
       void syncRoster(deps, 'ensure').catch((err: unknown) => console.error('Roster sync failed:', err));
     }

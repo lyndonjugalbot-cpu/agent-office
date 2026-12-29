@@ -236,3 +236,44 @@ describe('besideTile', () => {
     expect(floor.stations[11]).toMatchObject({ number: 12, desk: { x: 4, y: 10, w: 2, h: 1 }, chair: { x: 4, y: 11 }, facing: 'up' });
   });
 });
+
+describe('the CEO floor', () => {
+  const ceo = (firedAt: string | null = null): HiredAgent => ({ ...agent(99, firedAt), division: '_ceo', rosterSlug: '_ceo', nickname: 'CEO' });
+
+  it('stands on top, above every department, signed CEO', () => {
+    const floors = layoutBuilding([dept('engineering', 0, [1]), dept('design', 1, [2])], [agent(1), agent(2), ceo()]);
+    expect(floors.map((f) => f.id)).toEqual(['lobby', 'engineering', 'design', 'ceo']);
+    expect(floors[3]).toMatchObject({ kind: 'executive', number: 3, label: 'CEO', division: '_ceo', entrance: null });
+  });
+
+  it('stands even with nobody else hired', () => {
+    expect(layoutBuilding([], [ceo()]).map((f) => f.id)).toEqual(['lobby', 'ceo']);
+  });
+
+  it('never gives the CEO a department floor', () => {
+    expect(layoutBuilding([dept('_ceo', 0, [99])], [ceo()]).map((f) => f.id)).toEqual(['lobby', 'ceo']);
+  });
+
+  it('is not there without a CEO', () => {
+    expect(layoutBuilding([], [ceo('2026-02-01T00:00:00Z')]).map((f) => f.id)).toEqual(['lobby']);
+  });
+
+  it('seats the CEO at the executive desk, facing the room, reachable from the lift, with nowhere to wander', () => {
+    const f = layoutBuilding([], [ceo()])[1];
+    expect(f.stations).toEqual([]);
+    expect(f.spots).toEqual([]);
+    expect(f.desks).toHaveLength(1);
+    const d = f.desks[0];
+    expect(d).toMatchObject({ agentId: 99, deskIndex: 0, facing: 'down' });
+    expect(tileAt(f, d.chair)).toBe('chair');
+    expect(tileAt(f, { x: d.desk.x, y: d.desk.y })).toBe('furniture');
+    expect(d.desk.y).toBe(d.chair.y + 1);
+    expect(findPath(f, f.lift, d.chair)).not.toBeNull();
+  });
+
+  it('wears the executive theme: navy walls, a walnut floor and gold', () => {
+    const t = themeFor(layoutBuilding([], [ceo()])[1]);
+    expect(t.name).toBe('executive');
+    expect(t.accent).toBe('#d4af37');
+  });
+});

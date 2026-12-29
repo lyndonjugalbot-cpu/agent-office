@@ -73,9 +73,9 @@ function showWindow(): void {
 /** Keeps the tray icon's dot in step with what waits for the owner. */
 function watchAttention({ deps }: RunningOfficeServer): void {
   const update = (): void =>
-    tray?.setAttention(needsAttention({ pendingApprovals: deps.approvals.pending().length, automations: deps.automations.list() }));
+    tray?.setAttention(needsAttention({ pendingApprovals: deps.approvals.pending().length, automations: deps.automations.list(), jobs: deps.jobs.snapshot() }));
   deps.events.subscribe((e) => {
-    if (e.type === 'approval.created' || e.type === 'approval.resolved' || e.type === 'automation.updated') update();
+    if (e.type === 'approval.created' || e.type === 'approval.resolved' || e.type === 'automation.updated' || e.type === 'job.updated') update();
   });
   update();
 }
@@ -131,11 +131,11 @@ function createWindow(appUrl: string): BrowserWindow {
   return win;
 }
 
-/** Keeps the computer from dozing off while an automation's run is going. The screen can still turn off. */
+/** Keeps the computer from dozing off while an automation's run or a CEO job's task is going. The screen can still turn off. */
 function stayAwakeDuringRuns({ deps }: RunningOfficeServer): void {
   let blocker: number | null = null;
   deps.events.subscribe((e) => {
-    if (e.type !== 'task.updated' || e.task.automationRunId == null) return;
+    if (e.type !== 'task.updated' || (e.task.automationRunId == null && e.task.jobId == null)) return;
     const awake = shouldStayAwake(deps.scheduler.snapshotTasks(), (id) => deps.automations.unattended(id) !== null);
     if (awake && blocker === null) {
       blocker = powerSaveBlocker.start('prevent-app-suspension');

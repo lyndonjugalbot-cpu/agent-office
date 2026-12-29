@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { REPLYABLE_STATUSES } from '@agent-office/shared';
 import type { Approval, TaskEvent, TaskEventKind } from '@agent-office/shared';
 import { ConflictError, NotFoundError } from '../errors.js';
-import type { AgentRow, AutomationRow, AutomationRunRow, AutomationStepRow, DepartmentRow, ProjectRow, Store, TaskRow } from './types.js';
+import type { AgentRow, AutomationRow, AutomationRunRow, AutomationStepRow, DepartmentRow, JobRow, ProjectRow, Store, TaskRow } from './types.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = existsSync(join(HERE, 'migrations')) ? join(HERE, 'migrations') : join(HERE, '..', '..', 'migrations');
@@ -95,16 +95,26 @@ export function openStore(file: string): Store {
   const taskT = table<TaskRow>(db, 'tasks', 'Task', [
     'projectId', 'agentId', 'instructions', 'status', 'budgetUsd', 'costUsd', 'sessionId', 'error',
     'createdAt', 'startedAt', 'finishedAt', 'nextPrompt', 'sessionCostUsd', 'sessionProvider', 'runProvider', 'automationRunId',
+    'jobId', 'jobStep', 'handover',
   ]);
+  const jobFlags = booleans('autoReplied');
+  const jobT = table<JobRow>(
+    db, 'jobs', 'Job',
+    ['projectId', 'text', 'automationRunId', 'phase', 'planJson', 'planError', 'stepsJson', 'hold', 'autoReplied', 'createdAt', 'approvedAt', 'endedAt'],
+    (r) => jobFlags.fromDb(r) as unknown as JobRow, jobFlags.toDb,
+  );
   const onOff = booleans('enabled');
   const automationT = table<AutomationRow>(
     db, 'automations', 'Automation',
     ['name', 'enabled', 'scheduleJson', 'nextRunAt', 'offReason', 'createdAt', 'updatedAt', 'deletedAt'],
     (r) => onOff.fromDb(r) as unknown as AutomationRow, onOff.toDb,
   );
-  const stepT = table<AutomationStepRow>(db, 'automation_steps', 'Step', [
-    'automationId', 'position', 'agentId', 'projectId', 'instructions', 'budgetUsd',
-  ]);
+  const checked = booleans('checkAfter');
+  const stepT = table<AutomationStepRow>(
+    db, 'automation_steps', 'Step',
+    ['automationId', 'position', 'agentId', 'projectId', 'instructions', 'budgetUsd', 'checkAfter'],
+    (r) => checked.fromDb(r) as unknown as AutomationStepRow, checked.toDb,
+  );
   const runFlags = booleans('resumed', 'unattended', 'asksClosed');
   const runT = table<AutomationRunRow>(
     db, 'automation_runs', 'Run',
@@ -185,10 +195,31 @@ export function openStore(file: string): Store {
         }
         if (o.automated !== undefined) conds.push(`automation_run_id IS ${o.automated ? 'NOT ' : ''}NULL`);
         if (o.automationRunId !== undefined) { conds.push('automation_run_id = ?'); args.push(o.automationRunId); }
+        if (o.jobId !== undefined) { conds.push('job_id = ?'); args.push(o.jobId); }
         // With a limit, the newest n tasks, still returned in ascending id order (as events.list).
         if (o.limit === undefined) return listWhere(taskT, 'tasks', conds, args, 'ORDER BY id');
         args.push(o.limit);
         return listWhere(taskT, 'tasks', conds, args, 'ORDER BY id DESC LIMIT ?').reverse();
+      },
+    },
+    jobs: {
+      insert: (j) => jobT.insert(j),
+      update: (id, p) => jobT.update(id, p),
+      get: (id) => jobT.get(id),
+      list: (o = {}) => {
+        const conds: string[] = [];
+        const args: unknown[] = [];
+        if (o.projectId !== undefined) { conds.push('project_id = ?'); args.push(o.projectId); }
+        if (o.phases) {
+          if (!o.phases.length) return [];
+          conds.push(`phase IN (${o.phases.map(() => '?').join(',')})`);
+          args.push(...o.phases);
+        }
+        if (o.ceo) conds.push('automation_run_id IS NULL');
+        if (o.automationRunId !== undefined) { conds.push('automation_run_id = ?'); args.push(o.automationRunId); }
+        if (o.beforeId !== undefined) { conds.push('id < ?'); args.push(o.beforeId); }
+        if (o.limit === undefined) return listWhere(jobT, 'jobs', conds, args, 'ORDER BY id DESC');
+        return listWhere(jobT, 'jobs', conds, [...args, o.limit], 'ORDER BY id DESC LIMIT ?');
       },
     },
     events: {
@@ -233,7 +264,8 @@ export function openStore(file: string): Store {
       setSteps: (id, steps) =>
         db.transaction(() => {
           db.prepare('DELETE FROM automation_steps WHERE automation_id = ?').run(id);
-          steps.forEach((step, position) => stepT.insert({ ...step, automationId: id, position }));
+          // A step saved before pipelines existed is never checked (CEO spec §8).
+          steps.forEach((step, position) => stepT.insert({ checkAfter: false, ...step, automationId: id, position }));
         })(),
     },
     automationRuns: {
@@ -263,7 +295,8 @@ export function openStore(file: string): Store {
             .prepare(
               `SELECT id FROM automation_runs r WHERE automation_id = ?
                  AND id NOT IN (SELECT id FROM automation_runs WHERE automation_id = ? ORDER BY id DESC LIMIT ?)
-                 AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.automation_run_id = r.id AND t.status NOT IN (${ended}))`,
+                 AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.automation_run_id = r.id AND t.status NOT IN (${ended}))
+                 AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.automation_run_id = r.id AND j.phase = 'approved')`,
             )
             .all(automationId, automationId, keep, ...REPLYABLE_STATUSES) as { id: number }[];
           for (const { id } of old) {
@@ -271,6 +304,8 @@ export function openStore(file: string): Store {
             db.prepare(`DELETE FROM approvals WHERE task_id ${itsTasks}`).run(id);
             db.prepare(`DELETE FROM task_events WHERE task_id ${itsTasks}`).run(id);
             db.prepare('DELETE FROM tasks WHERE automation_run_id = ?').run(id);
+            // A scheduled pipeline's job (CEO spec §8), after its tasks, which point at it.
+            db.prepare('DELETE FROM jobs WHERE automation_run_id = ?').run(id);
             db.prepare('DELETE FROM automation_runs WHERE id = ?').run(id);
           }
           return old.length;

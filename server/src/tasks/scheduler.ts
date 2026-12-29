@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import {
-  ACTIVE_STATUSES, LOBBY_DIVISION, PROVIDERS, PROVIDER_LABELS, REPLYABLE_STATUSES, RUNNABLE_PROVIDERS, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
-  formatResetTime, type CreateTaskBody, type Provider, type Task, type TaskStatus,
+  ACTIVE_STATUSES, CEO_DIVISION, LOBBY_DIVISION, PROVIDERS, PROVIDER_LABELS, REPLYABLE_STATUSES, RUNNABLE_PROVIDERS, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
+  formatResetTime, isCeo, type CreateTaskBody, type Provider, type Task, type TaskStatus,
 } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
 import { LIMIT_FALLBACK_MS, RESET_GRACE_MS } from '../claude/limits.js';
@@ -71,6 +71,8 @@ export class TaskScheduler {
       onSignInFailed?: (message: string) => void;
       /** Each provider's plan limit: none of its work starts before its `limitedUntil` (spec §6.2, §5). */
       plan: PlanUsageStore;
+      /** Before the owner's Reply or Resume requeues a task: may refuse it (throw) or update what the task belongs to. */
+      beforeRequeue?: (row: TaskRow) => void;
       now?: () => Date;
     },
   ) {
@@ -106,7 +108,7 @@ export class TaskScheduler {
   }
 
   view(taskId: number): Task {
-    const { nextPrompt: _n, sessionCostUsd: _s, sessionProvider: _p, runProvider, ...rest } = this.get(taskId);
+    const { nextPrompt: _n, sessionCostUsd: _s, sessionProvider: _p, handover: _h, runProvider, ...rest } = this.get(taskId);
     return { ...rest, currentAction: this.d.runner.currentAction(taskId), runningOn: runProvider ?? null };
   }
 
@@ -134,30 +136,38 @@ export class TaskScheduler {
     return this.d.store.events.sumFinishedCostSince(new Date(n.getFullYear(), n.getMonth(), n.getDate()).toISOString());
   }
 
-  /** `automationRunId`: the automation run this task is for; left out for the owner's own tasks. */
-  create(b: CreateTaskBody, o: { automationRunId?: number } = {}): Task {
+  /**
+   * `automationRunId`: the automation run this task is for; left out for the owner's own tasks. `jobId`, `jobStep` and
+   * `handover`: the job it is for, its step (none for the CEO's planning task) and what it hears about the job.
+   */
+  create(b: CreateTaskBody, o: { automationRunId?: number; jobId?: number; jobStep?: number; handover?: string } = {}): Task {
     const { store, settings } = this.d;
     const agentId = this.activeAgent(b.agentId);
+    if (isCeo(this.d.team.getRow(agentId)) && o.jobId === undefined) throw new ConflictError('Give the CEO a job instead.');
     const project = this.d.projects.get(b.projectId);
     if (!project.folderExists) throw new ConflictError('Project folder not found');
     const automationRunId = o.automationRunId ?? null;
+    const handover = o.handover ?? null;
     const row = store.tasks.insert({
       projectId: project.id, agentId, instructions: b.instructions, status: 'queued',
       budgetUsd: b.budgetUsd ?? settings().defaultBudgetUsd, costUsd: 0, sessionId: null, error: null,
       createdAt: this.now().toISOString(), startedAt: null, finishedAt: null,
-      automationRunId, nextPrompt: buildFirstPrompt(project.brief, taskInstructions({ instructions: b.instructions, automationRunId })),
+      automationRunId, jobId: o.jobId ?? null, jobStep: o.jobStep ?? null, handover,
+      nextPrompt: buildFirstPrompt(project.brief, taskInstructions({ instructions: b.instructions, automationRunId, handover })),
     });
     this.changed(row.id);
     this.pump();
     return this.view(row.id);
   }
 
-  reply(taskId: number, text: string): Task {
+  /** `hidden`: added to the agent's prompt after the owner's words, but not to the activity (the CEO's team list). */
+  reply(taskId: number, text: string, o: { hidden?: string } = {}): Task {
     const row = this.get(taskId);
     this.activeAgent(row.agentId);
     if (!REPLYABLE_STATUSES.includes(row.status)) throw new ConflictError('Task is still running');
     if (!hasBudgetLeft(row.budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
-    return this.requeue(row, this.promptFor(row, text), {}, text);
+    this.d.beforeRequeue?.(row);
+    return this.requeue(row, this.promptFor(row, o.hidden ? `${text}\n\n${o.hidden}` : text), {}, text);
   }
 
   resume(taskId: number, extraBudgetUsd?: number): Task {
@@ -167,6 +177,7 @@ export class TaskScheduler {
     const budgetUsd = row.budgetUsd + (extraBudgetUsd ?? 0);
     // Only Claude's tasks have a dollar cap; another provider's continue with a fresh step cap (spec §5).
     if (this.providerOf(row) === 'claude' && !hasBudgetLeft(budgetUsd, row.costUsd)) throw new ConflictError(NO_BUDGET_MESSAGE);
+    this.d.beforeRequeue?.(row);
     return this.requeue(row, this.promptFor(row), extraBudgetUsd ? { budgetUsd } : {});
   }
 
@@ -420,6 +431,7 @@ export class TaskScheduler {
 
   private departmentLabel(division: string): string {
     if (division === LOBBY_DIVISION) return 'Lobby';
+    if (division === CEO_DIVISION) return 'Executive';
     return this.d.team.departments().find((x) => x.division === division)?.label ?? division;
   }
 
