@@ -2,6 +2,7 @@ import { BUDGET_MAX_USD, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, type 
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
+import { BackgroundSection } from './BackgroundSection';
 import { claudeStatusView, type Segment } from './claudeStatus';
 import { providerActions } from './providers';
 import { ProvidersSection } from './ProvidersSection';
@@ -133,6 +134,7 @@ export function SettingsPanel() {
           {saved && <p data-testid="settings-saved" className="text-money">Saved</p>}
           <button data-testid="settings-save" type="submit" className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium">Save</button>
         </form>
+        <BackgroundSection />
         <div className="space-y-2 border-t border-line pt-4">
           <button data-testid="roster-update" disabled={rosterBusy} onClick={() => void updateRoster()}
             className="rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 disabled:opacity-50">

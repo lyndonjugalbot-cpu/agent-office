@@ -78,10 +78,29 @@ such as the app's own data folder and your Claude settings, are always off limit
 table is in section 8 of the
 [Stage 1 spec](docs/superpowers/specs/2026-11-30-agent-office-stage-1-design.md).
 
+## Automations
+
+An automation gives an agent the same task on a schedule: every few hours, every day, on weekdays or once a week.
+Create one on the **Automations** screen, where you also see every run and its result. The ready-made **daily project
+report** is a good first one.
+
+- **They run on your computer**, so it has to be on and awake, with Agent Office open. In the desktop app, closing the
+  window leaves it running in the menu bar or tray. **Settings → Background** has that switch and one to start the app
+  when you log in. The app keeps the computer awake during a run, but closing a laptop's lid usually still puts it to sleep.
+- **A missed run starts once** when the computer is back, however many times were missed. A run that is due while the
+  last one is still going is skipped.
+- **Risky steps still ask you.** If you don't answer within 15 minutes, the step is declined, and so is any later one in
+  that run. The agent carries on without them.
+- **A run that a restart or sleep interrupts** resumes by itself once.
+- **Every run counts against your plan's limits.** Each one has its own budget (a step limit for ChatGPT agents).
+
+Schedules run only in the desktop app. `pnpm start` and `pnpm dev` leave them off, so development doesn't use your plan;
+start the server with `AGENT_OFFICE_AUTOMATIONS=1` to turn them on. **Run now** works everywhere.
+
 ## Stages
 
 1. **Engine + basic office** (built): hire agents, create projects, give one agent a task, watch it live in an isometric 3D office, approve risky steps in the browser.
-2. **Collaboration**: pipelines that hand work between departments.
+2. **Automations and collaboration**: automations on a schedule (built), then pipelines that hand work between departments, then starting from events such as a new file or GitHub issue.
 3. **Phone**: private access over Tailscale, passcode, installable app, push notifications for approvals.
 4. **Polish**: art, animation, cost tracking, saved pipeline templates.
 

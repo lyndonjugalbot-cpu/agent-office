@@ -221,7 +221,7 @@ A new **Automations** button in the top bar opens a full screen, like Projects. 
 
 | Behaviour | Design |
 |---|---|
-| **Keep running** | A tray or menu bar icon with "Open Agent Office" and "Quit". Closing the window hides it on both platforms. A setting, on by default, turns this off; then closing the window behaves as it does today. On Windows a balloon explains it the first time. |
+| **Keep running** | A tray or menu bar icon with "Open Agent Office" and "Quit". Closing the window hides it on both platforms. A setting, on by default, turns this off; then closing the window quits the app, on a Mac too. On Windows a balloon explains it the first time. |
 | **Start at login** | A setting, off by default. At login the app starts with no window: macOS uses `wasOpenedAtLogin`, Windows a `--background` argument. |
 | **Stay awake** | `powerSaveBlocker` with `prevent-app-suspension` while a run task is `working`, or `waiting_for_you` and still unattended. A task that is queued, waiting for a plan limit or taken over by the owner never keeps the computer awake, because it could wait indefinitely. The screen can still turn off. |
 | **Attention** | The tray icon changes when an approval is pending or an automation has a `problem`. |
