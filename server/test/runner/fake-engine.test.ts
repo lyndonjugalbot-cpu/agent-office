@@ -20,7 +20,7 @@ beforeEach(() => {
     preToolUse: vi.fn(async () => null),
   };
   params = {
-    prompt: 'do it', cwd: '/tmp', systemPromptAppend: '', model: 'claude-haiku-5-5', budgetUsd: 1,
+    prompt: 'do it', cwd: '/tmp', systemPromptAppend: '', model: 'claude-haiku-5-5', stepLimit: 60,
     permissions: perms as unknown as EnginePermissions, abortSignal: ac.signal,
   };
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-engine-'));

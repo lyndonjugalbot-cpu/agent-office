@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { DEFAULT_MODELS, PROVIDER_LABELS, isCeo, type Provider, type TaskEventKind } from '@agent-office/shared';
+import { DEFAULT_MODELS, PROVIDER_LABELS, RUN_STEP_LIMIT, isCeo, type Provider, type TaskEventKind } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
 import { isLimitText, limitResetAt, otherResetAt } from '../claude/limits.js';
 import { blockedRoots, type AppPaths } from '../config/paths.js';
@@ -33,20 +33,12 @@ export interface RunRequest {
  * the limit was paid extra usage starting (spec §4.6): then every other run must stop too (R21).
  */
 export type RunOutcome = {
-  status: 'done' | 'failed' | 'stopped' | 'budget_reached' | 'waiting_for_plan';
+  status: 'done' | 'failed' | 'stopped' | 'limit_reached' | 'waiting_for_plan';
   costUsd: number;
   error: string | null;
   resetsAt?: Date;
   overage?: true;
 };
-
-/** Below this much budget left a run cannot do anything useful, so it counts as no budget (USD). */
-export const MIN_BUDGET_LEFT_USD = 0.01;
-
-/** Whether a task has at least MIN_BUDGET_LEFT_USD left (rounded to a millionth, so float noise does not decide). */
-export function hasBudgetLeft(budgetUsd: number, costUsd: number): boolean {
-  return Math.round((budgetUsd - costUsd) * 1e6) / 1e6 >= MIN_BUDGET_LEFT_USD;
-}
 
 const FOLDER_NOT_FOUND = 'Project folder not found.';
 
@@ -145,12 +137,17 @@ export class Runner {
     const provider = asProvider(task.runProvider ?? agent.provider);
     const model = provider === asProvider(agent.provider) ? agent.model : DEFAULT_MODELS[provider];
     const claude = provider === 'claude';
-    const remaining = task.budgetUsd - task.costUsd;
-    // Only Claude reports a cost; the others stop at PROVIDER_TURN_CAP steps instead (spec §5).
-    if (claude && !hasBudgetLeft(task.budgetUsd, task.costUsd)) return { status: 'budget_reached', costUsd: 0, error: null };
     // A session is only ever resumed on the provider that made it (Review Focus 1). NULL is Claude's.
     const resumable = task.sessionId !== null && (task.sessionProvider ?? 'claude') === provider;
     if (this.controllers.has(task.id)) return { status: 'failed', costUsd: 0, error: 'This task is already running.' };
+    // The app may restart a task by itself again and again (a plan's reset, another provider), so the limit counts the
+    // task's steps since the owner last started it. With none left nothing runs: 0 could mean "no limit" to an engine.
+    const stepLimit = RUN_STEP_LIMIT - task.stepsUsed;
+    if (stepLimit <= 0) {
+      this.emit(task.id, 'finished', 'Ended: error_max_turns', { costUsd: 0, subtype: 'error_max_turns' });
+      return { status: 'limit_reached', costUsd: 0, error: null };
+    }
+    let steps = 0;
 
     const controller = new AbortController();
     this.controllers.set(task.id, controller);
@@ -203,7 +200,7 @@ export class Runner {
         cwd: project.folderPath,
         systemPromptAppend: buildPersonaBlock(agent, r.departmentLabel),
         model,
-        budgetUsd: remaining,
+        stepLimit,
         resumeSessionId: resumable ? task.sessionId! : undefined,
         permissions,
         abortSignal: controller.signal,
@@ -238,6 +235,8 @@ export class Runner {
             break;
           case 'tool_use': {
             apiError = null;
+            steps += 1;
+            d.store.tasks.update(task.id, { stepsUsed: task.stepsUsed + steps });
             const summary = redactSecrets(summarizeToolUse(m.toolName, m.input, [project.folderPath, ctx.projectRoot], d.findings.toolNames));
             this.actions.set(task.id, summary);
             // Nothing is asked for another provider's actions: its sandbox is the fence, and the log says so (spec §7).
@@ -291,8 +290,8 @@ export class Runner {
       if (controller.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
       // A result before any session was taken only as an error report (M3): never done, the SDK's error explains it.
       if (!sourceChecked && subtype !== null) return failed(resultError?.text ?? apiError?.text, sdkError());
-      // Claude's own max-turns ending stays a failure; another provider's is its step cap (PROVIDER_TURN_CAP).
-      if (subtype === 'error_max_budget_usd' || (!claude && subtype === 'error_max_turns')) return { status: 'budget_reached', costUsd, error: null };
+      // The task is out of steps: the owner's Continue or reply gives it RUN_STEP_LIMIT more (no-budgets spec §3).
+      if (subtype === 'error_max_turns') return { status: 'limit_reached', costUsd, error: null };
       // Never `done` when the result is flagged as an error, whatever the subtype says. An assistant error code only
       // explains a failed run: the turn may have gone on and succeeded after it.
       if (subtype === 'success' && !resultError) return { status: 'done', costUsd, error: null };
@@ -304,6 +303,9 @@ export class Runner {
       if (limitAt) return waiting(limitAt);
       // Stopped only when this run was stopped: an AbortError from anywhere else is a failure.
       if (controller.signal.aborted) return { status: 'stopped', costUsd, error: null }; // approvals are cancelled in finally
+      // The SDK may throw while it closes after the result that said the run reached its step limit: that is still the
+      // limit, never a failure (a failed run reads "Retry", and an automation may resume one by itself).
+      if (sourceChecked && subtype === 'error_max_turns') return { status: 'limit_reached', costUsd, error: null };
       // The SDK may throw after an error result ("returned an error result: …"): the collected error explains it better.
       if (resultError || apiError) return failed(resultError?.text ?? apiError?.text ?? messageOf(err), sdkError());
       const thrown = claude ? explainError(err) : messageOf(err) && `${PROVIDER_LABELS[provider]}: ${messageOf(err)}`;

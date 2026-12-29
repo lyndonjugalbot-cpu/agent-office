@@ -7,7 +7,7 @@ const SLUG = 'engineering-frontend-developer';
 test.afterEach(({ page }) => stopOwnTasks(page));
 
 /** Hires an agent and a project, opens the agent's panel and gives it a task. Returns the ids. */
-async function startTask(page: Page, instructions: string, budget?: string): Promise<{ agentId: number; projectId: number }> {
+async function startTask(page: Page, instructions: string): Promise<{ agentId: number; projectId: number }> {
   await setup(page);
   const agentId = await hire(page, SLUG);
   const projectId = await createProject(page, `Project ${Date.now()}`);
@@ -15,7 +15,7 @@ async function startTask(page: Page, instructions: string, budget?: string): Pro
   await page.getByTestId(`team-row-${agentId}`).click();
   const panel = page.getByTestId('agent-panel');
   await panel.getByTestId('task-project').selectOption(String(projectId));
-  if (budget) await panel.getByTestId('task-budget').fill(budget);
+  await expect(panel.getByTestId('task-budget')).toHaveCount(0);
   await panel.getByTestId('task-instructions').fill(instructions);
   await panel.getByTestId('task-submit').click();
   return { agentId, projectId };
@@ -29,7 +29,8 @@ test('give a task, approve the install, finish', async ({ page }) => {
   await expect(page.getByTestId(`team-row-${agentId}`)).toHaveAttribute('data-status', 'waiting_for_you');
   await card.locator('[data-testid^="approve-"]').click();
   await expect(panel.getByTestId('task-status')).toHaveText('Done');
-  await expect(panel.getByTestId('activity-line').last()).toContainText('$0.01');
+  await expect(panel.getByTestId('activity-line').last()).toHaveText('Done · 1 step');
+  await expect(panel).not.toContainText('$');
 });
 
 test('an agent waiting on an approval keeps its flag and card when another task is queued for it', async ({ page }) => {
@@ -90,7 +91,7 @@ test('reply to a finished task', async ({ page }) => {
   await panel.getByTestId('reply-text').fill('Thanks, one more thing [e2e:quick]');
   await panel.getByTestId('reply-submit').click();
   await expect(panel.getByTestId('task-status')).toHaveText('Done');
-  await expect(panel.getByTestId('activity-line').filter({ hasText: /^Done · ≈ \$/ })).toHaveCount(2);
+  await expect(panel.getByTestId('activity-line').filter({ hasText: /^Done · 1 step$/ })).toHaveCount(2);
 });
 
 test('an old task outside the snapshot shows its live status after a reply ends it again', async ({ page }) => {
@@ -151,11 +152,21 @@ test('approvals list decides an approval without opening the agent', async ({ pa
   await expect(card).toBeHidden();
 });
 
-test('the budget typed for a task is the one the task gets', async ({ page }) => {
-  await startTask(page, 'Quick job [e2e:quick]', '2.5');
+test('a Claude task that reaches its step limit shows Continue, and Continue picks it up', async ({ page }) => {
+  const { agentId } = await startTask(page, 'Big job E2E-MAXTURNS');
   const panel = page.getByTestId('agent-panel');
+  await expect(panel.getByTestId('task-status')).toHaveText('Reached its step limit');
+  await expect(panel.getByTestId('task-size')).toHaveText('Up to 60 steps per run');
+  await expect(panel.getByTestId('activity-line').last()).toHaveText('Reached its step limit · 1 step');
+  await expect(page.getByTestId(`team-row-${agentId}`)).toHaveAttribute('data-status', 'limit_reached');
+  // Nothing to add first: no budget field, one button.
+  await expect(panel.getByTestId('continue-budget')).toHaveCount(0);
+  await expect(panel.getByTestId('task-continue')).toHaveCount(0);
+  await expect(panel).not.toContainText('$');
+  await expect(panel.getByTestId('task-resume')).toHaveText('Continue');
+  await panel.getByTestId('task-resume').click();
   await expect(panel.getByTestId('task-status')).toHaveText('Done');
-  await expect(panel).toContainText('of $2.50');
+  await expect(panel.getByTestId('activity-line').filter({ hasText: 'Picked up where I stopped.' })).toHaveCount(1);
 });
 
 test('create a project with the folder browser and see the git warning', async ({ page }) => {

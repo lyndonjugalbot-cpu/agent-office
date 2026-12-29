@@ -95,7 +95,7 @@ export function openStore(file: string): Store {
   const taskT = table<TaskRow>(db, 'tasks', 'Task', [
     'projectId', 'agentId', 'instructions', 'status', 'budgetUsd', 'costUsd', 'sessionId', 'error',
     'createdAt', 'startedAt', 'finishedAt', 'nextPrompt', 'sessionCostUsd', 'sessionProvider', 'runProvider', 'automationRunId',
-    'jobId', 'jobStep', 'handover',
+    'jobId', 'jobStep', 'handover', 'stepsUsed',
   ]);
   const jobFlags = booleans('autoReplied');
   const jobT = table<JobRow>(
@@ -265,7 +265,8 @@ export function openStore(file: string): Store {
         db.transaction(() => {
           db.prepare('DELETE FROM automation_steps WHERE automation_id = ?').run(id);
           // A step saved before pipelines existed is never checked (CEO spec §8).
-          steps.forEach((step, position) => stepT.insert({ checkAfter: false, ...step, automationId: id, position }));
+          // The budget column is unused but NOT NULL, so every step writes 0 (no-budgets spec §7).
+          steps.forEach((step, position) => stepT.insert({ checkAfter: false, budgetUsd: 0, ...step, automationId: id, position }));
         })(),
     },
     automationRuns: {

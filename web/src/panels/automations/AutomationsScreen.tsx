@@ -77,7 +77,6 @@ function AutomationRow({ automation: a, now, onOpen }: { automation: Automation;
 export function AutomationsScreen() {
   const automations = useOffice((s) => s.snapshot!.automations);
   const schedulesRun = useOffice((s) => s.snapshot!.schedulesRun);
-  const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const setScreen = useOffice((s) => s.setScreen);
   const guard = useOffice((s) => s.guard);
   const pendingLeave = useOffice((s) => s.pendingLeave);
@@ -123,8 +122,8 @@ export function AutomationsScreen() {
               <AutomationForm start={adding} onDone={() => setAdding(null)} />
             ) : (
               <div className="flex flex-wrap gap-2">
-                {empty && <button data-testid="automation-report" className={primary} onClick={() => setAdding(dailyReportDraft(defaultBudget))}>Create a daily project report</button>}
-                <button data-testid="automation-new" className={empty ? plain : primary} onClick={() => setAdding(emptyDraft(defaultBudget))}>New automation</button>
+                {empty && <button data-testid="automation-report" className={primary} onClick={() => setAdding(dailyReportDraft())}>Create a daily project report</button>}
+                <button data-testid="automation-new" className={empty ? plain : primary} onClick={() => setAdding(emptyDraft())}>New automation</button>
               </div>
             )}
           </>

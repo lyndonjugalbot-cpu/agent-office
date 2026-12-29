@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CanUseTool, HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
 import { CHEAP_TEST_MODEL } from '@agent-office/shared';
-import { buildOptions, MAX_BUDGET_USD, SPIKE_SANDBOX, spikeWhere } from '../../spike/options.js';
+import { buildOptions, MAX_TURNS, SPIKE_SANDBOX, spikeWhere } from '../../spike/options.js';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
 import { agentEnv, agentTools, enforcedSandbox } from '../../src/runner/claude-engine.js';
 
@@ -19,10 +19,10 @@ describe('SPIKE_SANDBOX', () => {
 });
 
 describe('buildOptions', () => {
-  it('extra cannot override the model, the budget cap or the safety options', () => {
+  it('extra cannot override the model, the turn limit or the safety options', () => {
     const extra: Partial<Options> = {
       model: 'claude-opus-5-5',
-      maxBudgetUsd: 99,
+      maxTurns: 999,
       disallowedTools: [],
       permissionMode: 'bypassPermissions',
       sandbox: { enabled: false },
@@ -31,7 +31,9 @@ describe('buildOptions', () => {
     };
     const o = buildOptions(where, extra, hook, canUse, roots);
     expect(o.model).toBe(CHEAP_TEST_MODEL);
-    expect(o.maxBudgetUsd).toBe(MAX_BUDGET_USD);
+    expect(MAX_TURNS).toBe(20);
+    expect(o.maxTurns).toBe(MAX_TURNS);
+    expect(o).not.toHaveProperty('maxBudgetUsd');
     expect(o.disallowedTools).toEqual(['Agent', 'WebFetch', 'WebSearch']);
     expect(o.permissionMode).toBe('default');
     expect(o.sandbox).toEqual(enforcedSandbox(SPIKE_SANDBOX, roots));

@@ -2,11 +2,11 @@
   {"match": "E2E-STEP-TWO", "steps": [{"say": "Built the page."}, {"result": {"costUsd": 0.02}}]},
   {"match": "E2E-STEP-ONE", "steps": [{"say": "Designed the page: a form with name, email and message."}, {"result": {"costUsd": 0.01}}]},
   {"match": "E2E-FAILSTEP", "steps": [{"say": "Starting"}, {"throw": "E2E step failure"}]},
-  {"match": "E2E-ANSWERED", "steps": [{"say": "Here is the plan.\n\n```json\n{\n  \"summary\": \"Design the contact page.\",\n  \"steps\": [\n    {\n      \"agent\": \"Askmaya\",\n      \"instructions\": \"E2E-STEP-ONE design the contact page\",\n      \"budgetUsd\": 0.5,\n      \"checkAfter\": false\n    }\n  ],\n  \"missing\": []\n}\n```"}, {"result": {"costUsd": 0.01}}]},
+  {"match": "E2E-ANSWERED", "steps": [{"say": "Here is the plan.\n\n```json\n{\n  \"summary\": \"Design the contact page.\",\n  \"steps\": [\n    {\n      \"agent\": \"Askmaya\",\n      \"instructions\": \"E2E-STEP-ONE design the contact page\",\n      \"checkAfter\": false\n    }\n  ],\n  \"missing\": []\n}\n```"}, {"result": {"costUsd": 0.01}}]},
   {"match": "E2E-ASK", "steps": [{"say": "One thing first.\n\n```json\n{ \"question\": \"Which page should change?\" }\n```"}, {"result": {"costUsd": 0.01}}]},
-  {"match": "E2E-FAILJOB", "steps": [{"say": "Here is the plan.\n\n```json\n{\n  \"summary\": \"Fix the footer.\",\n  \"steps\": [\n    {\n      \"agent\": \"Failmaya\",\n      \"instructions\": \"E2E-FAILSTEP fix the footer\",\n      \"budgetUsd\": 0.5,\n      \"checkAfter\": false\n    }\n  ],\n  \"missing\": []\n}\n```"}, {"result": {"costUsd": 0.01}}]},
-  {"match": "E2E-JOB", "steps": [{"say": "Here is the plan.\n\n```json\n{\n  \"summary\": \"Design the page, then build it.\",\n  \"steps\": [\n    {\n      \"agent\": \"Jobmaya\",\n      \"instructions\": \"E2E-STEP-ONE design the contact page\",\n      \"budgetUsd\": 0.5,\n      \"checkAfter\": true\n    },\n    {\n      \"agent\": \"Jobleo\",\n      \"instructions\": \"E2E-STEP-TWO build the contact page\",\n      \"budgetUsd\": 0.5,\n      \"checkAfter\": false\n    }\n  ],\n  \"missing\": []\n}\n```"}, {"result": {"costUsd": 0.01}}]},
-  {"match": "[e2e:plan]", "steps": [{"say": "Here is the plan.\n\n```json\n{\n  \"summary\": \"Check the project.\",\n  \"steps\": [\n    {\n      \"agent\": \"Smokey\",\n      \"instructions\": \"E2E-STEP-ONE check the project\",\n      \"budgetUsd\": 0.5,\n      \"checkAfter\": false\n    }\n  ],\n  \"missing\": []\n}\n```"}, {"result": {"costUsd": 0.01}}]},
+  {"match": "E2E-FAILJOB", "steps": [{"say": "Here is the plan.\n\n```json\n{\n  \"summary\": \"Fix the footer.\",\n  \"steps\": [\n    {\n      \"agent\": \"Failmaya\",\n      \"instructions\": \"E2E-FAILSTEP fix the footer\",\n      \"checkAfter\": false\n    }\n  ],\n  \"missing\": []\n}\n```"}, {"result": {"costUsd": 0.01}}]},
+  {"match": "E2E-JOB", "steps": [{"say": "Here is the plan.\n\n```json\n{\n  \"summary\": \"Design the page, then build it.\",\n  \"steps\": [\n    {\n      \"agent\": \"Jobmaya\",\n      \"instructions\": \"E2E-STEP-ONE design the contact page\",\n      \"budgetUsd\": 0.5,\n      \"checkAfter\": true\n    },\n    {\n      \"agent\": \"Jobleo\",\n      \"instructions\": \"E2E-STEP-TWO build the contact page\",\n      \"checkAfter\": false\n    }\n  ],\n  \"missing\": []\n}\n```"}, {"result": {"costUsd": 0.01}}]},
+  {"match": "[e2e:plan]", "steps": [{"say": "Here is the plan.\n\n```json\n{\n  \"summary\": \"Check the project.\",\n  \"steps\": [\n    {\n      \"agent\": \"Smokey\",\n      \"instructions\": \"E2E-STEP-ONE check the project\",\n      \"checkAfter\": false\n    }\n  ],\n  \"missing\": []\n}\n```"}, {"result": {"costUsd": 0.01}}]},
   { "match": "[e2e:quick]", "steps": [{ "say": "Starting the work." }, { "result": { "costUsd": 0.01 } }] },
   {
     "match": "E2E-INSTALL",
@@ -44,5 +44,7 @@
     ]
   },
   { "match": "E2E-WAIT", "steps": [{ "waitForAbort": true }] },
-  { "match": "E2E-FAIL", "steps": [{ "say": "Starting" }, { "throw": "E2E failure" }] }
+  { "match": "E2E-FAIL", "steps": [{ "say": "Starting" }, { "throw": "E2E failure" }] },
+  { "match": "E2E-MAXTURNS", "steps": [{ "say": "Working through it." }, { "result": { "subtype": "error_max_turns", "costUsd": 0 } }] },
+  { "match": "Continue the task from where you stopped.", "steps": [{ "say": "Picked up where I stopped." }, { "result": { "costUsd": 0 } }] }
 ]

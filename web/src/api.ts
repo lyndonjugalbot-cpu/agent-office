@@ -66,8 +66,7 @@ export const api = {
   createTask: (b: CreateTaskBody) => post<Task>('/api/tasks', b),
   reply: (id: number, text: string) => post<Task>(`/api/tasks/${id}/reply`, { text }),
   stop: (id: number) => post<Task>(`/api/tasks/${id}/stop`),
-  resume: (id: number, extraBudgetUsd?: number) =>
-    post<Task>(`/api/tasks/${id}/resume`, extraBudgetUsd === undefined ? {} : { extraBudgetUsd }),
+  resume: (id: number) => post<Task>(`/api/tasks/${id}/resume`, {}),
   decide: (id: number, b: ApprovalDecisionBody) => post<Approval>(`/api/approvals/${id}`, b),
   automations: () => get<Automation[]>('/api/automations'),
   createAutomation: (b: CreateAutomationBody) => post<Automation>('/api/automations', b),

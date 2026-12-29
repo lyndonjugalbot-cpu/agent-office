@@ -192,7 +192,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     events,
     team,
     projects,
-    settings: () => ({ concurrency: settings.concurrency(), defaultBudgetUsd: settings.defaultBudgetUsd(), providerOrder: settings.providerOrder() }),
+    settings: () => ({ concurrency: settings.concurrency(), providerOrder: settings.providerOrder() }),
     plan,
     // Nothing starts until a sign-in is known, nor while a sign-in failure holds the queue.
     // A provider's work starts only once its sign-in is known good: Claude's through the sign-in hold (R13, R22).
@@ -201,13 +201,13 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     beforeRequeue: (row) => jobs?.beforeRequeue(row),
   });
   automations = new Automations({
-    store, scheduler, projects, events, defaultBudgetUsd: () => settings.defaultBudgetUsd(),
+    store, scheduler, projects, events,
     pipelines: () => {
       if (!jobs) throw new Error('The jobs are not ready yet');
       return jobs;
     },
   });
-  jobs = new Jobs({ store, scheduler, team, projects, events, roster, defaultBudgetUsd: () => settings.defaultBudgetUsd() });
+  jobs = new Jobs({ store, scheduler, team, projects, events, roster });
 
   return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, jobs, schedulesRun: o.schedulesRun ?? false, settings, plan, claude, providerStatuses, providerAuth, signInHold };
 }

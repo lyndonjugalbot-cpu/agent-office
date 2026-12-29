@@ -62,6 +62,15 @@ describe('translateCodex', () => {
     expect(run([start, start]).steps).toBe(2);
   });
 
+  it.each([
+    ['completed', { type: 'turn.completed' }],
+    ['failed', { type: 'turn.failed', error: { message: 'boom' } }],
+  ])('a %s turn reports its steps; one that used no tools is one step', (_name, end) => {
+    const start = { type: 'item.started', item: { id: 'c1', type: 'command_execution', command: 'ls', aggregated_output: '', status: 'in_progress' } };
+    expect(run([start, start, start, end]).out.at(-1)).toMatchObject({ kind: 'result', numTurns: 3 });
+    expect(run([end]).out.at(-1)).toMatchObject({ kind: 'result', numTurns: 1 });
+  });
+
   it('an MCP tool call is a step, and its error a failed result', () => {
     const { out } = run([{ type: 'item.completed', item: { id: 'm1', type: 'mcp_tool_call', server: 'docs', tool: 'search', arguments: { q: 'x' }, status: 'failed', error: { message: 'boom' } } }]);
     expect(out).toEqual([

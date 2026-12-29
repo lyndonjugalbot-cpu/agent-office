@@ -1,5 +1,4 @@
 import { Codex, type ThreadOptions } from '@openai/codex-sdk';
-import { PROVIDER_TURN_CAP } from '@agent-office/shared';
 import type { AgentEngine, EngineMessage, EngineRunParams } from '../runner/engine.js';
 import { newTurnState, translateCodex } from './codex-translate.js';
 import { cleanEnv } from './status.js';
@@ -44,11 +43,11 @@ const aborted = (signal: AbortSignal): Promise<'aborted'> =>
 
 /**
  * Runs a ChatGPT agent through OpenAI Codex on the owner's ChatGPT sign-in (spec §5). One Codex thread per task: its
- * id is the session id. No cost is reported; a run stops after `turnCap` tool steps instead (PROVIDER_TURN_CAP).
- * `permissions` and `budgetUsd` are not used: the sandbox is the fence (spec §7).
+ * id is the session id. No cost is reported. A run stops after `stepLimit` tool steps (no-budgets spec §3).
+ * `permissions` are not used: the sandbox is the fence (spec §7).
  */
 export class CodexEngine implements AgentEngine {
-  constructor(private d: { client: () => CodexClient; credential: () => string; turnCap?: number; now?: () => number }) {}
+  constructor(private d: { client: () => CodexClient; credential: () => string; now?: () => number }) {}
 
   async *run(p: EngineRunParams): AsyncIterable<EngineMessage> {
     const credential = this.d.credential();
@@ -58,7 +57,7 @@ export class CodexEngine implements AgentEngine {
       return;
     }
     const now = this.d.now ?? Date.now;
-    const cap = this.d.turnCap ?? PROVIDER_TURN_CAP;
+    const cap = p.stepLimit;
     const inner = new AbortController();
     const stop = () => inner.abort();
     if (p.abortSignal.aborted) return;
@@ -85,7 +84,7 @@ export class CodexEngine implements AgentEngine {
           if (!(over && isStart)) for (const m of messages) yield m;
           if (over) {
             inner.abort();
-            yield { kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: 1, durationMs: now() - s.startedAt, isError: false };
+            yield { kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: cap, durationMs: now() - s.startedAt, isError: false };
             return;
           }
         }

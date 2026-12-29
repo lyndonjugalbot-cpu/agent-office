@@ -16,7 +16,7 @@ async function view(page: Page, id: number): Promise<{ task: { status: string; r
   return (await page.request.get(`/api/tasks/${id}`)).json();
 }
 
-test('a ChatGPT agent works in its sandbox: no approval, a sandboxed tag, no cost', async ({ page }) => {
+test('a ChatGPT agent works in its sandbox: no approval, a sandboxed tag, the same step limit', async ({ page }) => {
   await setup(page);
   const agentId = await hire(page, SLUG, 'chatgpt');
   const projectId = await createProject(page, `ChatGPT ${Date.now()}`);
@@ -26,13 +26,13 @@ test('a ChatGPT agent works in its sandbox: no approval, a sandboxed tag, no cos
   await panel.getByTestId('task-project').selectOption(String(projectId));
   await panel.getByTestId('task-instructions').fill('Write notes E2E-CHATGPT');
   await expect(panel.getByTestId('task-budget')).toHaveCount(0);
-  await expect(panel.getByTestId('task-step-cap')).toHaveText('ChatGPT reports no cost: each run stops after 60 steps.');
+  await expect(panel.getByTestId('task-step-cap')).toHaveCount(0);
   await panel.getByTestId('task-submit').click();
   await expect(panel.getByTestId('task-status')).toHaveText('Done');
   await expect(panel.getByTestId('task-size')).toHaveText('Up to 60 steps per run');
   await expect(panel.getByTestId('activity-sandboxed')).toHaveCount(1);
   await expect(panel.locator('[data-testid^="approval-"]')).toHaveCount(0);
-  await expect(panel.getByTestId('activity-line').last()).toHaveText('Done · 1 turn');
+  await expect(panel.getByTestId('activity-line').last()).toHaveText('Done · 1 step');
 });
 
 // Last in this file: the ChatGPT limit it sets holds ChatGPT work for a minute after its reset.

@@ -2,7 +2,6 @@ import {
   AUTOMATION_NAME_MAX, REPLYABLE_STATUSES, runsPerDay, Schedule,
   type Automation, type AutomationRun, type CreateAutomationBody, type EditAutomationBody, type JobStatus, type SkipReason,
 } from '@agent-office/shared';
-import { parseBudget, usageText } from '../budget';
 import { planDraft, type StepDraft } from '../ceo/view';
 import { statusLabel } from '../status';
 
@@ -13,8 +12,6 @@ export interface AutomationDraft {
   projectId: number | null;
   instructions: string;
   schedule: Schedule;
-  /** As typed, in USD. */
-  budget: string;
   /** Whether the owner checks the first step before the next one; only with more steps (CEO spec §8). */
   checkAfter?: boolean;
   /** The steps after the first, as cards. */
@@ -24,13 +21,13 @@ export interface AutomationDraft {
 const DEFAULT_TIME = '09:00';
 const MONDAY = 1;
 
-export const emptyDraft = (defaultBudgetUsd: number): AutomationDraft => ({
-  name: '', agentId: null, projectId: null, instructions: '', schedule: { kind: 'daily', time: DEFAULT_TIME }, budget: String(defaultBudgetUsd),
+export const emptyDraft = (): AutomationDraft => ({
+  name: '', agentId: null, projectId: null, instructions: '', schedule: { kind: 'daily', time: DEFAULT_TIME },
 });
 
 /** The ready-made first automation: the owner only picks the agent and the project. */
-export const dailyReportDraft = (defaultBudgetUsd: number): AutomationDraft => ({
-  ...emptyDraft(defaultBudgetUsd),
+export const dailyReportDraft = (): AutomationDraft => ({
+  ...emptyDraft(),
   name: 'Daily project report',
   instructions:
     "Review this project folder and write a short report in reports/, named with today's date (for example 2027-01-15.md). Cover what changed recently, what needs attention, and suggested next steps. Don't change any other files.",
@@ -40,7 +37,7 @@ export function draftOf(a: Automation): AutomationDraft {
   const step = a.steps[0];
   return {
     name: a.name, agentId: step?.agentId ?? null, projectId: step?.projectId ?? null, instructions: step?.instructions ?? '',
-    schedule: a.schedule, budget: step ? String(step.budgetUsd) : '',
+    schedule: a.schedule,
     checkAfter: step?.checkAfter ?? false, more: planDraft(a.steps.slice(1)),
   };
 }
@@ -54,18 +51,16 @@ export function agentsText(a: Pick<Automation, 'steps'>, team: ReadonlyArray<{ i
 export function draftBody(d: AutomationDraft): CreateAutomationBody | null {
   const name = d.name.trim();
   const instructions = d.instructions.trim();
-  const budgetUsd = parseBudget(d.budget);
-  if (!name || name.length > AUTOMATION_NAME_MAX || d.agentId === null || d.projectId === null || !instructions || budgetUsd === null) return null;
+  if (!name || name.length > AUTOMATION_NAME_MAX || d.agentId === null || d.projectId === null || !instructions) return null;
   if (!Schedule.safeParse(d.schedule).success) return null;
   const more = d.more ?? [];
   const rest: CreateAutomationBody['steps'] = [];
   for (const [i, m] of more.entries()) {
     const words = m.instructions.trim();
-    const budget = parseBudget(m.budget);
-    if (m.agentId === null || !words || budget === null) return null;
-    rest.push({ agentId: m.agentId, projectId: d.projectId, instructions: words, budgetUsd: budget, checkAfter: i < more.length - 1 && m.checkAfter });
+    if (m.agentId === null || !words) return null;
+    rest.push({ agentId: m.agentId, projectId: d.projectId, instructions: words, checkAfter: i < more.length - 1 && m.checkAfter });
   }
-  const first = { agentId: d.agentId, projectId: d.projectId, instructions, budgetUsd, checkAfter: more.length > 0 && (d.checkAfter ?? false) };
+  const first = { agentId: d.agentId, projectId: d.projectId, instructions, checkAfter: more.length > 0 && (d.checkAfter ?? false) };
   return { name, enabled: true, schedule: d.schedule, steps: [first, ...rest] };
 }
 
@@ -140,10 +135,7 @@ export function runLine(r: AutomationRun): { status: string; late: boolean; note
   return {
     status: jobText ?? (r.status === null ? 'Starting' : statusLabel(r.status)),
     late: Date.parse(r.createdAt) - Date.parse(r.dueAt) > LATE_MS,
-    notes: [
-      ...(r.declined > 0 ? [`${r.declined} risky ${r.declined === 1 ? 'step' : 'steps'} declined`] : []),
-      ...(r.costUsd > 0 ? [usageText(r.costUsd)] : []),
-    ],
+    notes: r.declined > 0 ? [`${r.declined} risky ${r.declined === 1 ? 'step' : 'steps'} declined`] : [],
     result: r.result ?? (ended ? 'No message' : ''),
   };
 }

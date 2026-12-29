@@ -33,6 +33,8 @@ export const says = (text: string, costUsd = 0.5): FakeStep[] => [{ say: text },
 export const answers = (body: unknown, costUsd = 0.2): FakeStep[] => says(`Here is what I think.\n\n\`\`\`json\n${JSON.stringify(body)}\n\`\`\``, costUsd);
 export const HOLD: FakeStep[] = [{ waitForAbort: true }];
 export const FAIL: FakeStep[] = [{ result: { costUsd: 0.1, isError: true, subtype: 'error_during_execution', errorText: 'boom' } }];
+/** A run that stops at its step limit. */
+export const LIMIT: FakeStep[] = [{ say: 'Still going.' }, { result: { costUsd: 0.1, subtype: 'error_max_turns' } }];
 
 /** A job service on a real store, scheduler and fake engine. `restart` builds new services on the same store. */
 export class JobsHarness {
@@ -78,10 +80,10 @@ export class JobsHarness {
     const projects = new Projects({ store: this.store, events: this.bus, git: async () => {}, blockedRoots: [], home: this.home });
     this.sched = new TaskScheduler({
       store: this.store, runner, approvals, events: this.bus, team: this.team, projects, plan,
-      settings: () => ({ concurrency: 3, defaultBudgetUsd: 5, providerOrder: [] }), signedIn: () => true,
+      settings: () => ({ concurrency: 3, providerOrder: [] }), signedIn: () => true,
       beforeRequeue: (row) => this.jobs.beforeRequeue(row),
     });
-    this.jobs = new Jobs({ store: this.store, scheduler: this.sched, team: this.team, projects, events: this.bus, roster, defaultBudgetUsd: () => 5 });
+    this.jobs = new Jobs({ store: this.store, scheduler: this.sched, team: this.team, projects, events: this.bus, roster });
   }
 
   /** As after a restart: running tasks are interrupted, new services read the same store, and jobs recover. */
@@ -93,7 +95,7 @@ export class JobsHarness {
   }
 
   step(agent: keyof JobsHarness['agents'], instructions = `Work as ${agent}`, o: Partial<JobStep> = {}): JobStep {
-    return { agentId: this.agents[agent], instructions, budgetUsd: 2, checkAfter: false, ...o };
+    return { agentId: this.agents[agent], instructions, checkAfter: false, ...o };
   }
 
   /** Waits (macrotask turns, no fixed sleep) until no task or job has changed for a few turns. A held run counts as settled. */

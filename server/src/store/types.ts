@@ -18,6 +18,13 @@ export interface DepartmentRow {
  * whose session `sessionId` is (null: Claude's, from before providers).
  */
 export type TaskRow = Omit<Task, 'currentAction' | 'runningOn' | 'automationRunId' | 'jobId' | 'jobStep'> & {
+  /** Unused since migration 009 and always 0: the column is NOT NULL (no-budgets spec §7). */
+  budgetUsd: number;
+  /**
+   * Steps used of RUN_STEP_LIMIT since the owner last started or continued the task. The runner counts them; restarts the
+   * app makes by itself (a plan's reset, another provider) carry on from here (no-budgets spec §3).
+   */
+  stepsUsed: number;
   nextPrompt: string | null; sessionCostUsd: number; sessionProvider: string | null;
   /** The provider the task runs on after a fallback (spec §6); null: its agent's own. */
   runProvider: string | null;
@@ -29,7 +36,7 @@ export type TaskRow = Omit<Task, 'currentAction' | 'runningOn' | 'automationRunI
   /** What a job's step hears about the job and the earlier steps (CEO spec §7.1); null outside jobs. */
   handover: string | null;
 };
-type TaskExtras = 'sessionCostUsd' | 'sessionProvider' | 'runProvider' | 'automationRunId' | 'jobId' | 'jobStep' | 'handover';
+type TaskExtras = 'stepsUsed' | 'sessionCostUsd' | 'sessionProvider' | 'runProvider' | 'automationRunId' | 'jobId' | 'jobStep' | 'handover';
 export type TaskInsert = Omit<TaskRow, 'id' | TaskExtras> & Partial<Pick<TaskRow, TaskExtras>>;
 
 /** `planJson` is the CEO's latest readable answer; `stepsJson` the approved `JobStep[]`. */
@@ -46,7 +53,11 @@ export interface AutomationRow {
   id: number; name: string; enabled: boolean; scheduleJson: string; nextRunAt: string | null; offReason: string | null;
   createdAt: string; updatedAt: string; deletedAt: string | null;
 }
-export type AutomationStepRow = AutomationStep & { id: number; automationId: number; position: number };
+export type AutomationStepRow = AutomationStep & {
+  id: number; automationId: number; position: number;
+  /** Unused since migration 009 and always 0: the column is NOT NULL (no-budgets spec §7). */
+  budgetUsd: number;
+};
 /**
  * `skipCount`: how many skips in a row the row stands for. `resumed`: already resumed once by itself. `unattended`: the
  * owner hasn't taken the run over. `asksClosed`: an approval timed out, so later ones are declined at once.

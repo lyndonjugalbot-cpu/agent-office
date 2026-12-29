@@ -1,11 +1,10 @@
-import { ACTIVE_STATUSES, ACTIVITY_PAGE, BUDGET_MAX_USD, BUDGET_MIN_USD, PROVIDER_LABELS, type Approval, type Task, type TaskEvent } from '@agent-office/shared';
+import { ACTIVE_STATUSES, ACTIVITY_PAGE, PROVIDER_LABELS, type Approval, type Task, type TaskEvent } from '@agent-office/shared';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
 import { ApprovalCard } from './ApprovalCard';
 import { eventLine, isSandboxed, mergeApprovals } from './activity';
-import { BUDGET_HINT, parseBudget } from './budget';
-import { runningOn, sizeText, taskControls } from './controls';
+import { STEP_LIMIT_TEXT, runningOn, taskControls } from './controls';
 import { ALERT_STATUSES, statusText } from './status';
 
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
@@ -24,7 +23,6 @@ function TaskActivity({ taskId }: { taskId: number }) {
   const connected = useOffice((s) => s.connected);
   const limitedUntil = useOffice((s) => s.snapshot!.planUsage.limitedUntil);
   const pending = useOffice((s) => s.snapshot!.approvals);
-  const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const team = useOffice((s) => s.snapshot!.team);
   const events = useOffice((s) => s.events[taskId]) ?? NO_EVENTS;
   const addEvents = useOffice((s) => s.addEvents);
@@ -36,7 +34,6 @@ function TaskActivity({ taskId }: { taskId: number }) {
   const [hasEarlier, setHasEarlier] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reply, setReply] = useState('');
-  const [extra, setExtra] = useState(String(defaultBudget));
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const firstLoad = useRef(true);
@@ -99,7 +96,7 @@ function TaskActivity({ taskId }: { taskId: number }) {
     if (snapshotTask) setFetchedTask(snapshotTask);
   }, [snapshotTask]);
   const task = snapshotTask ?? fetchedTask;
-  // Opening a failed, over-budget or interrupted task clears its red marker in the office.
+  // Opening a failed or interrupted task, or one at its step limit, clears its red marker in the office.
   const alert = !!task && ALERT_STATUSES.includes(task.status);
   const finishedAt = task?.finishedAt ?? null;
   useEffect(() => {
@@ -121,14 +118,13 @@ function TaskActivity({ taskId }: { taskId: number }) {
 
   const own = team.find((a) => a.id === task.agentId)?.provider ?? 'claude';
   const provider = runningOn(task, own);
-  const c = taskControls(task.status, provider);
-  const extraUsd = parseBudget(extra);
+  const c = taskControls(task.status);
   const btn = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-3 py-1 text-sm hover:border-accent disabled:opacity-50';
   return (
     <div className="space-y-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span data-testid="task-status" className="rounded-full border border-line bg-surface px-2 py-0.5 font-medium">{statusText(task.status, limitedUntil, new Date())}</span>
-        <span data-testid="task-size" className="text-xs text-muted">{sizeText(task.costUsd, task.budgetUsd, provider)}</span>
+        <span data-testid="task-size" className="text-xs text-muted">{STEP_LIMIT_TEXT}</span>
         {provider !== own && ACTIVE_STATUSES.includes(task.status) && (
           <span data-testid="task-running-on" className="rounded-full border border-warn px-2 py-0.5 text-xs text-warn">Running on {PROVIDER_LABELS[provider]}</span>
         )}
@@ -138,17 +134,6 @@ function TaskActivity({ taskId }: { taskId: number }) {
       </div>
       <p className="text-ink">{task.instructions}</p>
       {task.error && <p data-testid="task-error" className="text-danger">{task.error}</p>}
-      {c.continueWithBudget && (
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="text-xs text-muted">Add (USD)
-            <input data-testid="continue-budget" type="number" min={BUDGET_MIN_USD} max={BUDGET_MAX_USD} step="0.01" value={extra}
-              onChange={(e) => setExtra(e.target.value)} className="ml-2 w-20 rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1 text-sm text-ink" />
-          </label>
-          <button data-testid="task-continue" disabled={busy || extraUsd === null} className={btn}
-            onClick={() => extraUsd !== null && void run(() => api.resume(taskId, extraUsd), 'Could not continue the task')}>Continue with +$</button>
-          <span data-testid="continue-hint" className={`text-xs ${extraUsd === null ? 'text-warn' : 'text-muted'}`}>{BUDGET_HINT}</span>
-        </div>
-      )}
       {actionError && <p role="alert" className="text-danger">{actionError}</p>}
       {loadError && <p role="alert" className="text-danger">{loadError}</p>}
       {hasEarlier && <button data-testid="activity-earlier" disabled={earlierBusy} className={btn} onClick={() => void showEarlier()}>Show earlier</button>}

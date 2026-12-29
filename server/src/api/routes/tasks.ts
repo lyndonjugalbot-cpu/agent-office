@@ -38,6 +38,8 @@ export function taskRoutes(app: FastifyInstance, d: AppDeps): void {
 
   app.post('/api/tasks/:id/stop', async (req) => d.scheduler.stop(idParam(req.params)));
 
-  app.post('/api/tasks/:id/resume', async (req) =>
-    byOwner(d.scheduler.resume(idParam(req.params), parseBody(ResumeBody, req.body ?? {}).extraBudgetUsd)));
+  app.post('/api/tasks/:id/resume', async (req) => {
+    parseBody(ResumeBody, req.body ?? {}); // nothing to send, but a body that isn't an object is still refused
+    return byOwner(d.scheduler.resume(idParam(req.params)));
+  });
 }

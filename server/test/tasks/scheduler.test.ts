@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CEO_DIVISION, formatResetTime, RESUME_PROMPT, type CreateTaskBody, type Provider, type ServerEvent, type TaskStatus } from '@agent-office/shared';
+import { CEO_DIVISION, formatResetTime, RESUME_PROMPT, RUN_STEP_LIMIT, type CreateTaskBody, type Provider, type ServerEvent, type TaskStatus } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { RESET_GRACE_MS } from '../../src/claude/limits.js';
@@ -23,6 +23,7 @@ import { TaskScheduler } from '../../src/tasks/scheduler.js';
 const T = '2026-12-01T10:00:00.000Z';
 const HOLD: FakeStep[] = [{ waitForAbort: true }];
 const COST = (costUsd: number): FakeStep[] => [{ result: { costUsd } }];
+const STEP: FakeStep = { tool: 'Glob', input: { pattern: '*.md' } };
 
 let base: string;
 let home: string;
@@ -57,7 +58,7 @@ function wire(): void {
     store, runner, approvals: approvalsRef, events: bus,
     team: new Team({ store, roster, events: bus }),
     projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
-    settings: () => ({ concurrency, defaultBudgetUsd: 5, providerOrder: [] }), // no fallback: Claude-only tests
+    settings: () => ({ concurrency, providerOrder: [] }), // no fallback: Claude-only tests
     signedIn: () => signedIn, onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
   });
 }
@@ -133,9 +134,11 @@ describe('TaskScheduler', () => {
     expect(store.tasks.get(t.id)!.nextPrompt).toBeNull();
   });
 
-  it('create uses the default budget unless one is given', () => {
-    expect(sched.create(body(0)).budgetUsd).toBe(5);
-    expect(sched.create({ ...body(1), budgetUsd: 2 }).budgetUsd).toBe(2);
+  it('create stores budget 0, whatever it was sent', () => {
+    const t = sched.create({ ...body(0), budgetUsd: 7 } as CreateTaskBody);
+    expect(store.tasks.get(t.id)!.budgetUsd).toBe(0);
+    expect(t).not.toHaveProperty('budgetUsd');
+    expect(sched.view(t.id)).not.toHaveProperty('budgetUsd');
   });
 
   it("refuses an ordinary task for the CEO: it only takes jobs", () => {
@@ -250,13 +253,13 @@ describe('TaskScheduler', () => {
     expect(() => sched.stop(9999)).toThrow(NotFoundError);
   });
 
-  it('continue with extra budget resumes the session', async () => {
+  it('continue resumes the session with nothing added', async () => {
     build([COST(0.1)]);
-    const t = row({ status: 'budget_reached', budgetUsd: 5, costUsd: 5 });
-    sched.resume(t.id, 2);
+    const t = row({ status: 'limit_reached', budgetUsd: 0, costUsd: 0.4 });
+    sched.resume(t.id);
     await settle();
     expect(engine.calls.at(-1)).toMatchObject({ prompt: RESUME_PROMPT, resumeSessionId: 's1' });
-    expect(sched.view(t.id).budgetUsd).toBe(7);
+    expect(status(t.id)).toBe('done');
   });
 
   it('reply resumes with the reply text', async () => {
@@ -517,11 +520,11 @@ describe('TaskScheduler', () => {
     expect(call.resumeSessionId).toBeUndefined();
   });
 
-  it('resume with no budget left -> ConflictError', () => {
-    const t = row({ status: 'budget_reached', budgetUsd: 5, costUsd: 5 });
-    expect(() => sched.resume(t.id)).toThrow(new ConflictError('Add budget to continue this task'));
-    expect(() => sched.resume(t.id, 0)).toThrow(ConflictError);
-    expect(sched.resume(t.id, 1).status).toBe('working');
+  it('a task left at its old budget limit, with the budget spent, continues and takes a reply (no-budgets spec §7)', () => {
+    const a = row({ status: 'limit_reached', budgetUsd: 1, costUsd: 3 });
+    expect(sched.resume(a.id).status).toBe('working');
+    const b = row({ agentId: agents[1]!, status: 'limit_reached', budgetUsd: 1, costUsd: 3 });
+    expect(sched.reply(b.id, 'carry on').status).toBe('working');
   });
 
   it('kick starts queued tasks after concurrency rises', () => {
@@ -634,17 +637,22 @@ describe('TaskScheduler', () => {
 });
 
 describe('TaskScheduler group C minors', () => {
-  it('M1: reply with no budget left -> 409 Add budget to continue this task', () => {
-    const t = row({ status: 'done', costUsd: 5 });
-    expect(() => sched.reply(t.id, 'more')).toThrow(new ConflictError('Add budget to continue this task'));
-    expect(status(t.id)).toBe('done');
+  it.each<[string, TaskStatus, (id: number) => unknown]>([
+    ['Continue', 'limit_reached', (id) => sched.resume(id)],
+    ['Retry', 'failed', (id) => sched.resume(id)],
+    ['a reply', 'done', (id) => sched.reply(id, 'and the footer')],
+  ])('%s starts the step limit again', async (_name, from, go) => {
+    build([COST(0)]);
+    const t = row({ status: from, stepsUsed: RUN_STEP_LIMIT });
+    go(t.id);
+    await settle();
+    expect(engine.calls.map((c) => c.stepLimit)).toEqual([RUN_STEP_LIMIT]);
+    expect(store.tasks.get(t.id)!.stepsUsed).toBe(0);
   });
 
-  it('M1: a remainder under $0.01 counts as no budget for reply and resume', () => {
-    const t = row({ status: 'stopped', costUsd: 4.995 });
-    expect(() => sched.reply(t.id, 'more')).toThrow(new ConflictError('Add budget to continue this task'));
-    expect(() => sched.resume(t.id)).toThrow(new ConflictError('Add budget to continue this task'));
-    expect(status(t.id)).toBe('stopped');
+  it('a reply to a finished task needs no budget, whatever the task used', () => {
+    const t = row({ status: 'done', costUsd: 5 });
+    expect(sched.reply(t.id, 'more').status).toBe('working');
   });
 });
 
@@ -710,6 +718,30 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     await settle();
     expect(status(a.id)).toBe('done');
     expect(plan.limitedUntil()).toBeNull();
+  });
+
+  it("a restart after the plan's reset gets only the steps the task has left", async () => {
+    build([[STEP, STEP, ...LIMIT_THEN()], COST(0.02)]);
+    const a = sched.create(body(0));
+    await settle();
+    expect(status(a.id)).toBe('waiting_for_plan');
+    await clockTo(E * 1000 + RESET_GRACE_MS);
+    await settle();
+    expect(engine.calls.map((c) => c.stepLimit)).toEqual([RUN_STEP_LIMIT, RUN_STEP_LIMIT - 2]);
+  });
+
+  it('a task that used all its steps before the reset stops at its limit, runs nothing, and continues with a full limit', async () => {
+    build([LIMIT_THEN(), COST(0.02)]);
+    const a = sched.create(body(0));
+    await settle();
+    store.tasks.update(a.id, { stepsUsed: RUN_STEP_LIMIT });
+    await clockTo(E * 1000 + RESET_GRACE_MS);
+    await settle();
+    expect(status(a.id)).toBe('limit_reached');
+    expect(engine.calls).toHaveLength(1);
+    sched.resume(a.id);
+    await settle();
+    expect(engine.calls[1]!.stepLimit).toBe(RUN_STEP_LIMIT);
   });
 
   it('the snapshot keeps a waiting task however many tasks came after it', () => {
@@ -1041,6 +1073,10 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
 });
 
 describe('the task view', () => {
+  it('never shows how many steps are used (internal)', () => {
+    expect(sched.view(sched.create(body()).id)).not.toHaveProperty('stepsUsed');
+  });
+
   it('never shows which provider owns the saved session (internal)', () => {
     const t = sched.create(body());
     store.tasks.update(t.id, { sessionProvider: 'chatgpt' });
@@ -1072,7 +1108,7 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       store, runner, approvals: approvalsRef, events: bus,
       team: new Team({ store, roster, events: bus }),
       projects: new Projects({ store, events: bus, git: async () => {}, blockedRoots: [], home }),
-      settings: () => ({ concurrency, defaultBudgetUsd: 5, providerOrder: order }),
+      settings: () => ({ concurrency, providerOrder: order }),
       signedIn: (p) => (p === 'chatgpt' ? gptSignedIn : signedIn), onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
     });
   }
@@ -1162,10 +1198,10 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
     expect(gptEngine.calls[0]!.prompt).toBe(`${buildFirstPrompt('the brief', 'Build the page')}\n\nUse blue`);
   });
 
-  it('a ChatGPT task at its step cap resumes with no extra budget, even with its dollar figure spent', () => {
+  it('a ChatGPT task at its step limit resumes', () => {
     wireBoth([], [HOLD]);
-    const t = row({ agentId: agents[1]!, status: 'budget_reached', budgetUsd: 1, costUsd: 1, sessionId: 'th_1', sessionProvider: 'chatgpt' });
-    expect(sched.resume(t.id).budgetUsd).toBe(1);
+    const t = row({ agentId: agents[1]!, status: 'limit_reached', sessionId: 'th_1', sessionProvider: 'chatgpt' });
+    expect(sched.resume(t.id).status).toBe('working');
   });
 
   describe('falling back (spec §6)', () => {
@@ -1342,6 +1378,17 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       expect(claudeEngine.calls[1]!.prompt).toContain('ChatGPT worked on this task while Claude was at its plan limit.');
       expect(claudeEngine.calls[1]!.prompt).toContain('Agent: half done');
       expect(sched.view(a.id).runningOn).toBeNull();
+    });
+
+    it('a move to another provider and back never starts the step limit again', async () => {
+      wireBoth([[STEP, ...LIMIT_THEN()], COST(0)], [[STEP, STEP, ...LIMIT_THEN()]]);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'waiting_for_plan' && gptEngine.calls.length === 1);
+      await settle();
+      await clockTo(E * 1000 + RESET_GRACE_MS);
+      await until(() => status(a.id) === 'done');
+      expect(gptEngine.calls.map((c) => c.stepLimit)).toEqual([RUN_STEP_LIMIT - 1]);
+      expect(claudeEngine.calls.map((c) => c.stepLimit)).toEqual([RUN_STEP_LIMIT, RUN_STEP_LIMIT - 3]);
     });
 
     it('keeps the fallback session if Claude signs out while preparing the return handoff', async () => {

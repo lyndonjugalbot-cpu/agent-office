@@ -1,5 +1,5 @@
 import {
-  CEO_PLAN_BUDGET_USD, JOBS_PAGE, JOBS_RECENT, JOB_STEPS_MAX, LOBBY_DIVISION, REPLYABLE_STATUSES, RESUMABLE_STATUSES, isCeo,
+  JOBS_PAGE, JOBS_RECENT, JOB_STEPS_MAX, LOBBY_DIVISION, REPLYABLE_STATUSES, RESUMABLE_STATUSES, isCeo,
   type AutomationStep, type CreateJobBody, type Job, type JobHold, type JobPlan, type JobStatus, type JobStep, type TaskStatus,
 } from '@agent-office/shared';
 import { buildCeoBriefing, parsePlan, type TeamLine } from '../ceo/plan.js';
@@ -12,10 +12,13 @@ import { asProvider, type RosterLike, type Team } from '../team/team.js';
 import { buildHandover, isBlocked } from './handover.js';
 
 /** A current step in one of these lets the next job in the project start. An interrupted one keeps its place. */
-const RELEASES: TaskStatus[] = ['failed', 'stopped', 'budget_reached'];
+const RELEASES: TaskStatus[] = ['failed', 'stopped', 'limit_reached'];
 const BUSY = 'Another job is running in this project. Try again once it has finished, or end it.';
 
 type Answer = { kind: 'plan'; plan: JobPlan } | { kind: 'question'; text: string };
+
+/** A step with exactly what a job keeps of it: no budget (no-budgets spec §5), whatever was sent or stored. */
+const plain = (s: Pick<JobStep, 'agentId' | 'instructions' | 'checkAfter'>): JobStep => ({ agentId: s.agentId, instructions: s.instructions, checkAfter: s.checkAfter === true });
 
 /** What a job shows (CEO spec §6.1). `planning` and `current` are the statuses of its planning task and current step. */
 export function jobStatus(j: Pick<JobRow, 'phase' | 'hold' | 'planError'>, planning: TaskStatus | null, current: TaskStatus | null): JobStatus {
@@ -52,7 +55,6 @@ export class Jobs {
       projects: Projects;
       events: EventBus;
       roster: RosterLike;
-      defaultBudgetUsd: () => number;
       now?: () => Date;
     },
   ) {
@@ -85,12 +87,16 @@ export class Jobs {
     return row;
   }
 
+  /** A job's steps as stored. One approved by 0.3.0 still carries a budget for each step: it's left behind here. */
   private steps(job: JobRow): JobStep[] {
-    return job.stepsJson === null ? [] : (JSON.parse(job.stepsJson) as JobStep[]);
+    return job.stepsJson === null ? [] : (JSON.parse(job.stepsJson) as JobStep[]).map(plain);
   }
 
+  /** The CEO's answer as stored. A plan made by 0.3.0 still carries budgets: they're left behind here too. */
   private answer(job: JobRow): Answer | null {
-    return job.planJson === null ? null : (JSON.parse(job.planJson) as Answer);
+    if (job.planJson === null) return null;
+    const answer = JSON.parse(job.planJson) as Answer;
+    return answer.kind === 'plan' ? { kind: 'plan', plan: { ...answer.plan, steps: answer.plan.steps.map(plain) } } : answer;
   }
 
   private planningTask(jobId: number): TaskRow | undefined {
@@ -178,7 +184,7 @@ export class Jobs {
     const at = this.now().toISOString();
     const job = store.jobs.insert({
       projectId: steps[0]!.projectId, text: null, automationRunId: run.id, phase: 'approved', planJson: null, planError: null,
-      stepsJson: JSON.stringify(this.lastNoCheck(steps.map(({ agentId, instructions, budgetUsd, checkAfter }) => ({ agentId, instructions, budgetUsd, checkAfter })))),
+      stepsJson: JSON.stringify(this.lastNoCheck(steps.map(plain))),
       hold: null, autoReplied: false, createdAt: at, approvedAt: at, endedAt: null,
     });
     this.startNext(job.projectId);
@@ -243,7 +249,7 @@ export class Jobs {
   }
 
   private briefing(): string {
-    return buildCeoBriefing(this.teamLines(), this.d.defaultBudgetUsd());
+    return buildCeoBriefing(this.teamLines());
   }
 
   // ---- planning (CEO spec §5) ----
@@ -259,7 +265,7 @@ export class Jobs {
         projectId: project.id, text, automationRunId: null, phase: 'planning', planJson: null, planError: null, stepsJson: null,
         hold: null, autoReplied: false, createdAt: this.now().toISOString(), approvedAt: null, endedAt: null,
       });
-      scheduler.create({ agentId: ceo.id, projectId: project.id, instructions: text, budgetUsd: CEO_PLAN_BUDGET_USD }, { jobId: job.id, handover: this.briefing() });
+      scheduler.create({ agentId: ceo.id, projectId: project.id, instructions: text }, { jobId: job.id, handover: this.briefing() });
       return job.id;
     });
     this.changed(id);
@@ -272,17 +278,10 @@ export class Jobs {
     const planning = this.planningTask(id);
     if (!planning || !['planning', 'question', 'proposed'].includes(job.phase)) throw new ConflictError('The CEO has finished planning this job.');
     if (!REPLYABLE_STATUSES.includes(planning.status)) throw new ConflictError('The CEO is still working on it.');
-    this.topUp(planning);
     // beforeRequeue puts the job back to planning.
     this.d.scheduler.reply(planning.id, text.trim(), { hidden: `The team and the rules as they are now:\n\n${this.briefing()}` });
     this.changed(id);
     return this.view(id);
-  }
-
-  /** Each round of planning gets its own dollar: the planning task's budget leaves at least that much to spend. */
-  private topUp(t: TaskRow): void {
-    if (t.budgetUsd - t.costUsd >= CEO_PLAN_BUDGET_USD) return;
-    this.d.store.tasks.update(t.id, { budgetUsd: Math.round((t.costUsd + CEO_PLAN_BUDGET_USD) * 1e6) / 1e6 });
   }
 
   /** Reads the CEO's finished answer once: a plan, a question, or one automatic reply about what was wrong. */
@@ -299,7 +298,6 @@ export class Jobs {
       return;
     }
     store.jobs.update(job.id, { autoReplied: true });
-    this.topUp(t);
     try {
       this.d.scheduler.reply(t.id, `The app couldn't read your answer: ${answer.error}`);
     } catch {
@@ -316,7 +314,7 @@ export class Jobs {
       if (!agent) throw new NotFoundError('Agent not found');
       if (agent.firedAt !== null) throw new ConflictError(FIRED_MESSAGE);
       if (isCeo(agent)) throw new ConflictError('The CEO only plans: pick another agent for this step.');
-      return { agentId: s.agentId, instructions: s.instructions.trim(), budgetUsd: s.budgetUsd, checkAfter: s.checkAfter === true };
+      return { agentId: s.agentId, instructions: s.instructions.trim(), checkAfter: s.checkAfter === true };
     });
     if (out.length > JOB_STEPS_MAX) throw new ValidationError(`A job has at most ${JOB_STEPS_MAX} steps.`);
     return out;
@@ -452,7 +450,7 @@ export class Jobs {
     if (job.automationRunId !== null) store.automationRuns.update(job.automationRunId, { resumed: false, unattended: true, asksClosed: false });
     try {
       this.d.scheduler.create(
-        { agentId: step.agentId, projectId: job.projectId, instructions: step.instructions, budgetUsd: step.budgetUsd },
+        { agentId: step.agentId, projectId: job.projectId, instructions: step.instructions },
         { jobId: job.id, jobStep: index, handover, ...(job.automationRunId !== null ? { automationRunId: job.automationRunId } : {}) },
       );
     } catch (err) {
