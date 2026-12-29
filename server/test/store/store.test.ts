@@ -43,7 +43,7 @@ describe('migrations', () => {
     const db = new Database(file);
     const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
     expect(names).toEqual(['approvals', 'automation_runs', 'automation_steps', 'automations', 'departments', 'hired_agents', 'jobs', 'projects', 'settings', 'task_events', 'tasks']);
-    expect(db.pragma('user_version', { simple: true })).toBe(10);
+    expect(db.pragma('user_version', { simple: true })).toBe(11);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     db.close();
   });
@@ -110,7 +110,7 @@ describe('migrations', () => {
     expect(up.settings.get('concurrency')).toBe('2');
     up.close();
     const db = new Database(file);
-    expect(db.pragma('user_version', { simple: true })).toBe(10);
+    expect(db.pragma('user_version', { simple: true })).toBe(11);
     db.close();
   });
   it('009 run a second time changes nothing', async () => {
@@ -134,6 +134,28 @@ describe('migrations', () => {
     s.tasks.insert(task());
     expect(s.tasks.get(1)!.stepsUsed).toBe(0);
     expect(s.tasks.update(1, { stepsUsed: 7 }).stepsUsed).toBe(7);
+  });
+  it('011 moves Claude agents on Opus 5.5 to Opus 5.6, and nobody else', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ao-db-')), 'o.db');
+    const { default: Database } = await import('better-sqlite3');
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const dir = new URL('../../migrations/', import.meta.url);
+    const v10 = new Database(file);
+    for (const m of readdirSync(dir).filter((f) => f.endsWith('.sql') && f < '011').sort()) v10.exec(readFileSync(new URL(m, dir), 'utf8'));
+    v10.pragma('user_version = 10');
+    const add = v10.prepare("INSERT INTO hired_agents (roster_slug, division, nickname, emoji, color, provider, model, persona_snapshot, persona_hash, desk_index, hired_at, fired_at) VALUES ('a','d','n','e','c',?,?,'p','h',0,'t',?)");
+    for (const [provider, model, fired] of [
+      ['claude', 'claude-opus-5-5', null], ['claude', 'claude-opus-5-5', 't'], ['claude', 'claude-sonnet-5-5', null], ['claude', 'claude-haiku-5-5', null], ['chatgpt', 'default', null],
+    ]) add.run(provider, model, fired);
+    v10.close();
+    const up = openStore(file);
+    const models = () => [1, 2, 3, 4, 5].map((id) => up.agents.get(id)!.model);
+    expect(models()).toEqual(['claude-opus-5-6', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'default']);
+    up.agents.update(1, { model: 'claude-opus-5-5' });
+    up.close();
+    const again = openStore(file); // the owner's switch back to Opus 5.5 is kept from then on
+    expect(again.agents.get(1)!.model).toBe('claude-opus-5-5');
+    again.close();
   });
   it('005 adds tasks.run_provider; older tasks run on their agent\'s provider (null)', () => {
     s.tasks.insert(task());

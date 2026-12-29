@@ -55,7 +55,7 @@ test('hiring offers the providers; ChatGPT can be picked, Gemini is coming soon'
     page.getByTestId('hire-submit').click(),
   ]);
   expect(res.ok()).toBeTruthy();
-  expect(await res.json()).toMatchObject({ provider: 'claude', model: 'claude-opus-5-5' });
+  expect(await res.json()).toMatchObject({ provider: 'claude', model: 'claude-opus-5-6' });
 });
 
 test('settings shows a card per provider and keeps a reordered fallback order', async ({ page }) => {

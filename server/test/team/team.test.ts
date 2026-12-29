@@ -57,7 +57,7 @@ describe('Team', () => {
 
   it('hire defaults nickname and model, desk 0 then 1', () => {
     const a = hire('eng-a');
-    expect(a).toMatchObject({ nickname: 'Eng A', model: 'claude-opus-5-5', deskIndex: 0, personaUpdateAvailable: false });
+    expect(a).toMatchObject({ nickname: 'Eng A', model: 'claude-opus-5-6', deskIndex: 0, personaUpdateAvailable: false });
     expect(team.hire(HireBody.parse({ slug: 'eng-b' })).deskIndex).toBe(1);
   });
   it('desks are per division', () => {
@@ -173,7 +173,7 @@ describe('Team', () => {
 
   describe('providers', () => {
     it('hires a Claude agent on Opus by default', () => {
-      expect(team.hire(HireBody.parse({ slug: 'eng-a', provider: 'claude' }))).toMatchObject({ provider: 'claude', model: 'claude-opus-5-5' });
+      expect(team.hire(HireBody.parse({ slug: 'eng-a', provider: 'claude' }))).toMatchObject({ provider: 'claude', model: 'claude-opus-5-6' });
     });
     it('hires a ChatGPT agent on the tool default model', () => {
       expect(team.hire(HireBody.parse({ slug: 'eng-a', provider: 'chatgpt' }))).toMatchObject({ provider: 'chatgpt', model: 'default' });

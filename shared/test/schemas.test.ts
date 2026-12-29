@@ -29,8 +29,9 @@ import {
 } from '../src/index.js';
 
 describe('shared schemas', () => {
-  it('allows exactly three models', () => expect([...MODELS]).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']));
-  it('Claude\'s default model is Opus', () => expect(DEFAULT_MODELS.claude).toBe('claude-opus-5-5'));
+  it('offers the newest Claude models first, and the ones before them', () =>
+    expect([...MODELS]).toEqual(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']));
+  it('Claude\'s default model is Opus', () => expect(DEFAULT_MODELS.claude).toBe('claude-opus-5-6'));
   it('CreateTaskBody rejects empty instructions', () =>
     expect(CreateTaskBody.safeParse({ agentId: 1, projectId: 1, instructions: '' }).success).toBe(false));
   it('M9: SettingsPutBody rejects an apiKey field', () => {
