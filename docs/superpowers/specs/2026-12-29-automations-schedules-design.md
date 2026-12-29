@@ -17,10 +17,10 @@ Let the owner set up work that starts by itself: an agent, a project, instructio
 
 **Success criteria**
 1. The owner creates, edits, turns on or off, deletes and test-runs an automation in the app.
-2. While the app is running and the computer is awake, a due automation creates its run task within 60 seconds. The task may then wait in the queue.
+2. While the app is running and the computer is awake, a due automation creates its run task within 60 seconds. The task may then wait in the queue. After a start or a wake there is a one-minute pause first (§5.2).
 3. After the app was closed or the computer was off or asleep over several due times, exactly one late run starts.
 4. No automation run waits on one approval for more than 15 minutes, unless the owner has taken it over (§6.3).
-5. A run interrupted by a restart resumes by itself once.
+5. A run interrupted by a restart, or broken by sleep, resumes by itself once.
 6. Closing the window leaves automations running. The owner can choose to start the app at login.
 7. An agent can't approve its own requests or change automations through the app's local API.
 8. The owner's own tasks stay visible in the office and in History, however often automations run.
@@ -100,8 +100,10 @@ A run has no status of its own. It is `skipped` when `skip_reason` is set, other
 
 For each due automation:
 
-1. In one transaction, move `next_run_at` to `nextRun(schedule, now)` and record the run. The late run therefore happens once, and a crash can't start it twice.
-2. Start the run (§5.3).
+1. In one transaction, move `next_run_at` to `nextRun(schedule, now)`, make the checks in §5.3, and write what they decide: a new run, a skip (new or added to the last one), or the automation turned off. A late run therefore happens once, and a crash can't start it twice.
+2. If the checks passed, create the run task.
+
+**Sleep:** a gap of more than 90 seconds since the last check means the computer slept. The server notices this itself, so it needs nothing from Electron. After a start or a wake, due automations wait one minute so the network can come back.
 
 Saving a changed schedule, or turning an automation on, works out `next_run_at` from now. Neither causes a late run. **Run now** works whether the automation is on or off and doesn't change `next_run_at`.
 
@@ -118,7 +120,7 @@ Checks, in order:
 | The project folder is missing | Skip: `folder_missing` | 409 "Project folder not found" |
 | Anything else stops the task being created | Skip: `could_not_start`, and log the error | The error is returned |
 
-Otherwise it calls `TaskScheduler.create` with the step and the run's id. A skipped run isn't retried early; the next one is at the next due time.
+If they all pass, it calls `TaskScheduler.create` with the step and the run's id. A skipped run isn't retried early; the next one is at the next due time.
 
 `Automations` also listens for `team.updated`, so firing an agent turns off its automations at once.
 
@@ -151,10 +153,11 @@ ChatGPT agents never ask: they run in a sandbox limited to the project folder, w
 | Event | Result |
 |---|---|
 | The app quits or crashes mid-run | The task becomes `interrupted`, as now. At the next start, the automation's latest run resumes if `resumed = 0`, `unattended = 1`, and the automation is on or the run was manual. |
-| It is interrupted a second time | It stays `interrupted` for the owner to resume. |
+| The computer sleeps mid-run | A run that survives simply continues. If a run task ends `failed` within 5 minutes of a wake, it resumes after one minute, under the same conditions as above. |
+| It is interrupted or broken by sleep a second time | It stays as it ended, for the owner to resume. |
 | The app stops between recording a run and creating its task | The run starts at the next start, if the automation is still on or the run was manual. |
 | Plan limit reached | The existing provider fallback or wait applies. Runs that fall due meanwhile are skipped as `still_running`. |
-| The run fails or reaches its budget | It isn't retried. The next run is at the next due time. |
+| The run fails for any other reason, or reaches its budget | It isn't retried. The next run is at the next due time. |
 | Not signed in | The task waits in the queue, as now. |
 
 Recovery runs after the server is listening, so nothing starts if the server can't.
@@ -193,7 +196,7 @@ If the owner replies to a run task or presses Resume, the run becomes attended (
 
 - Bodies are validated with zod schemas in `shared/`.
 - An `Automation` includes `nextRunAt`, `lastRun`, `lastTaskId` and `problem`.
-- `problem` is one plain sentence or null. It is set when the app turned the automation off, when the latest run was skipped for `folder_missing` or `could_not_start`, or when its latest task ended `failed`, `budget_reached` or `interrupted`. The next good run clears it.
+- `problem` is one plain sentence or null. It is set when the app turned the automation off, when the latest run was skipped for `folder_missing` or `could_not_start`, when it was skipped as `still_running` because the earlier run is waiting rather than working, or when its latest task ended `failed`, `budget_reached` or `interrupted`. The next good run clears it.
 - A run includes `result`: the agent's last message, cut to 2,000 characters. It also includes `declined`, the number of risky steps declined.
 - `/api/state` includes the automations. An `automation.updated` event carries the full list, like `project.updated`. It is sent when an automation or the status of its latest run changes.
 
@@ -212,7 +215,7 @@ A new **Automations** button in the top bar opens a full screen, like Projects. 
 - A run task animates its agent like any other task.
 - `/api/state` returns every unfinished task, the 50 newest finished tasks the owner gave, and each automation's `lastTaskId` task. Automation runs therefore can't push the owner's tasks out.
 - When a newer run starts, the client drops the finished task of the run before it. An old failure then can't keep an agent marked red after later runs succeed.
-- An agent's History tab lists only the owner's own tasks, using `GET /api/tasks?agentId=&automated=false`, and links to Automations.
+- `Task` gains `automationRunId`, null for the owner's own tasks. An agent's History tab lists only the owner's own tasks and links to Automations. It uses `GET /api/tasks?agentId=&automated=false`, and applies the same filter to the live tasks it merges in.
 
 ## 8. Desktop app
 
@@ -220,11 +223,11 @@ A new **Automations** button in the top bar opens a full screen, like Projects. 
 |---|---|
 | **Keep running** | A tray or menu bar icon with "Open Agent Office" and "Quit". Closing the window hides it on both platforms. A setting, on by default, turns this off; then closing the window behaves as it does today. On Windows a balloon explains it the first time. |
 | **Start at login** | A setting, off by default. At login the app starts with no window: macOS uses `wasOpenedAtLogin`, Windows a `--background` argument. |
-| **Stay awake** | `powerSaveBlocker` with `prevent-app-suspension` while a run task is `queued`, `working` or `waiting_for_you`. Not while it waits for a plan limit. The screen can still turn off. |
+| **Stay awake** | `powerSaveBlocker` with `prevent-app-suspension` while a run task is `working`, or `waiting_for_you` and still unattended. A task that is queued, waiting for a plan limit or taken over by the owner never keeps the computer awake, because it could wait indefinitely. The screen can still turn off. |
 | **Attention** | The tray icon changes when an approval is pending or an automation has a `problem`. |
 
 - The settings appear in a new **Background** section in Settings. It is shown only in the desktop app and talks to the main process through the existing preload bridge. The main process answers only the app's own page.
-- **Start at login on macOS:** Electron's documentation recommends a signed and notarized app for this, and current builds may be unsigned. After changing the setting, the app reads it back. If it didn't take, Settings says so and explains how to add the app in System Settings → General → Login Items. This is tested on the unsigned build early, with the owner's OK, because it changes the owner's login items.
+- **Start at login on macOS:** Electron's documentation recommends a signed and notarized app for this, and current builds may be unsigned. After changing the setting, the app reads it back. If it didn't take, Settings says so and explains how to add the app in System Settings → General → Login Items. This is tested on the unsigned build early, with the owner's OK, because it changes the owner's login items. The same test checks that `wasOpenedAtLogin` is reported. If it isn't, the app opens its window at login as usual.
 - **No system notifications in part 1:** on macOS they need a signed app.
 - **Known limits, stated in Settings:** nothing runs while the computer is off or asleep, and closing a laptop's lid usually puts it to sleep even during a run.
 
@@ -249,7 +252,7 @@ A new **Automations** button in the top bar opens a full screen, like Projects. 
 Tests are written first, and use the fake engine and an injected clock, so they use no plan.
 
 - **Schedule:** every kind, month and year ends, both daylight saving changes in a fixed time zone, and "strictly after".
-- **Automations:** due, late once after several misses, overlap, grouped skips, missing folder, fired agent, Run now on and off, edits, a crash between recording and starting, one automatic resume, and retention that never deletes unfinished runs or the owner's tasks.
+- **Automations:** due, late once after several misses, overlap, grouped skips, missing folder, fired agent, Run now on and off, edits, a crash between recording and starting, one automatic resume after a restart and after sleep, the pause after a wake, and retention that never deletes unfinished runs or the owner's tasks.
 - **Approvals:** the 15-minute limit, straight declines after it, an answer in time, take-over by reply, and unchanged behaviour for ordinary tasks.
 - **Access key:** API and WebSocket with a right, wrong and missing key; no key configured; and the key absent from the agent environment and logs.
 - **API and client:** validation, 409 cases, snapshot contents, and old run tasks dropped.
