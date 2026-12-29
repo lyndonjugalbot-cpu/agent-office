@@ -36,7 +36,7 @@ describe('screenState', () => {
     for (const status of ['idle', 'queued', 'done'] as const) expect(screenState(vis({ status }))).toBe('off');
   });
   it('waiting for the plan has its screen off (P17)', () => {
-    const t = { id: 1, projectId: 1, agentId: 1, instructions: 'x', status: 'waiting_for_plan' as const, budgetUsd: 5, costUsd: 0, sessionId: null,
+    const t = { id: 1, projectId: 1, agentId: 1, instructions: 'x', status: 'waiting_for_plan' as const, costUsd: 0, sessionId: null,
       error: null, createdAt: '2026-01-01T00:00:00Z', startedAt: null, finishedAt: null, currentAction: null };
     expect(screenState(agentVisual(1, [t], {}, 0))).toBe('off');
   });

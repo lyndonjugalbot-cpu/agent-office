@@ -2,7 +2,6 @@ import { JOB_STEPS_MAX, JOB_TEXT_MAX, type Job } from '@agent-office/shared';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useOffice } from '../../state/store';
-import { usageText } from '../budget';
 import { statusText as taskStatusText } from '../status';
 import { StepsEditor } from './StepsEditor';
 import { holdText, jobNeedsOwner, planDraft, statusText, stepsBody, type StepDraft } from './view';
@@ -61,10 +60,7 @@ function Body({ job, onOpenTask }: { job: Job; onOpenTask(taskId: number): void 
   return (
     <div data-testid="job-view" data-status={job.status} className="space-y-3">
       <blockquote className="whitespace-pre-wrap rounded-xl border border-line bg-night-2 p-2 text-ink">{job.text ?? 'Scheduled pipeline'}</blockquote>
-      <div className="flex flex-wrap items-center gap-2">
-        <span data-testid="job-status" className={`rounded-full border px-2 py-0.5 font-medium ${jobNeedsOwner(job) ? 'border-warn text-warn' : 'border-line'}`}>{statusText(job)}</span>
-        <span className="text-xs text-muted">{usageText(job.costUsd)}</span>
-      </div>
+      <span data-testid="job-status" className={`inline-block rounded-full border px-2 py-0.5 font-medium ${jobNeedsOwner(job) ? 'border-warn text-warn' : 'border-line'}`}>{statusText(job)}</span>
 
       {job.phase === 'planning' && <Planning job={job} busy={busy} run={run} onOpenTask={onOpenTask} />}
       {job.phase === 'question' && (
@@ -125,10 +121,9 @@ function Planning({ job, busy, run, onOpenTask }: { job: Job; busy: boolean; run
 
 function Proposed({ job, busy, run }: { job: Job; busy: boolean; run: Run }) {
   const team = useOffice((s) => s.snapshot!.team);
-  const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const plan = job.plan!;
   const [steps, setSteps] = useState<StepDraft[]>(() => planDraft(plan.steps));
-  const body = stepsBody(steps, team, defaultBudget);
+  const body = stepsBody(steps, team);
   return (
     <div className="space-y-2">
       <p className="font-medium">The CEO's plan</p>
@@ -149,13 +144,12 @@ function Proposed({ job, busy, run }: { job: Job; busy: boolean; run: Run }) {
 
 function Steps({ job, busy, run, onOpenTask }: { job: Job; busy: boolean; run: Run; onOpenTask(taskId: number): void }) {
   const team = useOffice((s) => s.snapshot!.team);
-  const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
   const limitedUntil = useOffice((s) => s.snapshot!.planUsage.limitedUntil);
   const started = (job.currentStep ?? -1) + 1;
   const [editing, setEditing] = useState<StepDraft[] | null>(null);
   const hold = holdText(job);
   const lastBlocked = job.hold === 'blocked' && started >= job.steps.length;
-  const edited = editing && stepsBody(editing, team, defaultBudget);
+  const edited = editing && stepsBody(editing, team);
   // Steps can change while the job waits between steps, and while it is held before one.
   const canChange = job.status === 'held' && started < job.steps.length;
 
@@ -179,11 +173,7 @@ function Steps({ job, busy, run, onOpenTask }: { job: Job; busy: boolean; run: R
                   <p data-testid={`job-step-result-${i}`} className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap text-xs">{s.result}</p>
                 </details>
               )}
-              <div className="mt-1 flex items-center gap-2">
-                {s.taskId !== null && <button data-testid={`job-step-open-${i}`} className="text-xs underline hover:text-muted" onClick={() => onOpenTask(s.taskId!)}>Open activity</button>}
-                <span className="flex-1" />
-                {s.taskId !== null && <span className="text-xs text-muted">{usageText(s.costUsd)}</span>}
-              </div>
+              {s.taskId !== null && <button data-testid={`job-step-open-${i}`} className="mt-1 text-xs underline hover:text-muted" onClick={() => onOpenTask(s.taskId!)}>Open activity</button>}
             </li>
           );
         })}
