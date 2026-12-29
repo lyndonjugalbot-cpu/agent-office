@@ -1,7 +1,8 @@
-import { ACTIVE_STATUSES } from '@agent-office/shared';
-import { Building2, CalendarClock, Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
+import { ACTIVE_STATUSES, isCeo } from '@agent-office/shared';
+import { Briefcase, Building2, CalendarClock, Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
 import { useOffice } from '../state/store';
 import { hasProblem } from './automations/view';
+import { jobNeedsOwner } from './ceo/view';
 import { planPill } from './planPill';
 
 /** Project selector, working count, pending approvals, the plan pill and the navigation buttons. */
@@ -12,6 +13,7 @@ export function TopBar() {
   const setScreen = useOffice((s) => s.setScreen);
   const inFloor = useOffice((s) => s.place.kind === 'floor');
   const resetCamera = useOffice((s) => s.resetCamera);
+  const showAgent = useOffice((s) => s.showAgent);
   const working = snapshot.tasks.filter((t) => ACTIVE_STATUSES.includes(t.status)).length;
   const base = 'flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-sm backdrop-blur-md';
   const pill = `${base} border-line bg-surface`;
@@ -20,6 +22,8 @@ export function TopBar() {
   // In a narrow window the navigation shows only its icons, so Settings stays on screen; the names stay for hovering and screen readers.
   const label = 'max-[1200px]:sr-only';
   const automationProblem = hasProblem(snapshot.automations);
+  const ceo = snapshot.team.find((a) => isCeo(a) && a.firedAt === null);
+  const ceoNeedsYou = snapshot.jobs.some((j) => j.automationRunId === null && jobNeedsOwner(j));
   const icon = { size: 16, 'aria-hidden': true } as const;
 
   return (
@@ -67,6 +71,13 @@ export function TopBar() {
         {plan.text}
       </button>
       <span className="flex-1" />
+      {ceo && (
+        <button data-testid="open-ceo" className={`${btn} relative`} onClick={() => showAgent(ceo.id)}
+          title="CEO" aria-label={ceoNeedsYou ? 'CEO, a job needs you' : 'CEO'}>
+          <Briefcase {...icon} /><span className={label}>CEO</span>
+          {ceoNeedsYou && <span data-testid="ceo-dot" aria-hidden className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-warn" />}
+        </button>
+      )}
       <button data-testid="open-departments" title="Departments" className={btn} onClick={() => setScreen('departments')}><Building2 {...icon} /><span className={label}>Departments</span></button>
       <button data-testid="open-projects" title="Projects" className={btn} onClick={() => setScreen('projects')}><Folder {...icon} /><span className={label}>Projects</span></button>
       <button data-testid="open-automations" className={`${btn} relative`} onClick={() => setScreen('automations')}
