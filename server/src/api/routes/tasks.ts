@@ -1,13 +1,16 @@
-import { ACTIVITY_PAGE, CreateTaskBody, ReplyBody, ResumeBody } from '@agent-office/shared';
+import { ACTIVITY_PAGE, CreateTaskBody, ReplyBody, ResumeBody, type Task } from '@agent-office/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppDeps } from '../../app.js';
-import { idParam, parseBody, queryId } from '../validate.js';
+import { idParam, parseBody, queryBoolean, queryId } from '../validate.js';
 
 export function taskRoutes(app: FastifyInstance, d: AppDeps): void {
   app.get('/api/tasks', async (req) => {
     const projectId = queryId(req.query, 'projectId');
     const agentId = queryId(req.query, 'agentId');
-    return d.scheduler.list({ ...(projectId !== undefined ? { projectId } : {}), ...(agentId !== undefined ? { agentId } : {}) });
+    const automated = queryBoolean(req.query, 'automated');
+    return d.scheduler.list({
+      ...(projectId !== undefined ? { projectId } : {}), ...(agentId !== undefined ? { agentId } : {}), ...(automated !== undefined ? { automated } : {}),
+    });
   });
 
   // A fired agent or a missing project folder is a 409 from the scheduler.
@@ -25,10 +28,16 @@ export function taskRoutes(app: FastifyInstance, d: AppDeps): void {
     };
   });
 
-  app.post('/api/tasks/:id/reply', async (req) => d.scheduler.reply(idParam(req.params), parseBody(ReplyBody, req.body).text));
+  /** The owner stepped in: if an automation started the task, its run is theirs now. Not when the request was refused. */
+  const byOwner = (task: Task): Task => {
+    d.automations.takeOver(task.id);
+    return task;
+  };
+
+  app.post('/api/tasks/:id/reply', async (req) => byOwner(d.scheduler.reply(idParam(req.params), parseBody(ReplyBody, req.body).text)));
 
   app.post('/api/tasks/:id/stop', async (req) => d.scheduler.stop(idParam(req.params)));
 
   app.post('/api/tasks/:id/resume', async (req) =>
-    d.scheduler.resume(idParam(req.params), parseBody(ResumeBody, req.body ?? {}).extraBudgetUsd));
+    byOwner(d.scheduler.resume(idParam(req.params), parseBody(ResumeBody, req.body ?? {}).extraBudgetUsd)));
 }

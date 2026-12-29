@@ -84,6 +84,7 @@ if (!app.requestSingleInstanceLock()) {
         dev: false,
         webDist,
         accessKey,
+        automationClock: true,
         ...(bundledRosterDir ? { bundledRosterDir } : {}),
       });
       // Before the first page load, so the window's first request already carries the key.

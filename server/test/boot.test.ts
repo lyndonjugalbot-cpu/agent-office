@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { startOfficeServer } from '../src/boot.js';
+import { startOfficeServer, type StartServerOptions } from '../src/boot.js';
 
 describe('startOfficeServer', () => {
   it('binds loopback port 0, serves /api/state, and releases its lockfile on close', async () => {
@@ -56,5 +56,44 @@ describe('startOfficeServer', () => {
     expect(JSON.stringify(process.env)).not.toContain(key);
     expect(JSON.stringify(logs.map((l) => l.mock.calls))).not.toContain(key);
     vi.restoreAllMocks();
+  });
+
+  describe('the automation clock', () => {
+    const T = '2026-12-01T10:00:00.000Z';
+    /** Starts the server with one automation that has been due for weeks. */
+    const withOverdue = async (o: Partial<StartServerOptions>) => {
+      const srv = await startOfficeServer({
+        port: 0, dev: false, home: mkdtempSync(join(tmpdir(), 'ao-boot-')), syncRosterOnStart: false, engine: { async *run() {} }, ...o,
+      });
+      const { store } = srv.deps;
+      const agentId = store.agents.insert({
+        rosterSlug: 'a', division: 'engineering', nickname: 'Ada', emoji: 'x', color: '#fff', provider: 'claude', model: 'claude-opus-5-5',
+        personaSnapshot: 'p', personaHash: 'h', extraInstructions: '', deskIndex: 0, hiredAt: T, firedAt: null,
+      }).id;
+      const projectId = store.projects.insert({ name: 'P', folderPath: tmpdir(), brief: '', createdAt: T }).id;
+      const { id } = srv.deps.automations.create({
+        name: 'Daily', enabled: true, schedule: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions: 'x' }],
+      });
+      store.automations.update(id, { nextRunAt: T });
+      return { srv, runs: () => srv.deps.automations.runs(id) };
+    };
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    it('starts overdue work when it is on, and close() ends it', async () => {
+      const { srv, runs } = await withOverdue({ automationClock: { tickMs: 10, pauseMs: 20 } });
+      await vi.waitFor(() => expect(runs()).toMatchObject([{ dueAt: T, trigger: 'schedule' }]));
+      await srv.close();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {}); // a check on the closed database would log one
+      await wait(50);
+      expect(errors).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
+
+    it('is off unless asked for', async () => {
+      const { srv, runs } = await withOverdue({});
+      await wait(100);
+      expect(runs()).toEqual([]);
+      await srv.close();
+    });
   });
 });

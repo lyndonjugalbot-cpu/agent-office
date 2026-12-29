@@ -40,5 +40,12 @@ export function queryId(q: unknown, name: string): number | undefined {
   return v === undefined ? undefined : parseId(v, name);
 }
 
+/** An optional `true` or `false` from the query string. */
+export function queryBoolean(q: unknown, name: string): boolean | undefined {
+  const v = queryString(q, name);
+  if (v !== undefined && v !== 'true' && v !== 'false') throw new ValidationError(`Invalid ${name}`);
+  return v === undefined ? undefined : v === 'true';
+}
+
 /** The `:id` route parameter. */
 export const idParam = (params: unknown): number => parseId((params as { id?: unknown }).id);
