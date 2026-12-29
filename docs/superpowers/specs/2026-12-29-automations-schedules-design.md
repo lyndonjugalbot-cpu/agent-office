@@ -153,7 +153,7 @@ ChatGPT agents never ask: they run in a sandbox limited to the project folder, w
 | Event | Result |
 |---|---|
 | The app quits or crashes mid-run | The task becomes `interrupted`, as now. At the next start, the automation's latest run resumes if `resumed = 0`, `unattended = 1`, and the automation is on or the run was manual. |
-| The computer sleeps mid-run | A run that survives simply continues. If a run task ends `failed` within 5 minutes of a wake, it resumes after one minute, under the same conditions as above. |
+| The computer sleeps mid-run | A run that survives simply continues. If a run task ends `failed` within 5 minutes of a wake or an app start, when the network may not be back yet, it resumes after one minute, under the same conditions as above. |
 | It is interrupted or broken by sleep a second time | It stays as it ended, for the owner to resume. |
 | The app stops between recording a run and creating its task | The run starts at the next start, if the automation is still on or the run was manual. |
 | Plan limit reached | The existing provider fallback or wait applies. Runs that fall due meanwhile are skipped as `still_running`. |

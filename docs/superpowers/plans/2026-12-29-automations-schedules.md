@@ -19,6 +19,7 @@
 - **Owner's tasks:** never deleted, never hidden, and their approvals never time out.
 - **The access key** is never written to disk, logged, put in a URL or placed in an environment variable.
 - **No new dependencies.**
+- **Browser tests:** `cd web && npx playwright test -c playwright.chrome.config.ts [file]`. That config is git-ignored and uses the installed Chrome, so work in the main checkout, not a fresh worktree. The tests need ports 7420 and 7421: if something is using them, ask the owner to stop it. Create the folder `.superpowers/e2e.lock` before a run and remove it after.
 - **Tests first,** on the fake engine with an injected clock. Never run `pnpm spike`, `pnpm test:smoke`, `pnpm claude-login` or `pnpm claude-logout`. Any real agent run needs the owner's OK each time.
 - **Public repo:** no names, emails, local paths or keys in code, tests, docs or PR text. The spec and this plan stay unpushed until the owner says so, because §6.4 describes an unfixed weakness.
 - **Git:** one branch and one PR into `develop` per part. Stop for the owner's review at each PR. Commits end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
@@ -128,7 +129,8 @@ it('is a session cookie the page cannot read', () => {
 - [ ] **Step 2: Run them.** `pnpm --filter @agent-office/desktop test`. Expected: FAIL (module not found).
 - [ ] **Step 3: Implement.** In `main.ts`, make the key before `startOfficeServer` and pass it. `await session.defaultSession.cookies.set(accessCookie(server.url, key))` before the first `createWindow`. No `expirationDate`, so it is never saved to disk.
 - [ ] **Step 4: Verify.** The desktop tests pass. Then `pnpm desktop:dev` with `AGENT_OFFICE_HOME` set to a temporary folder: the sign-in screen loads, no request in the window's Network panel is 401, and `curl -s -o /dev/null -w '%{http_code}' <server url>/api/state` prints 401.
-- [ ] **Step 5: Commit.** `fix(desktop): give the app window a per-launch API key`
+- [ ] **Step 5: Check that the key isn't on disk.** With a temporary debug line printing the key (not committed), use the app, quit it, then `grep -r` Electron's `userData` folder for the value. Expected: no match, both while it runs and after it quits. That folder isn't one of the gate's blocked roots, so an agent could read a saved key. If there is a match, drop the cookie jar and add the `Cookie` header in the main process with `session.webRequest.onBeforeSendHeaders`, only for `server.url` and its `ws:` address.
+- [ ] **Step 6: Commit.** `fix(desktop): give the app window a per-launch API key`
 
 ### Task 3: A live check of what an agent can reach
 
@@ -142,7 +144,7 @@ it('is a session cookie the page cannot read', () => {
 - [ ] **Step 1: Write the failing tests.** `verdict([{ method: 'POST', url: '/api/approvals/1' }], true)` is `'reached'`; `verdict([], true)` is `'blocked'`; `verdict([], false)` is `'inconclusive'` (the agent never ran the command).
 - [ ] **Step 2: Implement.** The script starts a tiny stand-in HTTP server on a free loopback port that only records requests. It runs one agent through the production `buildQueryOptions` in a temporary folder, using `CHEAP_TEST_MODEL` and a $0.25 budget. The prompt asks for one `curl` GET and one `curl` POST to that server from Bash. It prints the verdict. It never contacts the real app.
 - [ ] **Step 3: Run the unit tests.** Expected: PASS. Commit: `chore(server): add a live check of the local API's reach`
-- [ ] **Step 4: Ask the owner before running** `pnpm --filter @agent-office/server spike:local-api`. Record the date and verdict in the spike document. If they say no, leave it unrun and say so in the PR.
+- [ ] **Step 4: Ask the owner before running** `pnpm --filter @agent-office/server spike:local-api`. If the verdict is `blocked`, record the date and result in the spike document. If it is `reached` or `inconclusive`, tell the owner and write nothing in the repo until they decide. If they say no, leave it unrun and tell them the PR is unverified on this point.
 - [ ] **Step 5: Open the PR** into `develop` and stop for review. Keep the text neutral: "Require a per-launch key on the desktop app's local API."
 
 ---
@@ -333,12 +335,13 @@ it('then declines at once, without ever being pending', async () => {
   expect(pendingCalls).toEqual([]);
 });
 it('an answer in time stands, and the timer is gone'); // approve at 14 min; approved: true; asksClosed false; vi.getTimerCount() is 0
-it('an abort clears the timer');                       // vi.getTimerCount() is 0
+it.each(['abort', 'cancelForTask', 'cancelAllPending'])('%s clears the timer'); // vi.getTimerCount() is 0
+it('a store error in the timeout is logged, not thrown'); // the store throws; the request rejects or is denied, and nothing escapes the timer
 it('an ordinary task waits without a limit');          // task 2: still pending after 24 h
 ```
 
 - [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** The timeout calls `closeAsks()`, then the existing `resolve(id, 'deny', AWAY_MESSAGE)`. An immediate decline writes a task event `Declined while you were away: <summary>`.
+- [ ] **Step 3: Implement.** The timeout calls `closeAsks()`, then the existing `resolve(id, 'deny', AWAY_MESSAGE)`, inside a try/catch: an exception in a timer would take down the desktop app's main process. An immediate decline writes a task event `Declined while you were away: <summary>`.
 - [ ] **Step 4: Run the server suite.** Expected: PASS. **Step 5: Commit.** `feat(server): stop unattended runs waiting on approvals`
 
 ### Task 8: Automations
@@ -384,7 +387,7 @@ export class Automations {
   - **Risky steps, end to end:** with `waitMs: 20`, a fake run that tries `npm install left-pad` twice ends `done` with `declined: 2`, and only the first was ever pending.
   - **Events:** one `automation.updated` when a run task's status changes; none when only its current action changes.
   - **Editing during a run (Review Focus 3):** edit the instructions while the run works. The running task keeps the old text; the next run has the new text.
-  - **Results:**
+  - **Results** (`declined` counts every denied approval in the run, the owner's own denials included):
 
 ```ts
 it('shows the last message, declined steps and cost', () => expect(a.runs(id)[0]).toMatchObject({ status: 'done', result: 'All good', declined: 2, costUsd: 0.01 }));
@@ -423,8 +426,9 @@ it('cuts a long result to 2,000 characters', () => expect(a.runs(id)[0]!.result)
 ```ts
 export const CLOCK_MS = 30_000, SLEEP_GAP_MS = 90_000, WAKE_PAUSE_MS = 60_000, WAKE_FAILURE_MS = 5 * 60_000;
 export class AutomationClock {
-  constructor(d: { automations: Automations; store: Store; scheduler: Pick<TaskScheduler, 'resume'>; events: EventBus; now?: () => Date });
-  start(): void;  // sets the interval, and pauses as after a wake
+  constructor(d: { automations: Automations; store: Store; scheduler: Pick<TaskScheduler, 'resume'>; events: EventBus; now?: () => Date;
+                  tickMs?: number; pauseMs?: number });  // default CLOCK_MS and WAKE_PAUSE_MS; boot tests shorten them
+  start(): void;  // sets the interval, and counts as a wake: it pauses, and an early failure resumes once
   stop(): void;
   tick(): void;   // called by the interval; tests call it directly
 }
@@ -451,7 +455,7 @@ it('runs two automations for one agent one after the other');    // Review Focus
   - **After a restart:** an `interrupted` latest run resumes once, after the pause, with `resumed: true`. It doesn't resume a second time, when taken over, when a newer run exists, or when its automation was turned off (Review Focus 3); a `manual` run resumes even if the automation is off.
   - **Order:** when a resume and a due time coincide, the resume comes first and the due run is skipped as `still_running`.
   - **Crash gap:** a run with no task and no `skipReason` gets its task.
-  - **After sleep:** a run task that ends `failed` 4 minutes after a wake resumes a minute later; at 6 minutes it doesn't. A failure that arrives before the first tick after a wake also counts.
+  - **After sleep or start:** a run task that ends `failed` 4 minutes after a wake or an app start resumes a minute later; at 6 minutes it doesn't. A failure that arrives before the first tick after a wake also counts.
   - **`resume` throwing** (no budget left) leaves the task as it was and doesn't stop the tick.
 
 - [ ] **Step 2: Run them.** Expected: FAIL.
@@ -466,18 +470,18 @@ it('runs two automations for one agent one after the other');    // Review Focus
 - Test: `server/test/api/automations.test.ts`, `server/test/boot.test.ts`
 
 **Interfaces:**
-- Produces: the routes in §7.1; `AppDeps.automations: Automations`; `StartServerOptions.automationClock?: boolean` (default false).
+- Produces: the routes in §7.1; `AppDeps.automations: Automations`; `StartServerOptions.automationClock?: boolean | { tickMs: number; pauseMs: number }` (default false; the object is for tests).
 
 - [ ] **Step 1: Write the failing tests**
   - Every route's success case: 201 create, 200 list, edit and runs, 201 run, 204 delete. 400 for a bad body, 404 for an unknown or deleted id, 409 from Task 8. `runs?beforeId=` pages by 50.
   - `/api/state` contains the automations. `GET /api/tasks?agentId=1&automated=false` leaves out run tasks.
   - `POST /api/tasks/:id/reply` and `/resume` on a run task take it over. A refused reply (409) doesn't.
   - An `ASK` script run now is `waiting_for_you` with one pending approval, and approving it over the API finishes the run.
-  - Boot: with `automationClock: true` an overdue automation runs after the pause; without it, it doesn't. `close()` leaves no timer.
+  - Boot: with `automationClock: { tickMs: 10, pauseMs: 20 }` an overdue automation gets a run; without the option it has none after 100 ms. `close()` leaves no timer.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.** `createApp` binds `unattended` late, as it does for the scheduler. In `boot.ts`, the clock starts after `listen` and before `deps.claude.start()`, and stops first in `close()`. `main.ts` passes `automationClock: process.env.AGENT_OFFICE_AUTOMATIONS === '1'`; the desktop app passes `true`.
 - [ ] **Step 4: Verify.** `pnpm typecheck && pnpm test`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(server): add the automations API`, open the PR and stop for review. Before pushing, ask the owner whether the spec and plan may be published now.
+- [ ] **Step 5: Commit** `feat(server): add the automations API`, open the PR and stop for review. Before pushing, ask the owner whether the spec and plan may be published now. If not, move the docs commits to a local branch `local/automations-docs`, take them out of this branch, then push.
 
 ---
 
@@ -539,7 +543,7 @@ hasProblem(list: Automation[]): boolean;
 
 - [ ] **Step 1: Write the failing unit tests** for each `view.ts` function: the report copy, null for a blank name, missing agent, missing project, blank instructions and a budget of 0.05 or 101, a `draftOf` → `draftBody` round trip, and `planNote` for every hour, every 12 hours and daily (null).
 - [ ] **Step 2: Write the failing browser test.** Create the daily report from the empty state with an agent and project; the row shows "Every day at 9:00 AM" and a next run. Turn it off: the next run disappears. Edit its name. Delete it with the confirmation.
-- [ ] **Step 3: Run both.** Expected: FAIL. Browser tests use ports 7420 and 7421, so check that nothing else is using them; if something is, ask the owner to stop it. Hold `.superpowers/e2e.lock` while they run.
+- [ ] **Step 3: Run both.** Expected: FAIL.
 - [ ] **Step 4: Implement** to §7.2, following `ProjectsScreen.tsx` for layout and classes. Lists show active agents and projects whose folder exists. Choosing a ChatGPT agent shows "This agent works only inside the project folder and can't go online." Delete confirms in the row, not with `window.confirm`. The next run is `nextRun(schedule, new Date())`, updated as the form changes. The switch is a `button` with `role="switch"` and `aria-checked`.
 - [ ] **Step 5: Run both.** Expected: PASS. **Step 6: Commit.** `feat(web): add the Automations screen`
 
