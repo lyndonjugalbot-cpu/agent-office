@@ -51,6 +51,14 @@ export const RESUMABLE_STATUSES: TaskStatus[] = ['failed', 'stopped', 'budget_re
 export const REPLYABLE_STATUSES: TaskStatus[] = ['done', ...RESUMABLE_STATUSES];
 export const RESUME_PROMPT = 'Continue the task from where you stopped.';
 export const DENY_DEFAULT_MESSAGE = 'The owner denied this action.';
+/** Why an automation's run didn't start. */
+export const SKIP_REASONS = ['still_running', 'folder_missing', 'could_not_start'] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number];
+export const AUTOMATION_NAME_MAX = 80;
+export const AUTOMATION_RUNS_PAGE = 50;
+/** What the agent hears when an automation's risky step went unanswered. */
+export const AWAY_MESSAGE =
+  "The owner is away, so this action was declined. Carry on without it, and say in your final message what you couldn't do.";
 export const FALLBACK_EMOJI = '🤖';
 export const DESKS_PER_ROW = 4;
 export const ROOMS_PER_ROW = 2;

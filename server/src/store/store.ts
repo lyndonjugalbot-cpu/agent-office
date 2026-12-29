@@ -2,9 +2,10 @@ import Database from 'better-sqlite3';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { REPLYABLE_STATUSES } from '@agent-office/shared';
 import type { Approval, TaskEvent, TaskEventKind } from '@agent-office/shared';
 import { ConflictError, NotFoundError } from '../errors.js';
-import type { AgentRow, DepartmentRow, ProjectRow, Store, TaskRow } from './types.js';
+import type { AgentRow, AutomationRow, AutomationRunRow, AutomationStepRow, DepartmentRow, ProjectRow, Store, TaskRow } from './types.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = existsSync(join(HERE, 'migrations')) ? join(HERE, 'migrations') : join(HERE, '..', '..', 'migrations');
@@ -14,6 +15,13 @@ type Rec = Record<string, unknown>;
 
 const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 const camel = (k: string) => k.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+
+/** SQLite has no booleans: the named columns are stored as 0 and 1. */
+const booleans = (...cols: string[]) => {
+  const map = (f: (v: unknown) => unknown) => (r: Rec): Rec =>
+    Object.fromEntries(Object.entries(r).map(([k, v]) => [k, cols.includes(k) && v !== undefined ? f(v) : v]));
+  return { fromDb: map((v) => v === 1), toDb: map((v) => (v ? 1 : 0)) };
+};
 
 function migrate(db: Db): void {
   const files = readdirSync(MIGRATIONS_DIR)
@@ -86,8 +94,23 @@ export function openStore(file: string): Store {
   const projectT = table<ProjectRow>(db, 'projects', 'Project', ['name', 'folderPath', 'brief', 'createdAt']);
   const taskT = table<TaskRow>(db, 'tasks', 'Task', [
     'projectId', 'agentId', 'instructions', 'status', 'budgetUsd', 'costUsd', 'sessionId', 'error',
-    'createdAt', 'startedAt', 'finishedAt', 'nextPrompt', 'sessionCostUsd', 'sessionProvider', 'runProvider',
+    'createdAt', 'startedAt', 'finishedAt', 'nextPrompt', 'sessionCostUsd', 'sessionProvider', 'runProvider', 'automationRunId',
   ]);
+  const onOff = booleans('enabled');
+  const automationT = table<AutomationRow>(
+    db, 'automations', 'Automation',
+    ['name', 'enabled', 'scheduleJson', 'nextRunAt', 'offReason', 'createdAt', 'updatedAt', 'deletedAt'],
+    (r) => onOff.fromDb(r) as unknown as AutomationRow, onOff.toDb,
+  );
+  const stepT = table<AutomationStepRow>(db, 'automation_steps', 'Step', [
+    'automationId', 'position', 'agentId', 'projectId', 'instructions', 'budgetUsd',
+  ]);
+  const runFlags = booleans('resumed', 'unattended', 'asksClosed');
+  const runT = table<AutomationRunRow>(
+    db, 'automation_runs', 'Run',
+    ['automationId', 'trigger', 'dueAt', 'createdAt', 'skipReason', 'skipCount', 'resumed', 'unattended', 'asksClosed'],
+    (r) => runFlags.fromDb(r) as unknown as AutomationRunRow, runFlags.toDb,
+  );
   const approvalT = table<Approval>(
     db,
     'approvals',
@@ -160,6 +183,8 @@ export function openStore(file: string): Store {
           conds.push(`status IN (${o.statuses.map(() => '?').join(',')})`);
           args.push(...o.statuses);
         }
+        if (o.automated !== undefined) conds.push(`automation_run_id IS ${o.automated ? 'NOT ' : ''}NULL`);
+        if (o.automationRunId !== undefined) { conds.push('automation_run_id = ?'); args.push(o.automationRunId); }
         // With a limit, the newest n tasks, still returned in ascending id order (as events.list).
         if (o.limit === undefined) return listWhere(taskT, 'tasks', conds, args, 'ORDER BY id');
         args.push(o.limit);
@@ -192,6 +217,61 @@ export function openStore(file: string): Store {
             .prepare("SELECT COALESCE(SUM(json_extract(detail_json, '$.costUsd')), 0) AS s FROM task_events WHERE kind = 'finished' AND at >= ?")
             .get(iso) as { s: number }
         ).s,
+      lastSaid: (taskId) =>
+        (
+          db.prepare("SELECT summary FROM task_events WHERE task_id = ? AND kind = 'said' ORDER BY seq DESC LIMIT 1").get(taskId) as
+            | { summary: string }
+            | undefined
+        )?.summary ?? null,
+    },
+    automations: {
+      insert: (a) => automationT.insert(a),
+      update: (id, p) => automationT.update(id, p),
+      get: (id) => automationT.get(id),
+      list: () => listWhere(automationT, 'automations', ['deleted_at IS NULL'], [], 'ORDER BY id'),
+      steps: (id) => listWhere(stepT, 'automation_steps', ['automation_id = ?'], [id], 'ORDER BY position'),
+      setSteps: (id, steps) =>
+        db.transaction(() => {
+          db.prepare('DELETE FROM automation_steps WHERE automation_id = ?').run(id);
+          steps.forEach((step, position) => stepT.insert({ ...step, automationId: id, position }));
+        })(),
+    },
+    automationRuns: {
+      insert: (r) => runT.insert(r),
+      update: (id, p) => runT.update(id, p),
+      get: (id) => runT.get(id),
+      latest: (automationId) => store.automationRuns.list(automationId, { limit: 1 })[0],
+      list: (automationId, o) => {
+        const conds = ['automation_id = ?'];
+        const args = [automationId];
+        if (o.beforeId !== undefined) { conds.push('id < ?'); args.push(o.beforeId); }
+        return listWhere(runT, 'automation_runs', conds, [...args, o.limit], 'ORDER BY id DESC LIMIT ?');
+      },
+      latestTask: (automationId) =>
+        taskT.read(
+          db
+            .prepare('SELECT t.* FROM tasks t JOIN automation_runs r ON r.id = t.automation_run_id WHERE r.automation_id = ? ORDER BY t.id DESC LIMIT 1')
+            .get(automationId) as Rec | undefined,
+        ),
+      prune: (automationId, keep) =>
+        db.transaction(() => {
+          const ended = REPLYABLE_STATUSES.map(() => '?').join(',');
+          const old = db
+            .prepare(
+              `SELECT id FROM automation_runs r WHERE automation_id = ?
+                 AND id NOT IN (SELECT id FROM automation_runs WHERE automation_id = ? ORDER BY id DESC LIMIT ?)
+                 AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.automation_run_id = r.id AND t.status NOT IN (${ended}))`,
+            )
+            .all(automationId, automationId, keep, ...REPLYABLE_STATUSES) as { id: number }[];
+          for (const { id } of old) {
+            const itsTasks = 'IN (SELECT id FROM tasks WHERE automation_run_id = ?)';
+            db.prepare(`DELETE FROM approvals WHERE task_id ${itsTasks}`).run(id);
+            db.prepare(`DELETE FROM task_events WHERE task_id ${itsTasks}`).run(id);
+            db.prepare('DELETE FROM tasks WHERE automation_run_id = ?').run(id);
+            db.prepare('DELETE FROM automation_runs WHERE id = ?').run(id);
+          }
+          return old.length;
+        })(),
     },
     approvals: {
       insert: (a) => approvalT.insert(a),
@@ -243,6 +323,7 @@ export function openStore(file: string): Store {
         db.prepare('DELETE FROM departments WHERE slug = ?').run(slug);
       },
     },
+    transaction: (fn) => db.transaction(fn)(),
     close: () => db.close(),
   };
   return store;
