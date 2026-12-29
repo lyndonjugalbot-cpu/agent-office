@@ -113,7 +113,8 @@ export function OfficeView() {
   const windows = useMemo(
     () => floors.map((f) => {
       const w = floorWindows(f.desks.map((d) => d.agentId), tasks, seen, now);
-      return f.kind === 'lobby' && w === 'idle' ? 'working' : w;
+      // The lobby and the CEO's suite stay lit.
+      return (f.kind === 'lobby' || f.kind === 'executive') && w === 'idle' ? 'working' : w;
     }),
     [floors, tasks, seen, now],
   );
