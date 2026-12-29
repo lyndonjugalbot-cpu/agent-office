@@ -1,5 +1,5 @@
 import {
-  AUTOMATION_RUNS_PAGE, nextRun, REPLYABLE_STATUSES, Schedule, type Automation, type AutomationRun, type AutomationStep,
+  AUTOMATION_RUNS_PAGE, isCeo, nextRun, REPLYABLE_STATUSES, Schedule, type Automation, type AutomationRun, type AutomationStep,
   type CreateAutomationBody, type EditAutomationBody, type ServerEvent, type SkipReason, type TaskStatus,
 } from '@agent-office/shared';
 import type { UnattendedRun } from '../approvals/approvals.js';
@@ -305,6 +305,7 @@ export class Automations {
       this.d.projects.get(s.projectId);
       const step = { agentId: s.agentId, projectId: s.projectId, instructions: s.instructions, budgetUsd: s.budgetUsd ?? this.d.defaultBudgetUsd() };
       if (this.agentGone(step)) throw new ConflictError(FIRED_MESSAGE);
+      if (isCeo(this.d.store.agents.get(s.agentId)!)) throw new ConflictError('The CEO only takes jobs.');
       return step;
     });
   }

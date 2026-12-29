@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { formatResetTime, RESUME_PROMPT, type CreateTaskBody, type Provider, type ServerEvent, type TaskStatus } from '@agent-office/shared';
+import { CEO_DIVISION, formatResetTime, RESUME_PROMPT, type CreateTaskBody, type Provider, type ServerEvent, type TaskStatus } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { RESET_GRACE_MS } from '../../src/claude/limits.js';
@@ -136,6 +136,44 @@ describe('TaskScheduler', () => {
   it('create uses the default budget unless one is given', () => {
     expect(sched.create(body(0)).budgetUsd).toBe(5);
     expect(sched.create({ ...body(1), budgetUsd: 2 }).budgetUsd).toBe(2);
+  });
+
+  it("refuses an ordinary task for the CEO: it only takes jobs", () => {
+    const ceo = store.agents.update(agents[2]!, { division: CEO_DIVISION });
+    expect(() => sched.create({ agentId: ceo.id, projectId, instructions: 'x' })).toThrow(new ConflictError('Give the CEO a job instead.'));
+    expect(store.tasks.list()).toEqual([]);
+  });
+
+  it("keeps a job's task, step and handover, and sends the handover after the instructions", () => {
+    const job = store.jobs.insert({
+      projectId, text: 'j', automationRunId: null, phase: 'approved', planJson: null, planError: null, stepsJson: null, hold: null,
+      autoReplied: false, createdAt: T, approvedAt: T, endedAt: null,
+    });
+    const t = sched.create(body(), { jobId: job.id, jobStep: 1, handover: 'The job, in the owner\'s words:\nj' });
+    expect(t).toMatchObject({ jobId: job.id, jobStep: 1 });
+    expect(store.tasks.get(t.id)).toMatchObject({ instructions: 'do it', handover: 'The job, in the owner\'s words:\nj' });
+    expect(engine.calls[0]!.prompt).toBe(buildFirstPrompt('the brief', 'do it\n\nThe job, in the owner\'s words:\nj'));
+  });
+
+  it("puts the CEO in the Executive department and lets it plan a job", () => {
+    const ceo = store.agents.update(agents[2]!, { division: CEO_DIVISION });
+    const job = store.jobs.insert({
+      projectId, text: 'j', automationRunId: null, phase: 'planning', planJson: null, planError: null, stepsJson: null, hold: null,
+      autoReplied: false, createdAt: T, approvedAt: null, endedAt: null,
+    });
+    sched.create({ agentId: ceo.id, projectId, instructions: 'j' }, { jobId: job.id, handover: 'team' });
+    expect(engine.calls[0]!.systemPromptAppend).toContain('in the Executive department');
+    expect(engine.calls[0]!.readOnly).toBe(true);
+  });
+
+  it('adds hidden text to a reply\'s prompt but not to the activity', async () => {
+    build([COST(0.1), COST(0.1)]);
+    const t = sched.create(body());
+    await settle();
+    sched.reply(t.id, 'Plan it again', { hidden: 'The team now:\n- 4 Maya' });
+    await settle();
+    expect(engine.calls[1]!.prompt).toBe('Plan it again\n\nThe team now:\n- 4 Maya');
+    expect(store.events.list(t.id).filter((e) => e.kind === 'replied').map((e) => e.summary)).toEqual(['Plan it again']);
   });
 
   it('create sends the first prompt', () => {
