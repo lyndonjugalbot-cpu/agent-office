@@ -43,7 +43,7 @@ describe('migrations', () => {
     const db = new Database(file);
     const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
     expect(names).toEqual(['approvals', 'automation_runs', 'automation_steps', 'automations', 'departments', 'hired_agents', 'jobs', 'projects', 'settings', 'task_events', 'tasks']);
-    expect(db.pragma('user_version', { simple: true })).toBe(9);
+    expect(db.pragma('user_version', { simple: true })).toBe(10);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     db.close();
   });
@@ -110,8 +110,30 @@ describe('migrations', () => {
     expect(up.settings.get('concurrency')).toBe('2');
     up.close();
     const db = new Database(file);
-    expect(db.pragma('user_version', { simple: true })).toBe(9);
+    expect(db.pragma('user_version', { simple: true })).toBe(10);
     db.close();
+  });
+  it('009 run a second time changes nothing', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ao-db-')), 'o.db');
+    const up = openStore(file);
+    up.agents.insert(agent());
+    up.projects.insert(project());
+    for (const status of ['limit_reached', 'done', 'failed'] as const) up.tasks.insert(task({ status }));
+    up.settings.set('concurrency', '2');
+    up.close();
+    const { default: Database } = await import('better-sqlite3');
+    const { readFileSync } = await import('node:fs');
+    const db = new Database(file);
+    const all = () => ({ tasks: db.prepare('SELECT * FROM tasks').all(), settings: db.prepare('SELECT * FROM settings').all() });
+    const before = all();
+    db.exec(readFileSync(new URL('../../migrations/009_no_budgets.sql', import.meta.url), 'utf8'));
+    expect(all()).toEqual(before);
+    db.close();
+  });
+  it('010 adds tasks.steps_used; a task starts with none used', () => {
+    s.tasks.insert(task());
+    expect(s.tasks.get(1)!.stepsUsed).toBe(0);
+    expect(s.tasks.update(1, { stepsUsed: 7 }).stepsUsed).toBe(7);
   });
   it('005 adds tasks.run_provider; older tasks run on their agent\'s provider (null)', () => {
     s.tasks.insert(task());

@@ -14,7 +14,7 @@ export interface EngineRunParams {
   systemPromptAppend: string;
   /** A model id of the agent's provider (Claude's, until other engines exist). */
   model: string;
-  /** The run stops after this many steps and ends with `error_max_turns` (RUN_STEP_LIMIT, no-budgets spec §3). */
+  /** At least 1. The run stops after this many steps and ends with `error_max_turns` (what is left of RUN_STEP_LIMIT). */
   stepLimit: number;
   resumeSessionId?: string;
   permissions: EnginePermissions;

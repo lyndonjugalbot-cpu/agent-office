@@ -146,6 +146,21 @@ describe('Runner', () => {
     expect(engine.calls[0]!.systemPromptAppend).toContain('- You are Vid in the Marketing department, working for one person.');
   });
 
+  it("counts its steps on the task, and gets only what is left of the task's limit", async () => {
+    req = { ...req, task: store.tasks.update(task.id, { stepsUsed: 5 }) };
+    const read = { tool: 'Read', input: { file_path: join(project.folderPath, 'a.txt') } };
+    await runFake([read, { say: 'Reading on.' }, read, { result: { costUsd: 0 } }]);
+    expect(engine.calls[0]!.stepLimit).toBe(RUN_STEP_LIMIT - 5);
+    expect(store.tasks.get(task.id)!.stepsUsed).toBe(7);
+  });
+
+  it.each([RUN_STEP_LIMIT, RUN_STEP_LIMIT + 3])('a task with no steps left (%s used) is at its limit without calling the engine', async (stepsUsed) => {
+    req = { ...req, task: store.tasks.update(task.id, { stepsUsed }) };
+    expect(await runFake([{ result: { costUsd: 0.2 } }])).toEqual({ status: 'limit_reached', costUsd: 0, error: null });
+    expect(engine.calls).toHaveLength(0);
+    expect(store.events.list(task.id).at(-1)).toMatchObject({ kind: 'finished', detail: { subtype: 'error_max_turns', costUsd: 0 } });
+  });
+
   it('a Claude run that reaches its step limit is limit_reached', async () => {
     const o = await runFake([{ result: { subtype: 'error_max_turns', costUsd: 0.2 } }]);
     expect(o).toEqual({ status: 'limit_reached', costUsd: 0.2, error: null });

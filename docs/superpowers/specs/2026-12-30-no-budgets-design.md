@@ -36,9 +36,10 @@ A limit is still needed. One stuck agent can loop until it uses up the plan's 5-
 
 - `RUN_STEP_LIMIT = 60`, a constant in `shared`, replaces `PROVIDER_TURN_CAP`. It isn't a setting.
 - **Claude:** each run gets the SDK's `maxTurns: 60` and no `maxBudgetUsd`. A run that ends with `error_max_turns` is `limit_reached`; until now it counted as a failure.
-- **ChatGPT:** unchanged. A run stops after 60 tool steps and is `limit_reached`.
+- **ChatGPT:** unchanged. A run stops after 60 tool steps and is `limit_reached`. Its activity line shows the steps it took, where it always said 1.
 - **The CEO:** its planning runs have the same limit. A planning run that reaches it shows the job as stopped, with Resume, as any stopped planning run does today. The extra dollar each round of planning got goes away.
-- **Each run starts fresh:** Continue, Resume, Retry or a reply starts a new run with another 60 steps. Nothing has to be added first.
+- **Continuing starts the count again:** Continue, Resume, Retry or a reply gives the task another 60 steps. Nothing has to be added first.
+- **Restarts the app makes by itself don't** (added after the final review). A task that waited for the plan's reset, or moved to another provider and back, carries on with the steps it has left. Otherwise a stuck agent could use up one 5-hour window after another overnight, which is what the limit is for. With none left, the task is `limit_reached` and nothing runs. The count is `tasks.steps_used`: the runner adds one for each tool step, which can only be higher than Claude's own count of turns. An automation's one automatic resume and the CEO's one automatic retry also start the count again, because each happens at most once.
 - **Reaching the limit is an alert**, like `budget_reached` today: the agent gets a red marker in the office until the owner opens the task. A job or automation run that stops this way puts the dot on the tray icon, as it does today.
 
 ## 4. The status
@@ -75,6 +76,7 @@ The web file `panels/budget.ts` is deleted. `DEFAULT_BUDGET_USD`, `BUDGET_MIN_US
 - **Migration 009:**
   - Changes every task whose status is `budget_reached` to `limit_reached`. No other table stores task statuses.
   - Deletes the `defaultBudgetUsd` row from settings.
+- **Migration 010** adds `tasks.steps_used`, 0 for every existing task (§3).
 - **Budget columns stay:** `tasks.budget_usd` and `automation_steps.budget_usd` are kept, because dropping them would need table rebuilds for no gain. New rows store 0, and nothing reads them.
 - **Claude's estimate is still recorded:** `costUsd` and `sessionCostUsd` are kept on tasks, steps, jobs and runs, and the API still returns them. No screen shows them. Removing them would touch the runner, store and every view for nothing the owner sees.
 - **No going back:** downgrading to 0.3.0 isn't supported, as is already the case after migration 008.
@@ -83,7 +85,7 @@ The web file `panels/budget.ts` is deleted. `DEFAULT_BUDGET_USD`, `BUDGET_MIN_US
 
 - Budget fields are removed from the shared shapes: `CreateTaskBody.budgetUsd`, `ResumeBody.extraBudgetUsd`, `AutomationStep.budgetUsd`, `JobStep.budgetUsd`, `SettingsView.defaultBudgetUsd` and `UpdateSettingsBody.defaultBudgetUsd`.
 - These request shapes don't reject unknown fields, so a request that still sends a budget is accepted and the budget ignored. The exception is `UpdateSettingsBody`, which is strict, so `defaultBudgetUsd` there is refused; only the old web app sent it, and it ships with the server.
-- `EngineRunParams.budgetUsd` becomes `stepLimit: number`. The runner passes `RUN_STEP_LIMIT`, and both engines take the limit from the run, not from their constructor.
+- `EngineRunParams.budgetUsd` becomes `stepLimit: number`. The runner passes what the task has left of `RUN_STEP_LIMIT`, and both engines take the limit from the run, not from their constructor.
 - The scheduler drops its budget checks: `NO_BUDGET_MESSAGE`, `hasBudgetLeft` and `MIN_BUDGET_LEFT_USD`.
 
 ## 9. Units
@@ -92,6 +94,7 @@ The web file `panels/budget.ts` is deleted. `DEFAULT_BUDGET_USD`, `BUDGET_MIN_US
 |---|---|
 | `shared/src/constants.ts`, `schemas.ts` | `RUN_STEP_LIMIT`; the status rename; budget constants and fields removed |
 | `server/migrations/009_no_budgets.sql` | Status rename; settings row removed |
+| `server/migrations/010_task_steps.sql` | The task's step count |
 | `server/src/runner/` (`runner.ts`, `engine.ts`, `claude-engine.ts`) | `stepLimit` and `maxTurns`; `error_max_turns` mapped to `limit_reached`; budget checks removed |
 | `server/src/providers/codex-engine.ts` | Limit from the run |
 | `server/src/tasks/scheduler.ts` | No budget on create, resume or reply |
@@ -111,6 +114,7 @@ Everything runs on the fake engine, so none of the owner's plan is used.
   - A Claude run gets `maxTurns: 60` and no `maxBudgetUsd`, and a ChatGPT run gets a 60-step limit.
   - `error_max_turns` gives `limit_reached` for both providers.
   - Continue and reply work on a `limit_reached` task with nothing added.
+  - A task restarted after a plan's reset, or moved to another provider and back, gets only the steps it has left. With none left it runs nothing. Continue, Retry and a reply start the count again.
   - Migration 009 renames the status and deletes the setting, and running it twice changes nothing.
   - The CEO briefing has no budget, and `parsePlan` reads a plan with and without `budgetUsd`.
   - A job and a pipeline hold on a step that reaches the limit, and the next job in the project can start.
@@ -136,6 +140,6 @@ After the owner approves the merge, a release as 0.3.1 with both installers and 
 ## 12. Out of scope
 
 - A setting to change the step limit. 60 is one number to change later if it cuts real work short.
-- Showing how many of the 60 steps a running task has used.
+- Showing how many of the 60 steps a running task has used. The count is stored, but no view returns it.
 - Usage per task in plan terms (a share of the 5-hour window).
 - Triggers, which are next once this ships.

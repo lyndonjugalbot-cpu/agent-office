@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CEO_DIVISION, formatResetTime, RESUME_PROMPT, type CreateTaskBody, type Provider, type ServerEvent, type TaskStatus } from '@agent-office/shared';
+import { CEO_DIVISION, formatResetTime, RESUME_PROMPT, RUN_STEP_LIMIT, type CreateTaskBody, type Provider, type ServerEvent, type TaskStatus } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { RESET_GRACE_MS } from '../../src/claude/limits.js';
@@ -23,6 +23,7 @@ import { TaskScheduler } from '../../src/tasks/scheduler.js';
 const T = '2026-12-01T10:00:00.000Z';
 const HOLD: FakeStep[] = [{ waitForAbort: true }];
 const COST = (costUsd: number): FakeStep[] => [{ result: { costUsd } }];
+const STEP: FakeStep = { tool: 'Glob', input: { pattern: '*.md' } };
 
 let base: string;
 let home: string;
@@ -636,6 +637,19 @@ describe('TaskScheduler', () => {
 });
 
 describe('TaskScheduler group C minors', () => {
+  it.each<[string, TaskStatus, (id: number) => unknown]>([
+    ['Continue', 'limit_reached', (id) => sched.resume(id)],
+    ['Retry', 'failed', (id) => sched.resume(id)],
+    ['a reply', 'done', (id) => sched.reply(id, 'and the footer')],
+  ])('%s starts the step limit again', async (_name, from, go) => {
+    build([COST(0)]);
+    const t = row({ status: from, stepsUsed: RUN_STEP_LIMIT });
+    go(t.id);
+    await settle();
+    expect(engine.calls.map((c) => c.stepLimit)).toEqual([RUN_STEP_LIMIT]);
+    expect(store.tasks.get(t.id)!.stepsUsed).toBe(0);
+  });
+
   it('a reply to a finished task needs no budget, whatever the task used', () => {
     const t = row({ status: 'done', costUsd: 5 });
     expect(sched.reply(t.id, 'more').status).toBe('working');
@@ -704,6 +718,30 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
     await settle();
     expect(status(a.id)).toBe('done');
     expect(plan.limitedUntil()).toBeNull();
+  });
+
+  it("a restart after the plan's reset gets only the steps the task has left", async () => {
+    build([[STEP, STEP, ...LIMIT_THEN()], COST(0.02)]);
+    const a = sched.create(body(0));
+    await settle();
+    expect(status(a.id)).toBe('waiting_for_plan');
+    await clockTo(E * 1000 + RESET_GRACE_MS);
+    await settle();
+    expect(engine.calls.map((c) => c.stepLimit)).toEqual([RUN_STEP_LIMIT, RUN_STEP_LIMIT - 2]);
+  });
+
+  it('a task that used all its steps before the reset stops at its limit, runs nothing, and continues with a full limit', async () => {
+    build([LIMIT_THEN(), COST(0.02)]);
+    const a = sched.create(body(0));
+    await settle();
+    store.tasks.update(a.id, { stepsUsed: RUN_STEP_LIMIT });
+    await clockTo(E * 1000 + RESET_GRACE_MS);
+    await settle();
+    expect(status(a.id)).toBe('limit_reached');
+    expect(engine.calls).toHaveLength(1);
+    sched.resume(a.id);
+    await settle();
+    expect(engine.calls[1]!.stepLimit).toBe(RUN_STEP_LIMIT);
   });
 
   it('the snapshot keeps a waiting task however many tasks came after it', () => {
@@ -1035,6 +1073,10 @@ describe('TaskScheduler: waiting for the plan (spec §6.2)', () => {
 });
 
 describe('the task view', () => {
+  it('never shows how many steps are used (internal)', () => {
+    expect(sched.view(sched.create(body()).id)).not.toHaveProperty('stepsUsed');
+  });
+
   it('never shows which provider owns the saved session (internal)', () => {
     const t = sched.create(body());
     store.tasks.update(t.id, { sessionProvider: 'chatgpt' });
@@ -1336,6 +1378,17 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       expect(claudeEngine.calls[1]!.prompt).toContain('ChatGPT worked on this task while Claude was at its plan limit.');
       expect(claudeEngine.calls[1]!.prompt).toContain('Agent: half done');
       expect(sched.view(a.id).runningOn).toBeNull();
+    });
+
+    it('a move to another provider and back never starts the step limit again', async () => {
+      wireBoth([[STEP, ...LIMIT_THEN()], COST(0)], [[STEP, STEP, ...LIMIT_THEN()]]);
+      const a = sched.create(body(0));
+      await until(() => status(a.id) === 'waiting_for_plan' && gptEngine.calls.length === 1);
+      await settle();
+      await clockTo(E * 1000 + RESET_GRACE_MS);
+      await until(() => status(a.id) === 'done');
+      expect(gptEngine.calls.map((c) => c.stepLimit)).toEqual([RUN_STEP_LIMIT - 1]);
+      expect(claudeEngine.calls.map((c) => c.stepLimit)).toEqual([RUN_STEP_LIMIT, RUN_STEP_LIMIT - 3]);
     });
 
     it('keeps the fallback session if Claude signs out while preparing the return handoff', async () => {

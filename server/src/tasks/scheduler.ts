@@ -107,7 +107,7 @@ export class TaskScheduler {
   }
 
   view(taskId: number): Task {
-    const { nextPrompt: _n, sessionCostUsd: _s, sessionProvider: _p, handover: _h, budgetUsd: _b, runProvider, ...rest } = this.get(taskId);
+    const { nextPrompt: _n, sessionCostUsd: _s, sessionProvider: _p, handover: _h, budgetUsd: _b, stepsUsed: _u, runProvider, ...rest } = this.get(taskId);
     return { ...rest, currentAction: this.d.runner.currentAction(taskId), runningOn: runProvider ?? null };
   }
 
@@ -169,7 +169,7 @@ export class TaskScheduler {
     return this.requeue(row, this.promptFor(row, o.hidden ? `${text}\n\n${o.hidden}` : text), {}, text);
   }
 
-  /** Every run that continues gets a fresh step limit, so nothing has to be added first (no-budgets spec §3). */
+  /** Continuing starts the step limit again, so nothing has to be added first (no-budgets spec §3). */
   resume(taskId: number): Task {
     const row = this.get(taskId);
     if (!RESUMABLE_STATUSES.includes(row.status)) throw new ConflictError('Task cannot be resumed from its current state');
@@ -179,7 +179,7 @@ export class TaskScheduler {
   }
 
   private requeue(row: TaskRow, nextPrompt: string, patch: Partial<TaskRow>, reply?: string): Task {
-    this.d.store.tasks.update(row.id, { ...patch, status: 'queued', nextPrompt, error: null, finishedAt: null });
+    this.d.store.tasks.update(row.id, { ...patch, status: 'queued', nextPrompt, error: null, finishedAt: null, stepsUsed: 0 });
     // Record the owner's words before clients see the queue change or a handoff reads the history.
     if (reply !== undefined) {
       const event = this.d.store.events.append(row.id, 'replied', reply, undefined, this.now().toISOString());

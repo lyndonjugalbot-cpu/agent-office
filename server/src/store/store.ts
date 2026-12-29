@@ -95,7 +95,7 @@ export function openStore(file: string): Store {
   const taskT = table<TaskRow>(db, 'tasks', 'Task', [
     'projectId', 'agentId', 'instructions', 'status', 'budgetUsd', 'costUsd', 'sessionId', 'error',
     'createdAt', 'startedAt', 'finishedAt', 'nextPrompt', 'sessionCostUsd', 'sessionProvider', 'runProvider', 'automationRunId',
-    'jobId', 'jobStep', 'handover',
+    'jobId', 'jobStep', 'handover', 'stepsUsed',
   ]);
   const jobFlags = booleans('autoReplied');
   const jobT = table<JobRow>(

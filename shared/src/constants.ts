@@ -14,7 +14,7 @@ export const PROVIDER_LABELS: Record<Provider, string> = { claude: 'Claude', cha
 export const PROVIDER_MODELS: Record<Provider, readonly string[]> = { claude: MODELS, chatgpt: ['default'], gemini: ['default'] };
 export const DEFAULT_MODELS: Record<Provider, string> = { claude: DEFAULT_MODEL, chatgpt: 'default', gemini: 'default' };
 /** Providers whose engine exists. The others can be seen but not hired yet. */
-/** Steps in one run for every agent, the CEO included: Claude's SDK turns, ChatGPT's tool steps (no-budgets spec §3). */
+/** Steps a task gets each time the owner starts or continues it, the CEO's planning included: Claude's SDK turns, ChatGPT's tool steps (no-budgets spec §3). */
 export const RUN_STEP_LIMIT = 60;
 export const RUNNABLE_PROVIDERS: readonly Provider[] = ['claude', 'chatgpt'];
 export const DEFAULT_PROVIDER_ORDER: readonly Provider[] = ['claude', 'chatgpt', 'gemini'];
@@ -38,7 +38,7 @@ export const TASK_STATUSES = [
   'done',
   'failed',
   'stopped',
-  /** The run stopped at RUN_STEP_LIMIT steps: continuing it starts a fresh run (no-budgets spec §3). */
+  /** The task used its RUN_STEP_LIMIT steps: continuing it gives it as many again (no-budgets spec §3). */
   'limit_reached',
   'interrupted',
 ] as const;
