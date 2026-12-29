@@ -34,6 +34,13 @@ describe('reduce', () => {
     };
     expect(reduce(s, { type: 'automation.updated', automations: [a] }).snapshot!.automations).toEqual([a]);
   });
+  it('automation.updated drops ended runs that are no longer the latest', () => {
+    const run = (id: number, status: Task['status']): Task => ({ ...task(id, status), automationRunId: id });
+    const tasks = [task(1, 'done'), run(2, 'failed'), run(3, 'done'), run(4, 'working')];
+    const a = { id: 1, lastTaskId: 3 } as Automation;
+    const next = reduce({ ...s, snapshot: { ...snapshot, tasks } }, { type: 'automation.updated', automations: [a] });
+    expect(next.snapshot!.tasks.map((t) => t.id)).toEqual([1, 3, 4]);
+  });
   it('upserts tasks', () => {
     const next = reduce(s, { type: 'task.updated', task: task(1, 'done') });
     expect(next.snapshot!.tasks).toHaveLength(1);
