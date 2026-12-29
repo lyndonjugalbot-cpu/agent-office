@@ -51,17 +51,18 @@ describe('automations', () => {
   });
   it('setSteps replaces the steps of that automation only', () => {
     const [a, b] = [s.automations.insert(automation()), s.automations.insert(automation())];
-    s.automations.setSteps(b.id, [{ agentId: 1, projectId: 1, instructions: 'b', budgetUsd: 1 }]);
-    s.automations.setSteps(a.id, [{ agentId: 1, projectId: 1, instructions: 'old', budgetUsd: 1 }]);
-    s.automations.setSteps(a.id, [{ agentId: 2, projectId: 1, instructions: 'new', budgetUsd: 2.5 }]);
-    expect(s.automations.steps(a.id)).toMatchObject([{ automationId: a.id, position: 0, agentId: 2, projectId: 1, instructions: 'new', budgetUsd: 2.5 }]);
+    s.automations.setSteps(b.id, [{ agentId: 1, projectId: 1, instructions: 'b' }]);
+    s.automations.setSteps(a.id, [{ agentId: 1, projectId: 1, instructions: 'old' }]);
+    s.automations.setSteps(a.id, [{ agentId: 2, projectId: 1, instructions: 'new' }]);
+    // The unused budget column is written as 0 (no-budgets spec §7).
+    expect(s.automations.steps(a.id)).toMatchObject([{ automationId: a.id, position: 0, agentId: 2, projectId: 1, instructions: 'new', budgetUsd: 0 }]);
     expect(s.automations.steps(b.id)).toMatchObject([{ instructions: 'b' }]);
   });
   it("keeps each step's check, and a step saved without one is never checked", () => {
     const a = s.automations.insert(automation());
     s.automations.setSteps(a.id, [
-      { agentId: 1, projectId: 1, instructions: 'one', budgetUsd: 1, checkAfter: true },
-      { agentId: 2, projectId: 1, instructions: 'two', budgetUsd: 1 },
+      { agentId: 1, projectId: 1, instructions: 'one', checkAfter: true },
+      { agentId: 2, projectId: 1, instructions: 'two' },
     ]);
     expect(s.automations.steps(a.id).map((x) => x.checkAfter)).toEqual([true, false]);
   });

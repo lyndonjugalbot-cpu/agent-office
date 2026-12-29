@@ -43,7 +43,7 @@ describe('migrations', () => {
     const db = new Database(file);
     const names = (db.prepare("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name").all() as { name: string }[]).map((r) => r.name);
     expect(names).toEqual(['approvals', 'automation_runs', 'automation_steps', 'automations', 'departments', 'hired_agents', 'jobs', 'projects', 'settings', 'task_events', 'tasks']);
-    expect(db.pragma('user_version', { simple: true })).toBe(8);
+    expect(db.pragma('user_version', { simple: true })).toBe(9);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     db.close();
   });
@@ -90,6 +90,28 @@ describe('migrations', () => {
     expect(up.tasks.get(1)!.sessionProvider).toBeNull();
     expect(up.tasks.update(1, { sessionProvider: 'chatgpt' }).sessionProvider).toBe('chatgpt');
     up.close();
+  });
+  it('009 renames budget_reached to limit_reached and drops the default budget setting', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ao-db-')), 'o.db');
+    const { default: Database } = await import('better-sqlite3');
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const dir = new URL('../../migrations/', import.meta.url);
+    const v8 = new Database(file);
+    for (const m of readdirSync(dir).filter((f) => f.endsWith('.sql') && f < '009').sort()) v8.exec(readFileSync(new URL(m, dir), 'utf8'));
+    v8.pragma('user_version = 8');
+    v8.exec("INSERT INTO hired_agents (roster_slug, division, nickname, emoji, color, model, persona_snapshot, persona_hash, desk_index, hired_at) VALUES ('a','d','n','e','c','claude-opus-5-5','p','h',0,'t')");
+    v8.exec("INSERT INTO projects (name, folder_path, created_at) VALUES ('p','/p','t')");
+    v8.exec("INSERT INTO tasks (project_id, agent_id, instructions, status, budget_usd, created_at) VALUES (1,1,'i','budget_reached',1,'t'), (1,1,'i','done',1,'t')");
+    v8.exec("INSERT INTO settings (key, value) VALUES ('defaultBudgetUsd','5'), ('concurrency','2')");
+    v8.close();
+    const up = openStore(file);
+    expect(up.tasks.list({}).map((t) => t.status)).toEqual(['limit_reached', 'done']);
+    expect(up.settings.get('defaultBudgetUsd')).toBeNull();
+    expect(up.settings.get('concurrency')).toBe('2');
+    up.close();
+    const db = new Database(file);
+    expect(db.pragma('user_version', { simple: true })).toBe(9);
+    db.close();
   });
   it('005 adds tasks.run_provider; older tasks run on their agent\'s provider (null)', () => {
     s.tasks.insert(task());
