@@ -1,17 +1,17 @@
 import type { Automation, AutomationRun } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import {
-  dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, nextRunText, planNote, runLine, whenText, withKind, type AutomationDraft,
+  agentsText, dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, nextRunText, planNote, runLine, whenText, withKind, type AutomationDraft,
 } from '../src/panels/automations/view';
 
 const automation = (over: Partial<Automation> = {}): Automation => ({
   id: 1, name: 'Tidy up', enabled: true, schedule: { kind: 'weekly', day: 1, time: '18:30' },
-  steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', budgetUsd: 1.5 }],
+  steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', budgetUsd: 1.5, checkAfter: false }],
   nextRunAt: null, offReason: null, lastRun: null, lastTaskId: null, problem: null, ...over,
 });
 const run = (over: Partial<AutomationRun> = {}): AutomationRun => ({
   id: 1, automationId: 1, trigger: 'schedule', dueAt: '2026-12-29T09:00:00.000Z', createdAt: '2026-12-29T09:00:00.000Z',
-  skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', ...over,
+  skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', jobId: null, steps: [], ...over,
 });
 const full: AutomationDraft = { ...emptyDraft(5), name: 'Tidy up', agentId: 2, projectId: 3, instructions: 'Tidy the notes' };
 
@@ -29,7 +29,7 @@ describe('drafts', () => {
   it('a complete draft becomes the request, trimmed', () =>
     expect(draftBody({ ...full, name: ' Tidy up ', instructions: ' Tidy the notes\n' })).toEqual({
       name: 'Tidy up', enabled: true, schedule: { kind: 'daily', time: '09:00' },
-      steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', budgetUsd: 5 }],
+      steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', budgetUsd: 5, checkAfter: false }],
     }));
 
   it.each<[string, Partial<AutomationDraft>]>([
@@ -46,6 +46,33 @@ describe('drafts', () => {
   it('an automation survives the trip through the form', () => {
     const a = automation();
     expect(draftBody(draftOf(a))).toEqual({ name: a.name, enabled: true, schedule: a.schedule, steps: a.steps });
+  });
+});
+
+describe('pipeline drafts', () => {
+  const pipeline = automation({
+    steps: [
+      { agentId: 2, projectId: 3, instructions: 'Review', budgetUsd: 1.5, checkAfter: true },
+      { agentId: 4, projectId: 3, instructions: 'Fix', budgetUsd: 2, checkAfter: false },
+    ],
+  });
+  it('the steps after the first become cards, and come back in order', () => {
+    const d = draftOf(pipeline);
+    expect(d).toMatchObject({ agentId: 2, instructions: 'Review', checkAfter: true, more: [{ agentId: 4, instructions: 'Fix', budget: '2', checkAfter: false }] });
+    expect(draftBody(d)!.steps).toEqual(pipeline.steps);
+  });
+  it('the first step is never checked when it is the only one', () =>
+    expect(draftBody({ ...full, checkAfter: true, more: [] })!.steps).toEqual([{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', budgetUsd: 5, checkAfter: false }]));
+  it('the last card is never checked', () =>
+    expect(draftBody({ ...full, more: [{ agentId: 4, instructions: 'Fix', budget: '1', checkAfter: true }] })!.steps.map((s) => s.checkAfter)).toEqual([false, false]));
+  it.each<[string, Partial<AutomationDraft>]>([
+    ['a card with no agent', { more: [{ agentId: null, instructions: 'Fix', budget: '1', checkAfter: false }] }],
+    ['a card with no words', { more: [{ agentId: 4, instructions: ' ', budget: '1', checkAfter: false }] }],
+    ['a card with a bad budget', { more: [{ agentId: 4, instructions: 'Fix', budget: '0', checkAfter: false }] }],
+  ])('%s is not ready to save', (_, over) => expect(draftBody({ ...full, ...over })).toBeNull());
+  it('lists the agents in order', () => {
+    expect(agentsText(pipeline, [{ id: 2, nickname: 'Maya' }, { id: 4, nickname: 'Leo' }])).toBe('Maya → Leo');
+    expect(agentsText(pipeline, [{ id: 2, nickname: 'Maya' }])).toBe('Maya → An agent who left');
   });
 });
 

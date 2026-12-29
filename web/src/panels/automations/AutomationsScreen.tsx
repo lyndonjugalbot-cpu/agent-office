@@ -6,7 +6,7 @@ import { officeSync } from '../../state/sync';
 import { useNow } from '../../state/useNow';
 import { AutomationForm } from './AutomationForm';
 import { RunHistory } from './RunHistory';
-import { dailyReportDraft, draftOf, emptyDraft, nextRunText, runLine, whenText, type AutomationDraft } from './view';
+import { agentsText, dailyReportDraft, draftOf, emptyDraft, nextRunText, runLine, whenText, type AutomationDraft } from './view';
 
 const btn = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs hover:border-accent disabled:opacity-50';
 const danger = 'rounded-full border border-danger bg-surface text-danger outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs disabled:opacity-50';
@@ -33,7 +33,6 @@ function AutomationRow({ automation: a, now, onOpen }: { automation: Automation;
 
   if (editing) return <li><AutomationForm automation={a} start={draftOf(a)} onDone={() => setEditing(false)} /></li>;
   const step = a.steps[0];
-  const agent = team.find((t) => t.id === step?.agentId);
   const project = projects.find((p) => p.id === step?.projectId);
   return (
     <li data-testid={`automation-row-${a.id}`} className="space-y-1 rounded-xl border border-line bg-night-2 p-3 backdrop-blur-md">
@@ -46,7 +45,7 @@ function AutomationRow({ automation: a, now, onOpen }: { automation: Automation;
           <span aria-hidden className={`absolute top-0.5 size-3.5 rounded-full bg-ink transition-[left] motion-reduce:transition-none ${a.enabled ? 'left-4.5' : 'left-0.5'}`} />
         </button>
       </div>
-      <p className="text-xs text-muted">{agent?.nickname ?? 'An agent who left'} · {project?.name ?? 'A removed project'}</p>
+      <p data-testid={`automation-agents-${a.id}`} className="text-xs text-muted">{agentsText(a, team)} · {project?.name ?? 'A removed project'}</p>
       <p className="text-xs text-ink">
         {scheduleText(a.schedule)}
         <span className="text-muted"> · {nextRunText(a.nextRunAt, now)}</span>

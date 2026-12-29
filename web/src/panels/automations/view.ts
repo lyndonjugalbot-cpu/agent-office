@@ -3,6 +3,7 @@ import {
   type Automation, type AutomationRun, type CreateAutomationBody, type EditAutomationBody, type SkipReason,
 } from '@agent-office/shared';
 import { parseBudget, usageText } from '../budget';
+import { planDraft, type StepDraft } from '../ceo/view';
 import { statusLabel } from '../status';
 
 /** What the form holds while the owner fills it in. */
@@ -14,6 +15,10 @@ export interface AutomationDraft {
   schedule: Schedule;
   /** As typed, in USD. */
   budget: string;
+  /** Whether the owner checks the first step before the next one; only with more steps (CEO spec §8). */
+  checkAfter?: boolean;
+  /** The steps after the first, as cards. */
+  more?: StepDraft[];
 }
 
 const DEFAULT_TIME = '09:00';
@@ -36,7 +41,13 @@ export function draftOf(a: Automation): AutomationDraft {
   return {
     name: a.name, agentId: step?.agentId ?? null, projectId: step?.projectId ?? null, instructions: step?.instructions ?? '',
     schedule: a.schedule, budget: step ? String(step.budgetUsd) : '',
+    checkAfter: step?.checkAfter ?? false, more: planDraft(a.steps.slice(1)),
   };
+}
+
+/** The agents of an automation's steps, in order: "Maya → Leo → Iris". */
+export function agentsText(a: Pick<Automation, 'steps'>, team: ReadonlyArray<{ id: number; nickname: string }>): string {
+  return a.steps.map((s) => team.find((t) => t.id === s.agentId)?.nickname ?? 'An agent who left').join(' → ');
 }
 
 /** The create request, or null while something is missing or out of range. */
@@ -46,7 +57,16 @@ export function draftBody(d: AutomationDraft): CreateAutomationBody | null {
   const budgetUsd = parseBudget(d.budget);
   if (!name || name.length > AUTOMATION_NAME_MAX || d.agentId === null || d.projectId === null || !instructions || budgetUsd === null) return null;
   if (!Schedule.safeParse(d.schedule).success) return null;
-  return { name, enabled: true, schedule: d.schedule, steps: [{ agentId: d.agentId, projectId: d.projectId, instructions, budgetUsd }] };
+  const more = d.more ?? [];
+  const rest: CreateAutomationBody['steps'] = [];
+  for (const [i, m] of more.entries()) {
+    const words = m.instructions.trim();
+    const budget = parseBudget(m.budget);
+    if (m.agentId === null || !words || budget === null) return null;
+    rest.push({ agentId: m.agentId, projectId: d.projectId, instructions: words, budgetUsd: budget, checkAfter: i < more.length - 1 && m.checkAfter });
+  }
+  const first = { agentId: d.agentId, projectId: d.projectId, instructions, budgetUsd, checkAfter: more.length > 0 && (d.checkAfter ?? false) };
+  return { name, enabled: true, schedule: d.schedule, steps: [first, ...rest] };
 }
 
 /** The edit request, or null while incomplete. It never says on or off: only the switch does. */
