@@ -84,7 +84,7 @@ export class CodexEngine implements AgentEngine {
           if (!(over && isStart)) for (const m of messages) yield m;
           if (over) {
             inner.abort();
-            yield { kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: 1, durationMs: now() - s.startedAt, isError: false };
+            yield { kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: cap, durationMs: now() - s.startedAt, isError: false };
             return;
           }
         }

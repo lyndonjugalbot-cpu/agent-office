@@ -102,7 +102,7 @@ describe('CodexEngine', () => {
     const f = fakeClient([started, cmd('a'), cmd('b'), cmd('c'), 'hang']);
     const out = await collect(new CodexEngine({ client: () => f.client, credential: () => 'none' }).run(params({ stepLimit: 2 })));
     expect(out.map((m) => m.kind)).toEqual(['session', 'tool_use', 'tool_use', 'result']);
-    expect(out.at(-1)).toMatchObject({ kind: 'result', subtype: 'error_max_turns', costUsd: 0, isError: false });
+    expect(out.at(-1)).toMatchObject({ kind: 'result', subtype: 'error_max_turns', costUsd: 0, numTurns: 2, isError: false });
     expect(f.calls[0]!.signal?.aborted).toBe(true);
   });
 

@@ -3,10 +3,13 @@ import type { EngineMessage } from '../runner/engine.js';
 /** Wording that means a usage limit, in any provider's error text (findings: Codex and Antigravity). */
 export const LIMIT_RE = /usage limit|rate limit|quota|resets? (at|in)|too many requests|429/i;
 
-/** What one Codex turn has seen so far. `steps` counts tool steps, for the turn cap. */
+/** What one Codex turn has seen so far. `steps` counts tool steps, for the step limit and the result. */
 export type CodexTurnState = { threadId: string | null; startedAt: number; steps: number; lastError: string | null };
 
 export const newTurnState = (now: number): CodexTurnState => ({ threadId: null, startedAt: now, steps: 0, lastError: null });
+
+/** A turn that only replied is one step, as on Claude. */
+const turnSteps = (s: CodexTurnState): number => Math.max(1, s.steps);
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -83,11 +86,11 @@ export function translateCodex(e: unknown, s: CodexTurnState, credential: string
       return [errorMessage(text)];
     }
     case 'turn.completed':
-      return [{ kind: 'result', subtype: 'success', costUsd: 0, numTurns: 1, durationMs: now - s.startedAt, isError: false }];
+      return [{ kind: 'result', subtype: 'success', costUsd: 0, numTurns: turnSteps(s), durationMs: now - s.startedAt, isError: false }];
     case 'turn.failed': {
       const text = (isObj(e.error) ? str(e.error.message) : null) ?? 'Codex ended the turn with an error.';
       s.lastError = text;
-      return [{ kind: 'result', subtype: 'error_during_execution', costUsd: 0, numTurns: 1, durationMs: now - s.startedAt, isError: true, errorText: text }];
+      return [{ kind: 'result', subtype: 'error_during_execution', costUsd: 0, numTurns: turnSteps(s), durationMs: now - s.startedAt, isError: true, errorText: text }];
     }
     default:
       return [];
