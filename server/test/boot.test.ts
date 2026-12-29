@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { startOfficeServer } from '../src/boot.js';
 
 describe('startOfficeServer', () => {
@@ -37,5 +37,24 @@ describe('startOfficeServer', () => {
       engine: { async *run() {} },
     });
     await second.close();
+  });
+
+  it('requires the access key it was given, and never logs or exports it', async () => {
+    const key = 'boot-access-key';
+    const logs = (['log', 'warn', 'error'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+    const home = mkdtempSync(join(tmpdir(), 'ao-boot-'));
+    const srv = await startOfficeServer({
+      port: 0, dev: false, home, syncRosterOnStart: false, engine: { async *run() {} }, accessKey: key,
+    });
+    try {
+      expect((await fetch(`${srv.url}/api/state`)).status).toBe(401);
+      expect((await fetch(`${srv.url}/api/state`, { headers: { cookie: `agent_office_key=${key}` } })).status).toBe(200);
+    } finally {
+      await srv.close();
+    }
+    expect(srv.url).not.toContain(key);
+    expect(JSON.stringify(process.env)).not.toContain(key);
+    expect(JSON.stringify(logs.map((l) => l.mock.calls))).not.toContain(key);
+    vi.restoreAllMocks();
   });
 });

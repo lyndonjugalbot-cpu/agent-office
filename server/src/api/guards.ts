@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -42,13 +43,37 @@ export function checkRequest(
   return null;
 }
 
+/** The cookie that carries the access key. Only the desktop app's own window has it. */
+export const ACCESS_COOKIE = 'agent_office_key';
+
+const digest = (s: string): Buffer => createHash('sha256').update(s).digest();
+
+/** Whether the request carries the access key. Digests are compared, so neither length nor content shows in the timing. */
+export function hasAccess(req: FastifyRequest, key: string): boolean {
+  const cookie = (header(req, 'cookie') ?? '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${ACCESS_COOKIE}=`));
+  if (cookie === undefined || key === '') return false;
+  return timingSafeEqual(digest(cookie.slice(ACCESS_COOKIE.length + 1)), digest(key));
+}
+
+/**
+ * The API and the WebSocket need the key; the page and its files hold no data. Decided by the route that matched,
+ * never by the address as written: the router decodes it, so `/%61pi/state` is `/api/state` too.
+ */
+const needsAccess = (req: FastifyRequest): boolean => {
+  const route = req.routeOptions.url;
+  return route !== undefined && (route.startsWith('/api') || route === '/ws');
+};
+
 /**
  * Host, Origin and content-type guards on every request, the WebSocket upgrade included (it is a routed GET).
  * `port` is a function so a server started on port 0 (tests) checks against the port it really listens on.
+ * With `accessKey`, the API answers only requests that carry it: other programs on this computer, an agent's commands
+ * included, can reach the port but not the API.
  */
-export function registerGuards(app: FastifyInstance, o: { port: () => number; dev: boolean }): void {
+export function registerGuards(app: FastifyInstance, o: { port: () => number; dev: boolean; accessKey?: string }): void {
   app.addHook('onRequest', async (req: FastifyRequest, reply: FastifyReply) => {
     const refusal = checkRequest(req, o.port(), o.dev);
     if (refusal) return reply.code(refusal.status).send({ error: refusal.error });
+    if (o.accessKey !== undefined && needsAccess(req) && !hasAccess(req, o.accessKey)) return reply.code(401).send({ error: 'Not allowed' });
   });
 }
