@@ -83,6 +83,14 @@ export class Harness {
     this.automations = new Automations({ store, scheduler: this.sched, projects, events: bus, defaultBudgetUsd: () => 5, now });
   }
 
+  /** Quits the app, which interrupts whatever runs, and opens it again. */
+  async restart(): Promise<void> {
+    this.sched.stopAll();
+    await this.until(() => this.sched.activeCount() === 0);
+    this.wire();
+    this.sched.recoverOnStartup();
+  }
+
   script(...runs: FakeStep[][]): void {
     this.engine = new FakeEngine(runs, { now: () => this.now.getTime() });
   }
