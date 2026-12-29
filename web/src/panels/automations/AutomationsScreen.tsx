@@ -1,0 +1,102 @@
+import { scheduleText, type Automation } from '@agent-office/shared';
+import { useEffect, useState } from 'react';
+import { api } from '../../api';
+import { useOffice } from '../../state/store';
+import { officeSync } from '../../state/sync';
+import { AutomationForm } from './AutomationForm';
+import { dailyReportDraft, draftOf, emptyDraft, nextRunText, type AutomationDraft } from './view';
+
+const btn = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs hover:border-accent disabled:opacity-50';
+const danger = 'rounded-full border border-danger bg-surface text-danger outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs disabled:opacity-50';
+
+function AutomationRow({ automation: a }: { automation: Automation }) {
+  const team = useOffice((s) => s.snapshot!.team);
+  const projects = useOffice((s) => s.snapshot!.projects);
+  const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (action: () => Promise<unknown>, fallback: string): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : fallback);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (editing) return <li><AutomationForm automation={a} start={draftOf(a)} onDone={() => setEditing(false)} /></li>;
+  const step = a.steps[0];
+  const agent = team.find((t) => t.id === step?.agentId);
+  const project = projects.find((p) => p.id === step?.projectId);
+  return (
+    <li data-testid={`automation-row-${a.id}`} className="space-y-1 rounded-xl border border-line bg-night-2 p-3 backdrop-blur-md">
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 flex-1 truncate font-medium">{a.name}</p>
+        <button data-testid={`automation-toggle-${a.id}`} role="switch" aria-checked={a.enabled} aria-label={`${a.name} is ${a.enabled ? 'on' : 'off'}`} disabled={busy}
+          className={`relative h-5 w-9 shrink-0 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 ${a.enabled ? 'border-accent bg-accent-strong' : 'border-line bg-surface'}`}
+          onClick={() => void run(() => api.editAutomation(a.id, { enabled: !a.enabled }), 'Could not change the automation')}>
+          <span aria-hidden className={`absolute top-0.5 size-3.5 rounded-full bg-ink transition-[left] motion-reduce:transition-none ${a.enabled ? 'left-4.5' : 'left-0.5'}`} />
+        </button>
+      </div>
+      <p className="text-xs text-muted">{agent?.nickname ?? 'An agent who left'} · {project?.name ?? 'A removed project'}</p>
+      <p className="text-xs text-ink">
+        {scheduleText(a.schedule)}
+        <span className="text-muted">{a.nextRunAt ? ` · Next run: ${nextRunText(new Date(a.nextRunAt), new Date())}` : ' · Off'}</span>
+      </p>
+      {a.problem && <p data-testid={`automation-problem-${a.id}`} className="text-xs text-danger">{a.problem}</p>}
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <button data-testid={`automation-run-${a.id}`} disabled={busy} className={btn} onClick={() => void run(() => api.runAutomation(a.id), 'Could not start the automation')}>Run now</button>
+        <button data-testid={`automation-edit-${a.id}`} disabled={busy} className={btn} onClick={() => setEditing(true)}>Edit</button>
+        {confirming ? (
+          <>
+            <span className="text-xs text-danger">Delete it for good?</span>
+            <button data-testid={`automation-delete-confirm-${a.id}`} disabled={busy} className={danger}
+              onClick={() => void run(() => api.deleteAutomation(a.id), 'Could not delete the automation').then(() => setConfirming(false))}>Delete</button>
+            <button className={btn} onClick={() => setConfirming(false)}>Keep</button>
+          </>
+        ) : (
+          <button data-testid={`automation-delete-${a.id}`} disabled={busy} className={btn} onClick={() => setConfirming(true)}>Delete</button>
+        )}
+      </div>
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    </li>
+  );
+}
+
+export function AutomationsScreen() {
+  const automations = useOffice((s) => s.snapshot!.automations);
+  const defaultBudget = useOffice((s) => s.snapshot!.settings.defaultBudgetUsd);
+  const setScreen = useOffice((s) => s.setScreen);
+  const [adding, setAdding] = useState<AutomationDraft | null>(null);
+  // Whether a project's folder is there changes outside the app, with no event: load it fresh for the form.
+  useEffect(() => officeSync.refetch(), []);
+
+  const primary = 'rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium';
+  const plain = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 hover:border-accent';
+  const empty = automations.length === 0;
+  return (
+    <div className="flex-1 overflow-y-auto p-4">
+      <div className="mx-auto max-w-xl space-y-4 text-sm">
+        <div className="flex items-center">
+          <h1 className="text-lg font-semibold">Automations</h1>
+          <button className="ml-auto text-muted hover:text-ink" onClick={() => setScreen('office')}>Close</button>
+        </div>
+        {empty && !adding && <p className="text-muted">An automation gives an agent the same task on a schedule, so the work gets done without you starting it.</p>}
+        <ul className="space-y-2">{automations.map((a) => <AutomationRow key={a.id} automation={a} />)}</ul>
+        {adding ? (
+          <AutomationForm start={adding} onDone={() => setAdding(null)} />
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {empty && <button data-testid="automation-report" className={primary} onClick={() => setAdding(dailyReportDraft(defaultBudget))}>Create a daily project report</button>}
+            <button data-testid="automation-new" className={empty ? plain : primary} onClick={() => setAdding(emptyDraft(defaultBudget))}>New automation</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

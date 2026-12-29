@@ -1,6 +1,7 @@
 import { ACTIVE_STATUSES } from '@agent-office/shared';
-import { Building2, Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
+import { Building2, CalendarClock, Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
 import { useOffice } from '../state/store';
+import { hasProblem } from './automations/view';
 import { planPill } from './planPill';
 
 /** Project selector, working count, pending approvals, the plan pill and the navigation buttons. */
@@ -16,6 +17,7 @@ export function TopBar() {
   const pill = `${base} border-line bg-surface`;
   const btn = `${pill} hover:border-accent`;
   const plan = planPill(snapshot.planUsage, snapshot.settings.claude, new Date());
+  const automationProblem = hasProblem(snapshot.automations);
   const icon = { size: 16, 'aria-hidden': true } as const;
 
   return (
@@ -65,6 +67,11 @@ export function TopBar() {
       <span className="flex-1" />
       <button data-testid="open-departments" className={btn} onClick={() => setScreen('departments')}><Building2 {...icon} />Departments</button>
       <button data-testid="open-projects" className={btn} onClick={() => setScreen('projects')}><Folder {...icon} />Projects</button>
+      <button data-testid="open-automations" className={`${btn} relative`} onClick={() => setScreen('automations')}
+        aria-label={automationProblem ? 'Automations, one needs attention' : 'Automations'}>
+        <CalendarClock {...icon} />Automations
+        {automationProblem && <span data-testid="automations-dot" aria-hidden className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-danger" />}
+      </button>
       <button data-testid="open-hiring" className={btn} onClick={() => setScreen('hiring')}><UserPlus {...icon} />Hire</button>
       <button data-testid="open-settings" className={btn} onClick={() => setScreen('settings')}><Settings {...icon} />Settings</button>
     </header>
