@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  AUTOMATION_NAME_MAX, BUDGET_MAX_USD, CLAUDE_STATES, BUDGET_MIN_USD, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, JOB_HOLDS,
+  AUTOMATION_NAME_MAX, CLAUDE_STATES, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, JOB_HOLDS,
   JOB_PHASES, JOB_STATUSES, JOB_STEPS_MAX, JOB_TEXT_MAX, PROVIDERS, SKIP_REASONS, TASK_STATUSES, isModelOf, isProviderOrder,
 } from './constants.js';
 import { Schedule } from './schedule.js';
@@ -77,7 +77,6 @@ export const Task = z.object({
   agentId: z.number(),
   instructions: z.string(),
   status: TaskStatusSchema,
-  budgetUsd: z.number(),
   costUsd: z.number(),
   sessionId: z.string().nullable(),
   error: z.string().nullable(),
@@ -153,7 +152,6 @@ export const ProviderStatus = z.object({
 export type ProviderStatus = z.infer<typeof ProviderStatus>;
 
 export const SettingsView = z.object({
-  defaultBudgetUsd: z.number(),
   concurrency: z.number(),
   claude: ClaudeView,
   providers: z.array(ProviderStatus),
@@ -172,14 +170,12 @@ export const PlanUsage = z.object({
 });
 export type PlanUsage = z.infer<typeof PlanUsage>;
 
-const money = z.number().min(BUDGET_MIN_USD).max(BUDGET_MAX_USD);
 const words = (max?: number) => (max === undefined ? z.string() : z.string().max(max)).refine((v) => v.trim().length > 0, 'Write something');
 
-/** One step of a job: which agent does what, its budget, and whether the owner checks it before the next one starts. */
+/** One step of a job: which agent does what, and whether the owner checks it before the next one starts. */
 export const JobStep = z.object({
   agentId: z.number().int(),
   instructions: words(),
-  budgetUsd: money,
   checkAfter: z.boolean().default(false),
 });
 export type JobStep = z.infer<typeof JobStep>;
@@ -199,7 +195,7 @@ export const JobStepView = JobStep.extend({
 export type JobStepView = z.infer<typeof JobStepView>;
 
 /** One step of an automation. Every step works in the automation's one project (CEO spec §8). */
-export const AutomationStep = z.object({ agentId: z.number(), projectId: z.number(), instructions: z.string(), budgetUsd: z.number(), checkAfter: z.boolean() });
+export const AutomationStep = z.object({ agentId: z.number(), projectId: z.number(), instructions: z.string(), checkAfter: z.boolean() });
 export type AutomationStep = z.infer<typeof AutomationStep>;
 
 /** One start of an automation. A skipped run has a `skipReason` and no task; otherwise `status` is its task's. */
@@ -348,7 +344,6 @@ export const CreateTaskBody = z.object({
   agentId: z.number().int(),
   projectId: z.number().int(),
   instructions: z.string().min(1),
-  budgetUsd: money.optional(),
 });
 export type CreateTaskBody = z.infer<typeof CreateTaskBody>;
 
@@ -396,7 +391,8 @@ export type ContinueJobBody = z.infer<typeof ContinueJobBody>;
 export const ReplyBody = z.object({ text: z.string().min(1) });
 export type ReplyBody = z.infer<typeof ReplyBody>;
 
-export const ResumeBody = z.object({ extraBudgetUsd: money.optional() });
+/** Nothing to send: a run that continues gets a fresh step limit (no-budgets spec §3). */
+export const ResumeBody = z.object({});
 export type ResumeBody = z.infer<typeof ResumeBody>;
 
 export const ApprovalDecisionBody = z.object({
@@ -408,7 +404,6 @@ export type ApprovalDecisionBody = z.infer<typeof ApprovalDecisionBody>;
 // Strict: any unknown field, an old `apiKey` included, is a 400 (P18).
 export const SettingsPutBody = z
   .object({
-    defaultBudgetUsd: money.optional(),
     concurrency: z.number().int().min(CONCURRENCY_MIN).max(CONCURRENCY_MAX).optional(),
     providerOrder: z.array(ProviderSchema).refine(isProviderOrder, 'Name every provider exactly once').optional(),
   })
