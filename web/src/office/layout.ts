@@ -1,5 +1,5 @@
-import { LOBBY_DIVISION, type Department, type HiredAgent } from '@agent-office/shared';
-import { coveredTiles, LOBBY_PLAN, type FloorPlan, type SpotKind, type StationPlan } from './floorPlan';
+import { CEO_COLOR, CEO_DIVISION, isCeo, LOBBY_DIVISION, type Department, type HiredAgent } from '@agent-office/shared';
+import { coveredTiles, EXECUTIVE_PLAN, EXECUTIVE_SEAT, LOBBY_PLAN, type FloorPlan, type SpotKind, type StationPlan } from './floorPlan';
 import type { Facing } from './iso';
 import { planFor } from './plans';
 import { FLOOR_D, FLOOR_W, type Pt, type TileKind, type TileRect } from './tiles';
@@ -31,9 +31,9 @@ export function walkable(map: Grid, p: Pt): boolean {
   return k === 'floor' || k === 'door' || k === 'chair';
 }
 
-export type FloorKind = 'lobby' | 'department';
+export type FloorKind = 'lobby' | 'department' | 'executive';
 export interface FloorMap extends Grid {
-  /** 'lobby' | division | `${division}:${n}` for overflow floors. */
+  /** 'lobby' | 'ceo' | division | `${division}:${n}` for overflow floors. */
   id: string;
   kind: FloorKind;
   /** Null for the lobby. */
@@ -62,6 +62,8 @@ export interface FloorMap extends Grid {
 
 export const LOBBY_COLOUR = '#9ca3af';
 export const DESKS_PER_FLOOR = 12;
+/** The CEO's floor, always the top one. */
+export const CEO_FLOOR_ID = 'ceo';
 
 interface FloorBase { id: string; kind: FloorKind; division: string | null; template?: string; number: number; label: string; color: string }
 
@@ -137,6 +139,18 @@ function lobbyFloor(lobbyAgents: HiredAgent[]): FloorMap {
   return f;
 }
 
+/** The CEO's office (CEO spec §9.2): the CEO at the executive desk, nowhere to wander. */
+function executiveFloor(ceo: HiredAgent, number: number): FloorMap {
+  const f = floorShell({ id: CEO_FLOOR_ID, kind: 'executive', division: CEO_DIVISION, number, label: 'CEO', color: CEO_COLOR });
+  placePlan(f, EXECUTIVE_PLAN);
+  setTile(f, EXECUTIVE_SEAT.chair, 'chair');
+  f.desks = [{
+    agentId: ceo.id, deskIndex: 0, desk: pieceRect(EXECUTIVE_PLAN, 'hiring-desk'),
+    chair: EXECUTIVE_SEAT.chair, seat: EXECUTIVE_SEAT.seat, facing: EXECUTIVE_SEAT.facing,
+  }];
+  return f;
+}
+
 function departmentFloor(base: FloorBase, agentIds: number[]): FloorMap {
   const f = floorShell(base);
   const plan = planFor(base.template ?? base.division);
@@ -191,7 +205,8 @@ export function besideTiles(f: Grid, s: { chair: Pt; facing: Facing }): Pt[] {
 
 /**
  * The building: the lobby first, then one floor per 12 present agents of each department with any, in `order`
- * (an overflow floor sits directly above its department's previous one). `number` is the index in the list.
+ * (an overflow floor sits directly above its department's previous one), and the CEO's floor on top while there is a
+ * CEO (always, in the app). `number` is the index in the list.
  */
 export function layoutBuilding(departments: Department[], agents: HiredAgent[]): FloorMap[] {
   const presentAgents = agents.filter((a) => a.firedAt === null);
@@ -199,7 +214,7 @@ export function layoutBuilding(departments: Department[], agents: HiredAgent[]):
   const lobbyAgents = presentAgents.filter((a) => a.division === LOBBY_DIVISION);
   const floors: FloorMap[] = [lobbyFloor(lobbyAgents)];
   [...departments].sort((a, b) => a.order - b.order).forEach((d) => {
-    if (d.division === LOBBY_DIVISION) return;
+    if (d.division === LOBBY_DIVISION || d.division === CEO_DIVISION) return;
     const ids = d.agentIds.filter((id) => present.has(id));
     const count = d.template !== undefined ? Math.max(1, Math.ceil(ids.length / DESKS_PER_FLOOR)) : Math.ceil(ids.length / DESKS_PER_FLOOR);
     for (let n = 1; n <= count; n++) {
@@ -210,6 +225,8 @@ export function layoutBuilding(departments: Department[], agents: HiredAgent[]):
       }, ids.slice((n - 1) * DESKS_PER_FLOOR, n * DESKS_PER_FLOOR)));
     }
   });
+  const ceo = presentAgents.find(isCeo);
+  if (ceo) floors.push(executiveFloor(ceo, floors.length));
   return floors;
 }
 

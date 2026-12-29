@@ -1,6 +1,6 @@
 import type {
   Approval, ApprovalDecisionBody, Automation, AutomationRun, ClaudeStatus, CreateAutomationBody, CreateDepartmentBody, CreateProjectBody, CreateTaskBody, Department, EditAgentBody, EditAutomationBody, EditDepartmentBody, EditProjectBody, HireBody, HiredAgent,
-  Project, Provider, ProviderStatus, RosterAgent, RosterCard, RosterStatus, SettingsPutBody, SettingsView, StateSnapshot, Task, TaskEvent,
+  CreateJobBody, Job, JobStep, Project, Provider, ProviderStatus, RosterAgent, RosterCard, RosterStatus, SettingsPutBody, SettingsView, StateSnapshot, Task, TaskEvent,
 } from '@agent-office/shared';
 
 export class ApiError extends Error {
@@ -76,6 +76,16 @@ export const api = {
   runAutomation: (id: number) => post<AutomationRun>(`/api/automations/${id}/run`),
   /** Newest first; older ones with `beforeId`. */
   automationRuns: (id: number, beforeId?: number) => get<AutomationRun[]>(`/api/automations/${id}/runs${qs({ beforeId })}`),
+  /** The CEO's jobs, newest first; older ones with `beforeId`. */
+  jobs: (beforeId?: number) => get<Job[]>(`/api/jobs${qs({ beforeId })}`),
+  job: (id: number) => get<Job>(`/api/jobs/${id}`),
+  createJob: (b: CreateJobBody) => post<Job>('/api/jobs', b),
+  replyToCeo: (id: number, text: string) => post<Job>(`/api/jobs/${id}/reply`, { text }),
+  approveJob: (id: number, steps: JobStep[]) => post<Job>(`/api/jobs/${id}/approve`, { steps }),
+  /** Starts the next step; `steps` replaces the ones not yet started. */
+  continueJob: (id: number, steps?: JobStep[]) => post<Job>(`/api/jobs/${id}/continue`, steps === undefined ? {} : { steps }),
+  editJobSteps: (id: number, steps: JobStep[]) => request<Job>('PATCH', `/api/jobs/${id}`, { steps }),
+  endJob: (id: number) => post<Job>(`/api/jobs/${id}/end`),
   settings: () => get<SettingsView>('/api/settings'),
   putSettings: (b: SettingsPutBody) => request<SettingsView>('PUT', '/api/settings', b),
 };

@@ -1,5 +1,5 @@
 import {
-  AUTOMATION_NAME_MAX, BUDGET_MAX_USD, BUDGET_MIN_USD, nextRun, Schedule, type Automation,
+  AUTOMATION_NAME_MAX, BUDGET_MAX_USD, BUDGET_MIN_USD, isCeo, nextRun, Schedule, type Automation,
 } from '@agent-office/shared';
 import { useState, type FormEvent } from 'react';
 import { api } from '../../api';
@@ -25,7 +25,8 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<AutomationDraft>): void => setDraft((d) => ({ ...d, ...patch }));
 
-  const agents = team.filter((a) => a.firedAt === null);
+  // The CEO only takes jobs.
+  const agents = team.filter((a) => a.firedAt === null && !isCeo(a));
   // The project it already works in stays on offer while its folder is missing, so other details can still be changed.
   const keep = automation?.steps[0]?.projectId;
   const projects = allProjects.filter((p) => p.folderExists || p.id === keep);

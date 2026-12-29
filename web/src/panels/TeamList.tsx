@@ -1,3 +1,4 @@
+import { CEO_FLOOR_ID } from '../office/layout';
 import { useOffice } from '../state/store';
 import { agentStatus, currentAction, statusText } from './status';
 import { floorLabel, teamOnFloor } from './teamOnFloor';
@@ -22,7 +23,7 @@ export function TeamList() {
 
   return (
     <aside data-testid="team-list" className="w-56 shrink-0 space-y-2 overflow-y-auto p-2">
-      <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">{label ? `${label} team` : 'Team'}</h2>
+      <h2 className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">{label === null ? 'Team' : place.kind === 'floor' && place.floorId === CEO_FLOOR_ID ? label : `${label} team`}</h2>
       {team.length === 0 && <p className="px-1 text-sm text-muted">No one hired yet.</p>}
       {team.map((a) => {
         const status = agentStatus(a.id, snapshot.tasks);

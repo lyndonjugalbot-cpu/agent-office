@@ -1,6 +1,6 @@
 import type { Department, HiredAgent } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
-import { area, DEPARTMENT_PLAN, type FloorPlan } from '../src/office/floorPlan';
+import { area, DEPARTMENT_PLAN, EXECUTIVE_PLAN, type FloorPlan } from '../src/office/floorPlan';
 import { layoutBuilding } from '../src/office/layout';
 import { checkPlan, planFor, PLANS } from '../src/office/plans';
 
@@ -393,4 +393,19 @@ describe('the Support floor (floors/support.md)', () => {
   });
   it('is sound', () => expect(checkPlan(plan)).toEqual([]));
   it('is the plan the support floor takes', () => expect(planFor('support')).toBe(plan));
+});
+
+describe('the executive suite', () => {
+  it('is sound apart from having one desk instead of twelve stations', () => {
+    expect(checkPlan(EXECUTIVE_PLAN).filter((p) => !p.startsWith('stations are numbered'))).toEqual([]);
+  });
+  it('has the pieces of an executive suite and no wander spots', () => {
+    const kinds = EXECUTIVE_PLAN.pieces.map((p) => p.kind);
+    expect(kinds.filter((k) => k === 'hiring-desk')).toHaveLength(1);
+    for (const k of ['credenza', 'bookshelf', 'team-table', 'sofa', 'armchair', 'coffee-table', 'plant'] as const) expect(kinds).toContain(k);
+    expect(EXECUTIVE_PLAN.lights.some((l) => l.kind === 'chandelier')).toBe(true);
+    expect(EXECUTIVE_PLAN.lights.some((l) => l.kind === 'floor-lamp')).toBe(true);
+    expect(EXECUTIVE_PLAN.spots).toEqual([]);
+    expect(EXECUTIVE_PLAN.stations).toEqual([]);
+  });
 });

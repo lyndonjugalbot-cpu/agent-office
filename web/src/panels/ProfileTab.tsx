@@ -1,4 +1,4 @@
-import type { HiredAgent, Provider } from '@agent-office/shared';
+import { isCeo, type HiredAgent, type Provider } from '@agent-office/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useOffice } from '../state/store';
@@ -112,7 +112,7 @@ export function ProfileTab({ agent }: { agent: HiredAgent }) {
         {saved && <p data-testid="profile-saved" className="text-money">Saved</p>}
         <div className="flex gap-2">
           <button data-testid="profile-save" type="submit" className="rounded-full border border-accent bg-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2 font-medium">Save</button>
-          <button data-testid="profile-fire" type="button" className="rounded-full border border-danger bg-surface text-danger outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2" onClick={() => void fire()}>Fire</button>
+          {!isCeo(agent) && <button data-testid="profile-fire" type="button" className="rounded-full border border-danger bg-surface text-danger outline-none focus-visible:ring-2 focus-visible:ring-accent px-4 py-2" onClick={() => void fire()}>Fire</button>}
         </div>
       </form>
     </div>

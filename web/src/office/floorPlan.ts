@@ -283,3 +283,76 @@ export const LOBBY_PLAN: FloorPlan = {
   stations: [],
   spots: [],
 };
+
+/** The CEO's chair at the executive desk: the one seat on the top floor (CEO spec §9.2). */
+export const EXECUTIVE_SEAT = { chair: { x: 7, y: 2 }, seat: { x: 7.45, y: 2.7 }, facing: 'down' } as const satisfies { chair: Pt; seat: { x: number; y: number }; facing: Facing };
+
+/** Leather and dark wood the suite keeps on every theme. */
+const COGNAC = '#7a3e22';
+const EBONY = '#1f1a17';
+
+/**
+ * The CEO's office (CEO spec §9.2): an executive desk facing the room with a credenza and bookshelves behind it, a
+ * corner office walled in glass, a meeting table under a chandelier, and a lounge. One seat and no wander spots: the CEO
+ * stays at its desk.
+ */
+export const EXECUTIVE_PLAN: FloorPlan = {
+  zones: [
+    { role: 'floorWork', area: area(1, 1, 12, 13) },
+    { role: 'floorBreak', area: area(13, 1, 8, 13) },
+  ],
+  rugs: [
+    { shape: 'rect', area: area(4.4, 2.1, 6.2, 4.6) },
+    { shape: 'rect', area: area(1.7, 7.8, 5.0, 4.4) },
+    { shape: 'round', area: area(14.0, 8.4, 5.4, 5.4) },
+  ],
+  pieces: [
+    // The executive desk, its chair and the wall behind it.
+    piece('hiring-desk', area(5.9, 3.3, 3.2, 1.3)),
+    inColour(piece('office-chair', area(7.15, 2.4, 0.6, 0.6), 'up', 'chair'), EBONY),
+    piece('credenza', area(5.2, 1.05, 3.6, 0.55)),
+    piece('bookshelf', area(2.0, 1.05, 2.4, 0.5)),
+    piece('bookshelf', area(9.6, 1.05, 2.4, 0.5)),
+    // Two guest chairs across the desk.
+    inColour(piece('armchair', area(6.0, 5.5, 0.9, 0.9), 'up', 'chair'), COGNAC),
+    inColour(piece('armchair', area(8.0, 5.5, 0.9, 0.9), 'up', 'chair'), COGNAC),
+    piece('globe', area(3.0, 3.7, 0.6, 0.6)),
+    // The corner office's glass, open below it to the rest of the floor.
+    piece('glass-wall', area(12.85, 1.0, 0.14, 4.4), 'right'),
+    // The meeting table.
+    piece('team-table', area(2.4, 9.3, 3.2, 1.3)),
+    inColour(piece('office-chair', area(2.7, 8.4, 0.6, 0.6), 'up', 'chair'), EBONY),
+    inColour(piece('office-chair', area(3.7, 8.4, 0.6, 0.6), 'up', 'chair'), EBONY),
+    inColour(piece('office-chair', area(4.7, 8.4, 0.6, 0.6), 'up', 'chair'), EBONY),
+    inColour(piece('office-chair', area(2.7, 10.9, 0.6, 0.6), 'down', 'chair'), EBONY),
+    inColour(piece('office-chair', area(3.7, 10.9, 0.6, 0.6), 'down', 'chair'), EBONY),
+    inColour(piece('office-chair', area(4.7, 10.9, 0.6, 0.6), 'down', 'chair'), EBONY),
+    // The lounge.
+    inColour(piece('sofa', area(15.2, 11.9, 3.0, 1.0), 'up', 'chair'), COGNAC),
+    inColour(piece('armchair', area(13.9, 9.7, 1.0, 1.1), 'right', 'chair'), COGNAC),
+    inColour(piece('armchair', area(18.5, 9.7, 1.0, 1.1), 'left', 'chair'), COGNAC),
+    piece('coffee-table', area(15.7, 9.9, 2.0, 0.9)),
+    // By the lift.
+    piece('side-cabinet', area(15.6, 1.05, 0.4, 0.5)),
+    piece('credenza', area(18.4, 1.05, 2.3, 0.55)),
+    plant(1.5, 1.5), plant(12.2, 6.2), plant(13.6, 1.5), plant(20.5, 6.5), plant(1.5, 13.4), plant(12.6, 13.4), plant(20.5, 13.4),
+  ],
+  wall: [
+    wall('art', 'north', 5.8, 8.2, 1.3, 2.2),
+    wall('window', 'north', 13.3, 15.4, 0.6, 2.1),
+    wall('art', 'north', 18.8, 20.3, 1.3, 2.0),
+    wall('art', 'west', 2.0, 3.2, 1.2, 2.0),
+    wall('clock', 'west', 4.6, 5.1, 1.6, 2.1),
+    wall('screen', 'west', 8.4, 11.6, 1.0, 2.2),
+  ],
+  lights: [
+    { kind: 'pendant', x: 7.5, y: 4.0 },
+    { kind: 'chandelier', x: 4.0, y: 9.95 },
+    { kind: 'chandelier', x: 16.7, y: 10.6 },
+    { kind: 'floor-lamp', x: 10.6, y: 2.6 },
+    { kind: 'floor-lamp', x: 14.4, y: 12.6 },
+    { kind: 'floor-lamp', x: 19.6, y: 12.6 },
+  ],
+  stations: [],
+  spots: [],
+};
