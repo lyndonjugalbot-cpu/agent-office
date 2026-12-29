@@ -126,6 +126,7 @@ function PipelineRun({ run }: { run: AutomationRun }) {
   const team = useOffice((s) => s.snapshot!.team);
   const limitedUntil = useOffice((s) => s.snapshot!.planUsage.limitedUntil);
   const [taskId, setTaskId] = useState<number | null>(null);
+  const [ending, setEnding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const steps = job?.steps ?? run.steps;
@@ -174,9 +175,16 @@ function PipelineRun({ run }: { run: AutomationRun }) {
           {job.status === 'held' && (
             <button data-testid="run-continue" disabled={busy || lastBlocked} className={small} onClick={() => void act(() => api.continueJob(job.id), 'Could not continue')}>Continue</button>
           )}
-          {job.status !== 'done' && job.status !== 'ended' && (
-            <button data-testid="run-end" disabled={busy} className={small} onClick={() => void act(() => api.endJob(job.id), 'Could not end the run')}>End</button>
-          )}
+          {job.status !== 'done' && job.status !== 'ended' && (ending ? (
+            <>
+              <span className="self-center text-xs text-danger">End this run? Its current step stops, and the rest won't run.</span>
+              <button data-testid="run-end-confirm" disabled={busy} className={small}
+                onClick={() => void act(() => api.endJob(job.id), 'Could not end the run').then(() => setEnding(false))}>End it</button>
+              <button className={small} onClick={() => setEnding(false)}>Keep it going</button>
+            </>
+          ) : (
+            <button data-testid="run-end" disabled={busy} className={small} onClick={() => setEnding(true)}>End</button>
+          ))}
         </div>
       )}
     </div>
