@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CreateAutomationBody } from '@agent-office/shared';
-import { DONE, Harness, HOLD } from './harness.js';
+import { DONE, FAIL, Harness, HOLD } from './harness.js';
 
 /** CEO spec §8: an automation with several steps runs each time as an approved job with no CEO. */
 let h: Harness;
@@ -146,5 +146,76 @@ describe('a scheduled pipeline', () => {
     await h.restart();
     h.automations.startTask(h.store.automationRuns.get(run.id)!);
     expect(h.store.jobs.list({ automationRunId: run.id })).toHaveLength(1);
+  });
+});
+
+describe('review fixes', () => {
+  const lastAnnounced = () => {
+    const e = h.events.filter((x) => x.type === 'automation.updated').at(-1);
+    return e?.type === 'automation.updated' ? e.automations[0] : undefined;
+  };
+
+  it('tells clients when a run starts waiting for the owner, and when it ends', async () => {
+    h.script(DONE, DONE);
+    const a = h.automations.create(twoSteps({ check: true }));
+    const run = h.automations.runNow(a.id);
+    const job = jobOf(run.id)!;
+    await h.until(() => h.store.jobs.get(job.id)!.hold === 'check');
+    await settle();
+    expect(lastAnnounced()).toMatchObject({ problem: 'The last run is waiting for you.', lastRun: { jobStatus: 'held' } });
+    h.jobs.end(job.id);
+    await settle();
+    expect(lastAnnounced()).toMatchObject({ problem: null, lastRun: { jobStatus: 'ended' } });
+  });
+
+  it("shows a run's job status, and none for a one-step run", async () => {
+    h.script(DONE);
+    const one = h.automations.create(h.body());
+    h.automations.runNow(one.id);
+    await h.ended(h.task(one.id).id);
+    expect(h.automations.runs(one.id)[0]!.jobStatus).toBeNull();
+  });
+
+  it("a newer run ends a stopped run's job, so nothing stays open", async () => {
+    h.script(DONE, FAIL, DONE, DONE);
+    const a = h.automations.create(twoSteps());
+    const first = jobOf(h.automations.runNow(a.id).id)!;
+    await h.until(() => h.jobs.view(first.id).status === 'stopped');
+    const second = jobOf(h.automations.runNow(a.id).id)!;
+    expect(h.store.jobs.get(first.id)!.phase).toBe('ended');
+    await h.until(() => h.store.jobs.get(second.id)!.phase === 'done');
+  });
+
+  it("deleting the automation ends a stopped run's job", async () => {
+    h.script(DONE, FAIL);
+    const a = h.automations.create(twoSteps());
+    const job = jobOf(h.automations.runNow(a.id).id)!;
+    await h.until(() => h.jobs.view(job.id).status === 'stopped');
+    h.automations.remove(a.id);
+    expect(h.store.jobs.get(job.id)!.phase).toBe('ended');
+  });
+
+  it('counts an interrupted step as still running, as with a one-step run', async () => {
+    h.script(DONE, HOLD);
+    const a = h.automations.create(twoSteps());
+    const run = h.automations.runNow(a.id);
+    const job = jobOf(run.id)!;
+    await h.until(() => h.store.tasks.list({ jobId: job.id })[1]?.status === 'working');
+    await h.restart();
+    expect(h.store.tasks.list({ jobId: job.id })[1]!.status).toBe('interrupted');
+    expect(() => h.automations.runNow(a.id)).toThrow('This automation is still running');
+  });
+
+  it('never starts a run twice when its job waits for its turn and the automation changes to one step', async () => {
+    h.script(HOLD);
+    const other = h.automations.create({ ...twoSteps(), name: 'Other' });
+    h.automations.runNow(other.id);
+    await settle();
+    const a = h.automations.create(twoSteps());
+    const run = h.automations.runNow(a.id);
+    expect(h.jobs.view(jobOf(run.id)!.id).status).toBe('queued');
+    h.automations.edit(a.id, { steps: [twoSteps().steps[0]!] });
+    h.automations.startTask(h.store.automationRuns.get(run.id)!);
+    expect(h.store.tasks.list({ automationRunId: run.id })).toEqual([]);
   });
 });

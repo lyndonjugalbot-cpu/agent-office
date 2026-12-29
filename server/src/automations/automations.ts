@@ -40,6 +40,7 @@ export interface Pipelines {
   startPipeline(run: AutomationRunRow, steps: AutomationStep[]): void;
   pipelineGoing(automationId: number): boolean;
   endUnstarted(runId: number): boolean;
+  endStale(automationId: number, exceptRunId?: number): void;
   ofRun(runId: number): Job | null;
 }
 
@@ -49,6 +50,8 @@ export class Automations {
   private readonly unsubscribe: () => void;
   /** Each run task's status as last announced: a task also changes while it works, which clients don't need here. */
   private readonly announced = new Map<number, TaskStatus>();
+  /** Each pipeline job's status and hold as last announced. */
+  private readonly announcedJobs = new Map<number, string>();
 
   constructor(
     private readonly d: {
@@ -119,6 +122,8 @@ export class Automations {
     const going = store.tasks.list({ statuses: LIVE, automated: true }).some((t) => this.runOf(t.id)?.automationId === id)
       || !!this.d.pipelines?.().pipelineGoing(id);
     if (going) throw new ConflictError('Stop the current run before deleting this automation.');
+    // A stopped or held run's job would stay open with nothing left to show it.
+    this.d.pipelines?.().endStale(id);
     const at = this.now().toISOString();
     store.automations.update(id, { enabled: false, nextRunAt: null, deletedAt: at, updatedAt: at });
     this.announce();
@@ -249,6 +254,11 @@ export class Automations {
 
   /** A one-step run is a task; a multi-step run is a job that starts its steps (CEO spec §8). */
   private createTask(run: AutomationRunRow): void {
+    const { store } = this.d;
+    // Started already: its job may wait for its turn with no task yet, and the steps may have changed since.
+    if (store.jobs.list({ automationRunId: run.id }).length > 0 || store.tasks.list({ automationRunId: run.id }).length > 0) return;
+    // A newer run replaces an older one that stopped or was held: its job ends, so it doesn't stay open.
+    this.d.pipelines?.().endStale(run.automationId, run.id);
     const steps = this.steps(run.automationId);
     if (steps.length > 1) {
       const pipelines = this.d.pipelines?.();
@@ -300,6 +310,12 @@ export class Automations {
       if (orphaned.length > 0) this.announce();
     } else if (e.type === 'task.updated' && e.task.automationRunId != null && this.announced.get(e.task.id) !== e.task.status) {
       this.announced.set(e.task.id, e.task.status);
+      this.announce();
+    } else if (e.type === 'job.updated' && e.job.automationRunId != null) {
+      // A pipeline's hold or end changes no task, but changes the run and the automation's problem.
+      const seen = `${e.job.status}:${e.job.hold}`;
+      if (this.announcedJobs.get(e.job.id) === seen) return;
+      this.announcedJobs.set(e.job.id, seen);
       this.announce();
     }
   }
@@ -389,6 +405,7 @@ export class Automations {
       declined: tasks.reduce((n, t) => n + store.approvals.list({ status: 'denied', taskId: t.id }).length, 0),
       result: said ? said.slice(0, RESULT_MAX_CHARS) : null,
       jobId: job?.id ?? null,
+      jobStatus: job?.status ?? null,
       steps: job?.steps ?? [],
     };
   }

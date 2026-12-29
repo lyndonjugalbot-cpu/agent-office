@@ -11,7 +11,7 @@ const automation = (over: Partial<Automation> = {}): Automation => ({
 });
 const run = (over: Partial<AutomationRun> = {}): AutomationRun => ({
   id: 1, automationId: 1, trigger: 'schedule', dueAt: '2026-12-29T09:00:00.000Z', createdAt: '2026-12-29T09:00:00.000Z',
-  skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', jobId: null, steps: [], ...over,
+  skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', jobId: null, jobStatus: null, steps: [], ...over,
 });
 const full: AutomationDraft = { ...emptyDraft(5), name: 'Tidy up', agentId: 2, projectId: 3, instructions: 'Tidy the notes' };
 
@@ -124,6 +124,17 @@ it('hasProblem is true when any automation needs attention', () => {
 });
 
 describe('runLine', () => {
+  it("a multi-step run shows its job's status, not its newest step's", () => {
+    const step = (taskId: number | null) => ({ agentId: 2, instructions: 'x', budgetUsd: 1, checkAfter: false, taskId, status: null, result: null, costUsd: 0 });
+    const two = [step(7), step(null)];
+    expect(runLine(run({ jobId: 4, jobStatus: 'held', steps: two })).status).toBe('Waiting for you');
+    expect(runLine(run({ jobId: 4, jobStatus: 'running', status: 'working', steps: [step(7), step(8)] })).status).toBe('Step 2 of 2');
+    expect(runLine(run({ jobId: 4, jobStatus: 'queued', taskId: null, status: null, steps: [step(null), step(null)] })).status).toBe('Waiting for its turn');
+    expect(runLine(run({ jobId: 4, jobStatus: 'stopped', status: 'failed', steps: two })).status).toBe('Stopped at step 1');
+    expect(runLine(run({ jobId: 4, jobStatus: 'ended', taskId: null, status: null, steps: [step(null), step(null)] })).status).toBe('Ended');
+    expect(runLine(run({ jobId: 4, jobStatus: 'done', steps: [step(7), step(8)] })).status).toBe('Done');
+  });
+
   it('shows the status and what the agent said', () =>
     expect(runLine(run())).toEqual({ status: 'Done', late: false, notes: [], result: 'All good.' }));
   it('says so when a finished run left no message', () =>

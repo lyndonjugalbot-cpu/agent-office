@@ -220,8 +220,9 @@ export const AutomationRun = z.object({
   declined: z.number(),
   /** The agent's last message, shortened. */
   result: z.string().nullable(),
-  /** A multi-step run's job, and its steps; null and empty for a one-step run. */
+  /** A multi-step run's job, its status and its steps; null, null and empty for a one-step run. */
   jobId: z.number().nullable(),
+  jobStatus: z.enum(JOB_STATUSES).nullable(),
   steps: z.array(JobStepView),
 });
 export type AutomationRun = z.infer<typeof AutomationRun>;

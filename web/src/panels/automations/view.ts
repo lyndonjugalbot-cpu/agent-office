@@ -1,6 +1,6 @@
 import {
   AUTOMATION_NAME_MAX, REPLYABLE_STATUSES, runsPerDay, Schedule,
-  type Automation, type AutomationRun, type CreateAutomationBody, type EditAutomationBody, type SkipReason,
+  type Automation, type AutomationRun, type CreateAutomationBody, type EditAutomationBody, type JobStatus, type SkipReason,
 } from '@agent-office/shared';
 import { parseBudget, usageText } from '../budget';
 import { planDraft, type StepDraft } from '../ceo/view';
@@ -123,11 +123,22 @@ const SKIPPED: Record<SkipReason, (count: number) => string> = {
 };
 
 /** What a run's row says. `result` is empty while the run is going and when it never started. */
+/** A multi-step run's job (CEO spec §8): `at` is the step it reached, counting from 1. */
+const JOB_RUN: Partial<Record<JobStatus, (at: number, total: number) => string>> = {
+  queued: () => 'Waiting for its turn',
+  running: (at, total) => `Step ${at} of ${total}`,
+  held: () => 'Waiting for you',
+  stopped: (at) => `Stopped at step ${at}`,
+  done: () => 'Done',
+  ended: () => 'Ended',
+};
+
 export function runLine(r: AutomationRun): { status: string; late: boolean; notes: string[]; result: string } {
   if (r.skipReason) return { status: SKIPPED[r.skipReason](r.skipCount), late: false, notes: [], result: '' };
   const ended = r.status !== null && REPLYABLE_STATUSES.includes(r.status);
+  const jobText = r.jobStatus ? JOB_RUN[r.jobStatus]?.(Math.max(1, r.steps.filter((s) => s.taskId !== null).length), r.steps.length) : undefined;
   return {
-    status: r.status === null ? 'Starting' : statusLabel(r.status),
+    status: jobText ?? (r.status === null ? 'Starting' : statusLabel(r.status)),
     late: Date.parse(r.createdAt) - Date.parse(r.dueAt) > LATE_MS,
     notes: [
       ...(r.declined > 0 ? [`${r.declined} risky ${r.declined === 1 ? 'step' : 'steps'} declined`] : []),

@@ -192,8 +192,24 @@ export class Jobs {
       if (j.automationRunId === null || store.automationRuns.get(j.automationRunId)?.automationId !== automationId) return false;
       const cur = this.current(j.id);
       if (j.hold !== null) return j.hold === 'check';
-      return cur === null || !RESUMABLE_STATUSES.includes(cur.task.status);
+      // An interrupted step keeps its place, as a one-step run's interrupted task does.
+      return cur === null || !RELEASES.includes(cur.task.status);
     });
+  }
+
+  /**
+   * Ends the open jobs of the automation's runs (but `exceptRunId`'s) that aren't going: stopped, or held other than for
+   * a check. A newer run, or deleting the automation, replaces them.
+   */
+  endStale(automationId: number, exceptRunId?: number): void {
+    const { store } = this.d;
+    for (const j of store.jobs.list({ phases: ['approved'] })) {
+      if (j.automationRunId === null || j.automationRunId === exceptRunId) continue;
+      if (store.automationRuns.get(j.automationRunId)?.automationId !== automationId) continue;
+      const cur = this.current(j.id);
+      const stale = j.hold !== null ? j.hold !== 'check' : cur !== null && RELEASES.includes(cur.task.status);
+      if (stale) this.end(j.id);
+    }
   }
 
   /** The run's job, if it has one. */
