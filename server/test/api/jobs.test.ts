@@ -28,7 +28,7 @@ const until = async (ok: () => Promise<boolean>): Promise<void> => {
 const job = async (id: number): Promise<Job> => (await call('GET', `/api/jobs/${id}`)).json();
 const statusIs = (id: number, status: Job['status']) => until(async () => (await job(id)).status === status);
 const give = async (text: string): Promise<Job> => (await call('POST', '/api/jobs', { projectId, text })).json();
-const step = (instructions: string, checkAfter = false) => ({ agentId: ada, instructions, budgetUsd: 1, checkAfter });
+const step = (instructions: string, checkAfter = false) => ({ agentId: ada, instructions, checkAfter });
 
 beforeEach(async () => {
   base = mkdtempSync(join(tmpdir(), 'api-jobs-'));
@@ -72,6 +72,17 @@ describe('job routes', () => {
     expect(approved.statusCode).toBe(200);
     await statusIs(id, 'done');
     expect((await job(id)).steps.map((s) => s.result)).toEqual(['Did it.', 'Did it.']);
+  });
+
+  it('takes steps that still carry a budget, and drops it (no-budgets spec §6)', async () => {
+    const { id } = await give('Build a page');
+    await statusIs(id, 'proposed');
+    for (const s of (await job(id)).plan!.steps) expect(s).not.toHaveProperty('budgetUsd');
+    const approved = await call('POST', `/api/jobs/${id}/approve`, { steps: [{ ...step('QUICK one'), budgetUsd: 1000 }, step('QUICK two')] });
+    expect(approved.statusCode).toBe(200);
+    for (const s of (approved.json() as Job).steps) expect(s).not.toHaveProperty('budgetUsd');
+    await statusIs(id, 'done');
+    for (const s of (await job(id)).steps) expect(s).not.toHaveProperty('budgetUsd');
   });
 
   it('answers a question, continues past a check, changes the next steps and ends', async () => {

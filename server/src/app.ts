@@ -207,7 +207,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
       return jobs;
     },
   });
-  jobs = new Jobs({ store, scheduler, team, projects, events, roster, defaultBudgetUsd: () => settings.defaultBudgetUsd() });
+  jobs = new Jobs({ store, scheduler, team, projects, events, roster });
 
   return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, jobs, schedulesRun: o.schedulesRun ?? false, settings, plan, claude, providerStatuses, providerAuth, signInHold };
 }
