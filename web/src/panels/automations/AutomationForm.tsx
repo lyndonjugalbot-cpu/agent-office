@@ -1,5 +1,5 @@
 import {
-  AUTOMATION_NAME_MAX, isCeo, JOB_STEPS_MAX, nextRun, Start, type Automation,
+  AUTOMATION_NAME_MAX, FilesStart, isCeo, JOB_STEPS_MAX, nextRun, Schedule, WATCHED_FOLDER_MAX, type Automation, type Start,
 } from '@agent-office/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../api';
@@ -10,7 +10,7 @@ import { draftBody, draftOf, editBody, whenText, planNote, withKind, type Automa
 
 const field = 'mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1';
 const link = 'text-ink underline hover:text-muted';
-const KINDS: Array<[Start['kind'], string]> = [['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['hours', 'Every few hours']];
+const KINDS: Array<[Start['kind'], string]> = [['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['hours', 'Every few hours'], ['files', 'When files arrive']];
 const EVERY = [1, 2, 3, 4, 6, 8, 12] as const;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -18,6 +18,7 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 export function AutomationForm({ automation, start, onDone }: { automation?: Automation; start: AutomationDraft; onDone: () => void }) {
   const team = useOffice((s) => s.snapshot!.team);
   const allProjects = useOffice((s) => s.snapshot!.projects);
+  const offlineCommands = useOffice((s) => s.snapshot!.offlineCommands);
   const setScreen = useOffice((s) => s.setScreen);
   const [draft, setDraft] = useState<AutomationDraft>(automation ? draftOf(automation) : start);
   // What the form opened with: leaving with anything else asks first (CEO spec §9.4).
@@ -56,7 +57,8 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
   const starts = draft.start;
   const note = planNote(starts);
   const now = useNow();
-  const next = Start.safeParse(starts).success ? whenText(nextRun(starts, now), now) : null;
+  const schedule = Schedule.safeParse(starts);
+  const next = schedule.success ? whenText(nextRun(schedule.data, now), now) : null;
 
   const save = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
@@ -102,7 +104,7 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
         <textarea data-testid="automation-instructions" required rows={6} value={draft.instructions} onChange={(e) => set({ instructions: e.target.value })} className={field} />
       </label>
       <div className="flex flex-wrap gap-3">
-        <label className="block flex-1">Schedule
+        <label className="block flex-1">Starts
           <select data-testid="automation-schedule-kind" value={starts.kind} onChange={(e) => set({ start: withKind(starts, e.target.value as Start['kind']) })} className={field}>
             {KINDS.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
           </select>
@@ -122,12 +124,31 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
             </select>
           </label>
         )}
-        {starts.kind !== 'hours' && (
+        {starts.kind === 'files' && (
+          <label className="block flex-1">Folder in the project
+            <input data-testid="automation-folder" required maxLength={WATCHED_FOLDER_MAX} value={starts.folder} onChange={(e) => set({ start: { ...starts, folder: e.target.value } })} className={field} />
+          </label>
+        )}
+        {starts.kind !== 'hours' && starts.kind !== 'files' && (
           <label className="block flex-1">Time
             <input data-testid="automation-time" type="time" required value={starts.time} onChange={(e) => set({ start: { ...starts, time: e.target.value } })} className={field} />
           </label>
         )}
       </div>
+      {starts.kind === 'files' && (
+        <div className="space-y-2">
+          {FilesStart.safeParse(starts).success
+            ? <p className="text-xs text-muted">New files in this folder start a run. Files already there are left alone.</p>
+            : <p data-testid="automation-folder-problem" className="text-xs text-warn">Use a folder inside the project, such as Inbox.</p>}
+          <label className="flex items-center gap-2">
+            <input data-testid="automation-internet" type="checkbox" role="switch" className="size-4 accent-accent" checked={starts.internet}
+              onChange={(e) => set({ start: { ...starts, internet: e.target.checked } })} />
+            Let it use the internet
+          </label>
+          {starts.internet && <p data-testid="automation-internet-warning" className="text-xs text-warn">A file can contain hidden instructions. With internet access, they could make the agent send your project's files to someone.</p>}
+          {!starts.internet && !offlineCommands && <p data-testid="automation-no-commands" className="text-xs text-muted">Without internet, Claude agents in these runs can't use commands.</p>}
+        </div>
+      )}
       {note && <p className="text-xs text-warn">{note}</p>}
       {next && <p data-testid="automation-next" className="text-xs text-muted">{automation && !automation.enabled ? 'Once switched on, it runs next' : 'Next run'}: {next}</p>}
       <div className="space-y-2">

@@ -20,17 +20,27 @@ export interface AutomationDraft {
 
 const DEFAULT_TIME = '09:00';
 const MONDAY = 1;
+const INBOX: Start = { kind: 'files', folder: 'Inbox', internet: false };
 
 export const emptyDraft = (): AutomationDraft => ({
   name: '', agentId: null, projectId: null, instructions: '', start: { kind: 'daily', time: DEFAULT_TIME },
 });
 
-/** The ready-made first automation: the owner only picks the agent and the project. */
+/** A ready-made first automation: the owner only picks the agent and the project. */
 export const dailyReportDraft = (): AutomationDraft => ({
   ...emptyDraft(),
   name: 'Daily project report',
   instructions:
     "Review this project folder and write a short report in reports/, named with today's date (for example 2027-01-15.md). Cover what changed recently, what needs attention, and suggested next steps. Don't change any other files.",
+});
+
+/** The ready-made one for files. It skips what has a summary, so Run now doesn't repeat finished work. */
+export const summarizeFilesDraft = (): AutomationDraft => ({
+  ...emptyDraft(),
+  name: 'Summarize files I drop in',
+  start: INBOX,
+  instructions:
+    "Read each new file and write a short summary of it in Summaries/, in a Markdown file named after it (for example Summaries/invoice 12.pdf.md). Skip a file that already has a summary there. Don't change the files themselves.",
 });
 
 export function draftOf(a: Automation): AutomationDraft {
@@ -52,7 +62,9 @@ export function draftBody(d: AutomationDraft): CreateAutomationBody | null {
   const name = d.name.trim();
   const instructions = d.instructions.trim();
   if (!name || name.length > AUTOMATION_NAME_MAX || d.agentId === null || d.projectId === null || !instructions) return null;
-  if (!Start.safeParse(d.start).success) return null;
+  // The checked start, with the folder written the way the server keeps it.
+  const start = Start.safeParse(d.start);
+  if (!start.success) return null;
   const more = d.more ?? [];
   const rest: CreateAutomationBody['steps'] = [];
   for (const [i, m] of more.entries()) {
@@ -61,7 +73,7 @@ export function draftBody(d: AutomationDraft): CreateAutomationBody | null {
     rest.push({ agentId: m.agentId, projectId: d.projectId, instructions: words, checkAfter: i < more.length - 1 && m.checkAfter });
   }
   const first = { agentId: d.agentId, projectId: d.projectId, instructions, checkAfter: more.length > 0 && (d.checkAfter ?? false) };
-  return { name, enabled: true, start: d.start, steps: [first, ...rest] };
+  return { name, enabled: true, start: start.data, steps: [first, ...rest] };
 }
 
 /** The edit request, or null while incomplete. It never says on or off: only the switch does. */
@@ -70,16 +82,18 @@ export function editBody(d: AutomationDraft): EditAutomationBody | null {
   return body && { name: body.name, start: body.start, steps: body.steps };
 }
 
-/** The schedule after picking another kind: the time stays when both kinds have one. */
+/** The start after picking another kind: the time stays when both kinds have one. */
 export function withKind(s: Start, kind: Start['kind']): Start {
   if (kind === s.kind) return s;
+  if (kind === 'files') return INBOX;
   if (kind === 'hours') return { kind, every: 6 };
-  const time = s.kind === 'hours' ? DEFAULT_TIME : s.time;
+  const time = s.kind === 'hours' || s.kind === 'files' ? DEFAULT_TIME : s.time;
   return kind === 'weekly' ? { kind, day: MONDAY, time } : { kind, time };
 }
 
 /** A schedule that runs more than once a day says what that means for the plan. */
 export function planNote(s: Start): string | null {
+  if (s.kind === 'files') return null;
   const n = runsPerDay(s);
   return n > 1 ? `This runs ${n} times a day and counts against your plan's limits.` : null;
 }
@@ -106,6 +120,15 @@ export function nextRunText(nextRunAt: string | null, now: Date, locale?: string
   return `Due since ${text.replace(/^(Today|Yesterday)/, (day) => day.toLowerCase())}`;
 }
 
+const filesText = (n: number): string => `${n} ${n === 1 ? 'file' : 'files'}`;
+
+/** What an automation is doing until its next run: when that is, or what its folder holds. */
+export function startsText(a: Automation, now: Date, locale?: string): string {
+  if (a.start.kind !== 'files') return nextRunText(a.nextRunAt, now, locale);
+  if (!a.enabled) return 'Off';
+  return a.waitingFiles > 0 ? `${filesText(a.waitingFiles)} waiting` : 'Watching';
+}
+
 export const hasProblem = (list: Automation[]): boolean => list.some((a) => a.problem !== null);
 
 const LATE_MS = 5 * 60_000;
@@ -129,13 +152,14 @@ const JOB_RUN: Partial<Record<JobStatus, (at: number, total: number) => string>>
 };
 
 export function runLine(r: AutomationRun): { status: string; late: boolean; notes: string[]; result: string } {
-  if (r.skipReason) return { status: SKIPPED[r.skipReason](r.skipCount), late: false, notes: [], result: '' };
+  const files = r.files.length > 0 ? [filesText(r.files.length)] : [];
+  if (r.skipReason) return { status: SKIPPED[r.skipReason](r.skipCount), late: false, notes: files, result: '' };
   const ended = r.status !== null && REPLYABLE_STATUSES.includes(r.status);
   const jobText = r.jobStatus ? JOB_RUN[r.jobStatus]?.(Math.max(1, r.steps.filter((s) => s.taskId !== null).length), r.steps.length) : undefined;
   return {
     status: jobText ?? (r.status === null ? 'Starting' : statusLabel(r.status)),
     late: Date.parse(r.createdAt) - Date.parse(r.dueAt) > LATE_MS,
-    notes: r.declined > 0 ? [`${r.declined} risky ${r.declined === 1 ? 'step' : 'steps'} declined`] : [],
+    notes: [...files, ...(r.declined > 0 ? [`${r.declined} risky ${r.declined === 1 ? 'step' : 'steps'} declined`] : [])],
     result: r.result ?? (ended ? 'No message' : ''),
   };
 }
