@@ -1,5 +1,5 @@
 import { mkdirSync, rmSync } from 'node:fs';
-import { nextRun, type Start } from '@agent-office/shared';
+import { nextRun, type Schedule } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RESULT_MAX_CHARS, RUNS_KEPT } from '../../src/automations/automations.js';
 import { ConflictError, NotFoundError } from '../../src/errors.js';
@@ -23,7 +23,7 @@ describe('create and edit', () => {
     expect(a).toEqual({
       id: a.id, name: 'Daily report', enabled: true, start: DAILY, nextRunAt: nextRun(DAILY, h.now).toISOString(), offReason: null,
       steps: [{ agentId: h.agents[0], projectId: h.projectId, instructions: 'Write the report', checkAfter: false }],
-      lastRun: null, lastTaskId: null, problem: null,
+      lastRun: null, lastTaskId: null, waitingFiles: 0, problem: null,
     });
     expect(h.automations.list()).toEqual([a]);
     expect(h.events.at(-1)).toEqual({ type: 'automation.updated', automations: [a] });
@@ -66,7 +66,7 @@ describe('create and edit', () => {
   });
   it('a schedule changed while off leaves it off', () => {
     const { id } = h.automations.create(h.body({ enabled: false }));
-    const weekly: Start = { kind: 'weekly', day: 1, time: '08:00' };
+    const weekly: Schedule = { kind: 'weekly', day: 1, time: '08:00' };
     expect(h.automations.edit(id, { start: weekly })).toMatchObject({ enabled: false, nextRunAt: null, start: weekly });
   });
   it('turning off stops a scheduled run that has not started yet', () => {

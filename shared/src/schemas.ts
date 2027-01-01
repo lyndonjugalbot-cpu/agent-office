@@ -216,6 +216,8 @@ export const AutomationRun = z.object({
   declined: z.number(),
   /** The agent's last message, shortened. */
   result: z.string().nullable(),
+  /** The names of the files it was given; empty for a run that wasn't started for files. */
+  files: z.array(z.string()),
   /** A multi-step run's job, its status and its steps; null, null and empty for a one-step run. */
   jobId: z.number().nullable(),
   jobStatus: z.enum(JOB_STATUSES).nullable(),
@@ -230,10 +232,12 @@ export const Automation = z.object({
   start: Start,
   steps: z.array(AutomationStep),
   nextRunAt: z.string().nullable(),
-  offReason: z.enum(['agent_fired']).nullable(),
+  offReason: z.enum(['agent_fired', 'file_loop']).nullable(),
   lastRun: AutomationRun.nullable(),
   /** The newest task any of its runs created. */
   lastTaskId: z.number().nullable(),
+  /** Files in its folder that no run has been given yet; 0 on a schedule. */
+  waitingFiles: z.number(),
   /** One plain sentence about what needs the owner's attention, or null. */
   problem: z.string().nullable(),
 });

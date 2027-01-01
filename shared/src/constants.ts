@@ -54,6 +54,13 @@ export const SKIP_REASONS = ['still_running', 'folder_missing', 'could_not_start
 export type SkipReason = (typeof SKIP_REASONS)[number];
 export const AUTOMATION_NAME_MAX = 80;
 export const AUTOMATION_RUNS_PAGE = 50;
+/** The longest name of a folder an automation watches, written from the project's folder. */
+export const WATCHED_FOLDER_MAX = 200;
+/** What one run is given at most: this many files, and this many characters of names as its note writes them. */
+export const RUN_FILES_MAX = 50;
+export const RUN_FILE_NAMES_MAX = 6_000;
+/** Runs in a row that only files from working runs may start before the automation turns off. */
+export const FOLLOW_ONS_MAX = 5;
 /** What the agent hears when an automation's risky step went unanswered. */
 export const AWAY_MESSAGE =
   "The owner is away, so this action was declined. Carry on without it, and say in your final message what you couldn't do.";

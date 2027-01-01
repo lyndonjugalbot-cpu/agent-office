@@ -1,5 +1,5 @@
 import {
-  AUTOMATION_RUNS_PAGE, isCeo, nextRun, REPLYABLE_STATUSES, Start, type Automation, type AutomationRun, type AutomationStep,
+  AUTOMATION_RUNS_PAGE, isCeo, nextRun, REPLYABLE_STATUSES, Start, type Schedule, type Automation, type AutomationRun, type AutomationStep,
   type CreateAutomationBody, type EditAutomationBody, type Job, type ServerEvent, type SkipReason, type TaskStatus,
 } from '@agent-office/shared';
 import type { UnattendedRun } from '../approvals/approvals.js';
@@ -35,6 +35,12 @@ const HELD_PROBLEM = 'The last run is waiting for you.';
 
 /** A step with exactly what an automation shows and runs of it: the stored row's unused budget stays behind (no-budgets spec §7). */
 const plain = ({ agentId, projectId, instructions, checkAfter }: AutomationStep): AutomationStep => ({ agentId, projectId, instructions, checkAfter });
+
+/** Until files can start an automation. */
+const timed = (s: Start): Schedule => {
+  if (s.kind === 'files') throw new ValidationError("Automations can't start from files yet.");
+  return s;
+};
 
 const ended = (t: TaskRow | undefined): boolean => t === undefined || REPLYABLE_STATUSES.includes(t.status);
 
@@ -81,7 +87,7 @@ export class Automations {
     const now = this.now();
     const row = store.transaction(() => {
       const a = store.automations.insert({
-        name: b.name, enabled: b.enabled, startJson: JSON.stringify(b.start), nextRunAt: b.enabled ? nextRun(b.start, now).toISOString() : null,
+        name: b.name, enabled: b.enabled, startJson: JSON.stringify(b.start), nextRunAt: b.enabled ? nextRun(timed(b.start), now).toISOString() : null,
         offReason: null, createdAt: now.toISOString(), updatedAt: now.toISOString(), deletedAt: null,
       });
       store.automations.setSteps(a.id, steps);
@@ -98,7 +104,7 @@ export class Automations {
     const enabled = b.enabled ?? before.enabled;
     const turnedOn = enabled && !before.enabled;
     if (turnedOn && !steps) this.checkSteps(store.automations.steps(id));
-    const start = b.start ?? this.start(before);
+    const start = timed(b.start ?? this.start(before));
     const rescheduled = JSON.stringify(start) !== JSON.stringify(this.start(before));
     const now = this.now();
     const row = store.transaction(() => {
@@ -221,7 +227,7 @@ export class Automations {
       this.turnOff(id);
       return null;
     }
-    store.automations.update(id, { nextRunAt: nextRun(this.start(a), now).toISOString() });
+    store.automations.update(id, { nextRunAt: nextRun(timed(this.start(a)), now).toISOString() });
     const blocked = this.blocked(id, steps);
     if (blocked === null) return this.record(id, 'schedule', a.nextRunAt);
     if (!this.addToLastSkip(id, blocked)) this.record(id, 'schedule', a.nextRunAt, blocked);
@@ -379,7 +385,7 @@ export class Automations {
       id: a.id, name: a.name, enabled: a.enabled, start: this.start(a), nextRunAt: a.nextRunAt,
       steps: automations.steps(a.id).map(plain),
       offReason: a.offReason === AGENT_FIRED ? AGENT_FIRED : null,
-      lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, problem: this.problem(a, last, lastTask),
+      lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, waitingFiles: 0, problem: this.problem(a, last, lastTask),
     };
   }
 
@@ -405,6 +411,7 @@ export class Automations {
       costUsd: tasks.reduce((sum, t) => sum + t.costUsd, 0),
       declined: tasks.reduce((n, t) => n + store.approvals.list({ status: 'denied', taskId: t.id }).length, 0),
       result: said ? said.slice(0, RESULT_MAX_CHARS) : null,
+      files: [],
       jobId: job?.id ?? null,
       jobStatus: job?.status ?? null,
       steps: job?.steps ?? [],

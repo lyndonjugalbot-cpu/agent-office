@@ -100,6 +100,12 @@ describe('automation bodies', () => {
   it('needs instructions', () => {
     expect(CreateAutomationBody.safeParse({ ...body, steps: [{ ...step, instructions: '' }] }).success).toBe(false);
   });
+  it('starts from a folder of files as well as on a schedule', () => {
+    const start = { kind: 'files', folder: 'Inbox', internet: false };
+    expect(CreateAutomationBody.parse({ ...body, start: { ...start, folder: 'Inbox/' } }).start).toEqual(start);
+    expect(EditAutomationBody.parse({ start })).toEqual({ start });
+    expect(CreateAutomationBody.safeParse({ ...body, start: { ...start, folder: '../Inbox' } }).success).toBe(false);
+  });
   it('an edit takes any of the fields, never fills one in, and rejects unknown ones', () => {
     expect(EditAutomationBody.parse({ name: 'New' })).toEqual({ name: 'New' });
     expect(EditAutomationBody.parse({ enabled: false })).toEqual({ enabled: false });
