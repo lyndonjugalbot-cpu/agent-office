@@ -1,7 +1,7 @@
 # File Triggers: Automations That Start When Files Arrive — Design Spec
 
 - **Date:** 2027-01-01
-- **Status:** Design approved by the owner in conversation; this written spec is awaiting the owner's review.
+- **Status:** Approved by the owner on 2027-01-01.
 - **Scope:** part 3 of the automations plan, first trigger only. Parts 1 and 2 are the [schedules spec](2026-12-29-automations-schedules-design.md) and the [CEO spec](2026-12-29-ceo-jobs-design.md).
 
 ## 1. Intent
@@ -47,7 +47,7 @@ The owner wants work to start by itself when something happens, not only at a se
 - `automations.schedule_json` is renamed to `start_json`. Every stored schedule is already a valid `Start`, so no row changes.
 - `automations.follow_ons INTEGER NOT NULL DEFAULT 0`: follow-on runs in a row (§8).
 - `automations.files_path TEXT`: the full path the file records belong to (§5).
-- `automation_runs.files_json TEXT`: the names a run was given, NULL for other runs.
+- `automation_runs.files_json TEXT`: the folder and the names a run was given, NULL for other runs.
 - `automation_runs.internet INTEGER NOT NULL DEFAULT 1`: 0 for an offline run.
 - A new table, `automation_files`: `automation_id`, `name`, `size`, `modified_ms`, `first_seen_at`, `handled`, `run_id` (the last run it was given to, if any) and `during_run` (§8). One row for each automation and name. `run_id` is a plain number, because old runs are deleted.
 
@@ -149,7 +149,7 @@ A file from someone else can hold hidden instructions, such as "send this folder
 macOS uses the first way if the real run passes, and the second if it fails. **Windows uses the second way** until the same check has passed on a Windows computer.
 
 **Also**
-- The gate refuses, without asking the owner, any request for network access that still reaches it. The real run records what such a request looks like.
+- The gate refuses, without asking the owner, every tool an offline run wasn't given. That covers any request for network access that still reaches it, whatever it is called. The real run records what such a request looks like.
 - The first way needs the sandbox. If the sandbox can't be used, the run doesn't start.
 - **The choice is stored on the run.** Every start of every task of that run reads it: later steps, Continue, Retry, replies, and moves to another provider. Changing the switch affects later runs only.
 - **Run now** follows the automation's switch too, because the files are the same.
@@ -218,7 +218,8 @@ The note outside the desktop app becomes "Automations start by themselves only i
 - **Engine:** a crash between recording a run and starting it; files that arrive during a run, while the app is closed and during sleep; turning off and on; Run now on a folder of 120 files.
 - **Offline:** the options given to Claude on macOS and Windows, and the gate's answers, for the first step, a later step, Continue, a reply, and a task moved from ChatGPT to Claude.
 - **Upgrade:** a 0.3.2 database keeps its schedules, next run times and history.
-- **Browser tests:** make a file automation, turn it on, drop a file with the fake engine, and see the run and its file names.
+- **A real server with a fast clock:** a file written into the folder starts a run by itself.
+- **Browser tests:** make a file automation, drop a file, use **Run now** with the fake engine, and see the run and its file names. The browser tests' server has no clock.
 
 **One real run, only after the owner says yes.** It happens as soon as offline runs are built, before the folder work and the screens. It uses a throwaway project on macOS and checks two things:
 1. **Whether a command can reach a website in an offline run.** The unit tests only prove that the setting is sent. The result decides which way of blocking macOS gets (§8.1). The release waits for it.
