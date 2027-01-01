@@ -153,7 +153,9 @@ macOS uses the first way if the real run passes, and the second if it fails. **W
 - The first way needs the sandbox. If the sandbox can't be used, the run doesn't start.
 - **The choice is stored on the run.** Every start of every task of that run reads it: later steps, Continue, Retry, replies, and moves to another provider. Changing the switch affects later runs only.
 - **Run now** follows the automation's switch too, because the files are the same.
-- **ChatGPT agents** are always offline, so the switch changes nothing for them. It still matters if their work moves to Claude.
+- **ChatGPT agents:** Codex's sandbox keeps their commands and web search offline in every run. Tools the owner added to Codex (MCP servers, connected apps, browsers) work outside that sandbox, so an offline run turns them off and doesn't start unless Codex confirms it. Other ChatGPT runs keep them, as today.
+- **Paths to other computers (Windows):** only looking at a path such as `\\server\file` contacts that server, so an offline run is refused one before anything looks at it. A project that is itself on a shared drive still works.
+- **Git's own files:** an offline run can't change anything in a `.git` folder. Commands placed there would run later, outside the run, when something else uses git. For the same reason the app doesn't run git in the folder when such a run moves to another provider, and wherever it does run git, commands set up by the repository are off.
 - Scheduled automations keep today's behaviour.
 
 ### 8.2 What stays possible
