@@ -1,5 +1,5 @@
 import {
-  AUTOMATION_NAME_MAX, REPLYABLE_STATUSES, runsPerDay, Schedule,
+  AUTOMATION_NAME_MAX, REPLYABLE_STATUSES, runsPerDay, Start,
   type Automation, type AutomationRun, type CreateAutomationBody, type EditAutomationBody, type JobStatus, type SkipReason,
 } from '@agent-office/shared';
 import { planDraft, type StepDraft } from '../ceo/view';
@@ -11,7 +11,7 @@ export interface AutomationDraft {
   agentId: number | null;
   projectId: number | null;
   instructions: string;
-  schedule: Schedule;
+  start: Start;
   /** Whether the owner checks the first step before the next one; only with more steps (CEO spec §8). */
   checkAfter?: boolean;
   /** The steps after the first, as cards. */
@@ -22,7 +22,7 @@ const DEFAULT_TIME = '09:00';
 const MONDAY = 1;
 
 export const emptyDraft = (): AutomationDraft => ({
-  name: '', agentId: null, projectId: null, instructions: '', schedule: { kind: 'daily', time: DEFAULT_TIME },
+  name: '', agentId: null, projectId: null, instructions: '', start: { kind: 'daily', time: DEFAULT_TIME },
 });
 
 /** The ready-made first automation: the owner only picks the agent and the project. */
@@ -37,7 +37,7 @@ export function draftOf(a: Automation): AutomationDraft {
   const step = a.steps[0];
   return {
     name: a.name, agentId: step?.agentId ?? null, projectId: step?.projectId ?? null, instructions: step?.instructions ?? '',
-    schedule: a.schedule,
+    start: a.start,
     checkAfter: step?.checkAfter ?? false, more: planDraft(a.steps.slice(1)),
   };
 }
@@ -52,7 +52,7 @@ export function draftBody(d: AutomationDraft): CreateAutomationBody | null {
   const name = d.name.trim();
   const instructions = d.instructions.trim();
   if (!name || name.length > AUTOMATION_NAME_MAX || d.agentId === null || d.projectId === null || !instructions) return null;
-  if (!Schedule.safeParse(d.schedule).success) return null;
+  if (!Start.safeParse(d.start).success) return null;
   const more = d.more ?? [];
   const rest: CreateAutomationBody['steps'] = [];
   for (const [i, m] of more.entries()) {
@@ -61,17 +61,17 @@ export function draftBody(d: AutomationDraft): CreateAutomationBody | null {
     rest.push({ agentId: m.agentId, projectId: d.projectId, instructions: words, checkAfter: i < more.length - 1 && m.checkAfter });
   }
   const first = { agentId: d.agentId, projectId: d.projectId, instructions, checkAfter: more.length > 0 && (d.checkAfter ?? false) };
-  return { name, enabled: true, schedule: d.schedule, steps: [first, ...rest] };
+  return { name, enabled: true, start: d.start, steps: [first, ...rest] };
 }
 
 /** The edit request, or null while incomplete. It never says on or off: only the switch does. */
 export function editBody(d: AutomationDraft): EditAutomationBody | null {
   const body = draftBody(d);
-  return body && { name: body.name, schedule: body.schedule, steps: body.steps };
+  return body && { name: body.name, start: body.start, steps: body.steps };
 }
 
 /** The schedule after picking another kind: the time stays when both kinds have one. */
-export function withKind(s: Schedule, kind: Schedule['kind']): Schedule {
+export function withKind(s: Start, kind: Start['kind']): Start {
   if (kind === s.kind) return s;
   if (kind === 'hours') return { kind, every: 6 };
   const time = s.kind === 'hours' ? DEFAULT_TIME : s.time;
@@ -79,7 +79,7 @@ export function withKind(s: Schedule, kind: Schedule['kind']): Schedule {
 }
 
 /** A schedule that runs more than once a day says what that means for the plan. */
-export function planNote(s: Schedule): string | null {
+export function planNote(s: Start): string | null {
   const n = runsPerDay(s);
   return n > 1 ? `This runs ${n} times a day and counts against your plan's limits.` : null;
 }

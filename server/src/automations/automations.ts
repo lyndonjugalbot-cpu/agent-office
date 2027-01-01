@@ -1,5 +1,5 @@
 import {
-  AUTOMATION_RUNS_PAGE, isCeo, nextRun, REPLYABLE_STATUSES, Schedule, type Automation, type AutomationRun, type AutomationStep,
+  AUTOMATION_RUNS_PAGE, isCeo, nextRun, REPLYABLE_STATUSES, Start, type Automation, type AutomationRun, type AutomationStep,
   type CreateAutomationBody, type EditAutomationBody, type Job, type ServerEvent, type SkipReason, type TaskStatus,
 } from '@agent-office/shared';
 import type { UnattendedRun } from '../approvals/approvals.js';
@@ -81,7 +81,7 @@ export class Automations {
     const now = this.now();
     const row = store.transaction(() => {
       const a = store.automations.insert({
-        name: b.name, enabled: b.enabled, scheduleJson: JSON.stringify(b.schedule), nextRunAt: b.enabled ? nextRun(b.schedule, now).toISOString() : null,
+        name: b.name, enabled: b.enabled, startJson: JSON.stringify(b.start), nextRunAt: b.enabled ? nextRun(b.start, now).toISOString() : null,
         offReason: null, createdAt: now.toISOString(), updatedAt: now.toISOString(), deletedAt: null,
       });
       store.automations.setSteps(a.id, steps);
@@ -98,16 +98,16 @@ export class Automations {
     const enabled = b.enabled ?? before.enabled;
     const turnedOn = enabled && !before.enabled;
     if (turnedOn && !steps) this.checkSteps(store.automations.steps(id));
-    const schedule = b.schedule ?? this.schedule(before);
-    const rescheduled = JSON.stringify(schedule) !== JSON.stringify(this.schedule(before));
+    const start = b.start ?? this.start(before);
+    const rescheduled = JSON.stringify(start) !== JSON.stringify(this.start(before));
     const now = this.now();
     const row = store.transaction(() => {
       if (steps) store.automations.setSteps(id, steps);
       return store.automations.update(id, {
         ...(b.name === undefined ? {} : { name: b.name }),
-        enabled, scheduleJson: JSON.stringify(schedule), updatedAt: now.toISOString(),
+        enabled, startJson: JSON.stringify(start), updatedAt: now.toISOString(),
         // Neither turning it on nor a new schedule causes a late run: both count from now.
-        ...(enabled ? (turnedOn || rescheduled ? { nextRunAt: nextRun(schedule, now).toISOString() } : {}) : { nextRunAt: null }),
+        ...(enabled ? (turnedOn || rescheduled ? { nextRunAt: nextRun(start, now).toISOString() } : {}) : { nextRunAt: null }),
         ...(turnedOn ? { offReason: null } : {}),
       });
     });
@@ -221,7 +221,7 @@ export class Automations {
       this.turnOff(id);
       return null;
     }
-    store.automations.update(id, { nextRunAt: nextRun(this.schedule(a), now).toISOString() });
+    store.automations.update(id, { nextRunAt: nextRun(this.start(a), now).toISOString() });
     const blocked = this.blocked(id, steps);
     if (blocked === null) return this.record(id, 'schedule', a.nextRunAt);
     if (!this.addToLastSkip(id, blocked)) this.record(id, 'schedule', a.nextRunAt, blocked);
@@ -334,8 +334,8 @@ export class Automations {
     return steps.map(plain);
   }
 
-  private schedule(a: AutomationRow): Schedule {
-    return Schedule.parse(JSON.parse(a.scheduleJson));
+  private start(a: AutomationRow): Start {
+    return Start.parse(JSON.parse(a.startJson));
   }
 
   private agentGone(step: AutomationStep): boolean {
@@ -376,7 +376,7 @@ export class Automations {
     const last = automationRuns.latest(a.id);
     const lastTask = automationRuns.latestTask(a.id);
     return {
-      id: a.id, name: a.name, enabled: a.enabled, schedule: this.schedule(a), nextRunAt: a.nextRunAt,
+      id: a.id, name: a.name, enabled: a.enabled, start: this.start(a), nextRunAt: a.nextRunAt,
       steps: automations.steps(a.id).map(plain),
       offReason: a.offReason === AGENT_FIRED ? AGENT_FIRED : null,
       lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, problem: this.problem(a, last, lastTask),

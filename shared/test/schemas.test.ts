@@ -80,7 +80,7 @@ describe('shared schemas', () => {
 
 describe('automation bodies', () => {
   const step = { agentId: 1, projectId: 1, instructions: 'Write the report' };
-  const body = { name: ' Daily report ', schedule: { kind: 'daily', time: '09:00' }, steps: [step] };
+  const body = { name: ' Daily report ', start: { kind: 'daily', time: '09:00' }, steps: [step] };
 
   it('trims the name, and is on unless told otherwise', () =>
     expect(CreateAutomationBody.parse(body)).toEqual({ ...body, name: 'Daily report', enabled: true }));

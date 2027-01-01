@@ -1,5 +1,5 @@
 import {
-  AUTOMATION_NAME_MAX, isCeo, JOB_STEPS_MAX, nextRun, Schedule, type Automation,
+  AUTOMATION_NAME_MAX, isCeo, JOB_STEPS_MAX, nextRun, Start, type Automation,
 } from '@agent-office/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../api';
@@ -10,7 +10,7 @@ import { draftBody, draftOf, editBody, whenText, planNote, withKind, type Automa
 
 const field = 'mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1';
 const link = 'text-ink underline hover:text-muted';
-const KINDS: Array<[Schedule['kind'], string]> = [['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['hours', 'Every few hours']];
+const KINDS: Array<[Start['kind'], string]> = [['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['hours', 'Every few hours']];
 const EVERY = [1, 2, 3, 4, 6, 8, 12] as const;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -53,10 +53,10 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
     return () => formUnsaved(-1);
   }, [dirty, formUnsaved]);
   const complete = draftBody(ready) !== null;
-  const { schedule } = draft;
-  const note = planNote(schedule);
+  const starts = draft.start;
+  const note = planNote(starts);
   const now = useNow();
-  const next = Schedule.safeParse(schedule).success ? whenText(nextRun(schedule, now), now) : null;
+  const next = Start.safeParse(starts).success ? whenText(nextRun(starts, now), now) : null;
 
   const save = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
@@ -103,28 +103,28 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
       </label>
       <div className="flex flex-wrap gap-3">
         <label className="block flex-1">Schedule
-          <select data-testid="automation-schedule-kind" value={schedule.kind} onChange={(e) => set({ schedule: withKind(schedule, e.target.value as Schedule['kind']) })} className={field}>
+          <select data-testid="automation-schedule-kind" value={starts.kind} onChange={(e) => set({ start: withKind(starts, e.target.value as Start['kind']) })} className={field}>
             {KINDS.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
           </select>
         </label>
-        {schedule.kind === 'hours' && (
+        {starts.kind === 'hours' && (
           <label className="block flex-1">How often
-            <select data-testid="automation-every" value={schedule.every} className={field}
-              onChange={(e) => set({ schedule: { kind: 'hours', every: Number(e.target.value) as (typeof EVERY)[number] } })}>
+            <select data-testid="automation-every" value={starts.every} className={field}
+              onChange={(e) => set({ start: { kind: 'hours', every: Number(e.target.value) as (typeof EVERY)[number] } })}>
               {EVERY.map((n) => <option key={n} value={n}>{n === 1 ? 'Every hour' : `Every ${n} hours`}</option>)}
             </select>
           </label>
         )}
-        {schedule.kind === 'weekly' && (
+        {starts.kind === 'weekly' && (
           <label className="block flex-1">Day
-            <select data-testid="automation-day" value={schedule.day} onChange={(e) => set({ schedule: { ...schedule, day: Number(e.target.value) } })} className={field}>
+            <select data-testid="automation-day" value={starts.day} onChange={(e) => set({ start: { ...starts, day: Number(e.target.value) } })} className={field}>
               {DAYS.map((label, day) => <option key={label} value={day}>{label}</option>)}
             </select>
           </label>
         )}
-        {schedule.kind !== 'hours' && (
+        {starts.kind !== 'hours' && (
           <label className="block flex-1">Time
-            <input data-testid="automation-time" type="time" required value={schedule.time} onChange={(e) => set({ schedule: { ...schedule, time: e.target.value } })} className={field} />
+            <input data-testid="automation-time" type="time" required value={starts.time} onChange={(e) => set({ start: { ...starts, time: e.target.value } })} className={field} />
           </label>
         )}
       </div>

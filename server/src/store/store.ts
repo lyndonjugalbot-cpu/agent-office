@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { REPLYABLE_STATUSES } from '@agent-office/shared';
 import type { Approval, TaskEvent, TaskEventKind } from '@agent-office/shared';
 import { ConflictError, NotFoundError } from '../errors.js';
-import type { AgentRow, AutomationRow, AutomationRunRow, AutomationStepRow, DepartmentRow, JobRow, ProjectRow, Store, TaskRow } from './types.js';
+import type { AgentRow, AutomationFileRow, AutomationRow, AutomationRunRow, AutomationStepRow, DepartmentRow, JobRow, ProjectRow, Store, TaskRow } from './types.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = existsSync(join(HERE, 'migrations')) ? join(HERE, 'migrations') : join(HERE, '..', '..', 'migrations');
@@ -106,7 +106,7 @@ export function openStore(file: string): Store {
   const onOff = booleans('enabled');
   const automationT = table<AutomationRow>(
     db, 'automations', 'Automation',
-    ['name', 'enabled', 'scheduleJson', 'nextRunAt', 'offReason', 'createdAt', 'updatedAt', 'deletedAt'],
+    ['name', 'enabled', 'startJson', 'nextRunAt', 'offReason', 'createdAt', 'updatedAt', 'deletedAt', 'filesPath', 'followOns'],
     (r) => onOff.fromDb(r) as unknown as AutomationRow, onOff.toDb,
   );
   const checked = booleans('checkAfter');
@@ -115,11 +115,17 @@ export function openStore(file: string): Store {
     ['automationId', 'position', 'agentId', 'projectId', 'instructions', 'budgetUsd', 'checkAfter'],
     (r) => checked.fromDb(r) as unknown as AutomationStepRow, checked.toDb,
   );
-  const runFlags = booleans('resumed', 'unattended', 'asksClosed');
+  const runFlags = booleans('resumed', 'unattended', 'asksClosed', 'internet');
   const runT = table<AutomationRunRow>(
     db, 'automation_runs', 'Run',
-    ['automationId', 'trigger', 'dueAt', 'createdAt', 'skipReason', 'skipCount', 'resumed', 'unattended', 'asksClosed'],
+    ['automationId', 'trigger', 'dueAt', 'createdAt', 'skipReason', 'skipCount', 'resumed', 'unattended', 'asksClosed', 'filesJson', 'internet'],
     (r) => runFlags.fromDb(r) as unknown as AutomationRunRow, runFlags.toDb,
+  );
+  const fileFlags = booleans('handled', 'duringRun');
+  const fileT = table<AutomationFileRow>(
+    db, 'automation_files', 'File',
+    ['automationId', 'name', 'size', 'modifiedMs', 'firstSeenAt', 'handled', 'runId', 'duringRun'],
+    (r) => fileFlags.fromDb(r) as unknown as AutomationFileRow, fileFlags.toDb,
   );
   const approvalT = table<Approval>(
     db,
@@ -310,6 +316,27 @@ export function openStore(file: string): Store {
             db.prepare('DELETE FROM automation_runs WHERE id = ?').run(id);
           }
           return old.length;
+        })(),
+      workedSince: (projectId, since) =>
+        db
+          .prepare(
+            `SELECT 1 FROM tasks WHERE project_id = ? AND automation_run_id IS NOT NULL AND started_at IS NOT NULL
+               AND (status NOT IN (${REPLYABLE_STATUSES.map(() => '?').join(',')}) OR finished_at > ?) LIMIT 1`,
+          )
+          .get(projectId, ...REPLYABLE_STATUSES, since) !== undefined,
+    },
+    automationFiles: {
+      list: (automationId) => listWhere(fileT, 'automation_files', ['automation_id = ?'], [automationId], 'ORDER BY first_seen_at, name'),
+      put: (automationId, f) =>
+        db.transaction(() => {
+          store.automationFiles.remove(automationId, [f.name]);
+          fileT.insert({ ...f, automationId });
+        })(),
+      remove: (automationId, names) =>
+        db.transaction(() => {
+          if (names === undefined) db.prepare('DELETE FROM automation_files WHERE automation_id = ?').run(automationId);
+          const one = db.prepare('DELETE FROM automation_files WHERE automation_id = ? AND name = ?');
+          for (const name of names ?? []) one.run(automationId, name);
         })(),
     },
     approvals: {

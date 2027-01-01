@@ -106,13 +106,13 @@ describe('starting on time', () => {
   it('one automation that breaks does not stop the others', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const ids = [0, 1].map((agent) => h.automations.create(h.body({ agent })).id);
-    h.store.automations.update(ids[0]!, { scheduleJson: '{"kind":"never"}' });
+    h.store.automations.update(ids[0]!, { startJson: '{"kind":"never"}' });
     h.now = local(29, 9);
     newClock();
     pass(WAKE_PAUSE_MS);
     expect(running().latest(ids[1]!)).toMatchObject({ skipReason: null });
     expect(logged).toHaveBeenCalled();
-    h.store.automations.update(ids[0]!, { scheduleJson: '{"kind":"daily","time":"09:00"}' });
+    h.store.automations.update(ids[0]!, { startJson: '{"kind":"daily","time":"09:00"}' });
   });
   it('the interval ticks by itself, and stop ends it', async () => {
     const { id } = h.automations.create(h.body());

@@ -5,7 +5,7 @@ import {
 } from '../src/panels/automations/view';
 
 const automation = (over: Partial<Automation> = {}): Automation => ({
-  id: 1, name: 'Tidy up', enabled: true, schedule: { kind: 'weekly', day: 1, time: '18:30' },
+  id: 1, name: 'Tidy up', enabled: true, start: { kind: 'weekly', day: 1, time: '18:30' },
   steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', checkAfter: false }],
   nextRunAt: null, offReason: null, lastRun: null, lastTaskId: null, problem: null, ...over,
 });
@@ -17,20 +17,20 @@ const full: AutomationDraft = { ...emptyDraft(), name: 'Tidy up', agentId: 2, pr
 
 describe('drafts', () => {
   it('an empty draft runs daily at 9:00', () => {
-    expect(emptyDraft()).toEqual({ name: '', agentId: null, projectId: null, instructions: '', schedule: { kind: 'daily', time: '09:00' } });
+    expect(emptyDraft()).toEqual({ name: '', agentId: null, projectId: null, instructions: '', start: { kind: 'daily', time: '09:00' } });
     expect(emptyDraft()).not.toHaveProperty('budget');
   });
 
   it('the daily report fills in everything but the agent and project', () =>
     expect(dailyReportDraft()).toEqual({
-      name: 'Daily project report', agentId: null, projectId: null, schedule: { kind: 'daily', time: '09:00' },
+      name: 'Daily project report', agentId: null, projectId: null, start: { kind: 'daily', time: '09:00' },
       instructions:
         "Review this project folder and write a short report in reports/, named with today's date (for example 2027-01-15.md). Cover what changed recently, what needs attention, and suggested next steps. Don't change any other files.",
     }));
 
   it('a complete draft becomes the request, trimmed', () =>
     expect(draftBody({ ...full, name: ' Tidy up ', instructions: ' Tidy the notes\n' })).toEqual({
-      name: 'Tidy up', enabled: true, schedule: { kind: 'daily', time: '09:00' },
+      name: 'Tidy up', enabled: true, start: { kind: 'daily', time: '09:00' },
       steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', checkAfter: false }],
     }));
 
@@ -40,12 +40,12 @@ describe('drafts', () => {
     ['no agent', { agentId: null }],
     ['no project', { projectId: null }],
     ['blank instructions', { instructions: ' \n' }],
-    ['a cleared time', { schedule: { kind: 'daily', time: '' } }],
+    ['a cleared time', { start: { kind: 'daily', time: '' } }],
   ])('%s is not ready to save', (_, over) => expect(draftBody({ ...full, ...over })).toBeNull());
 
   it('an automation survives the trip through the form', () => {
     const a = automation();
-    expect(draftBody(draftOf(a))).toEqual({ name: a.name, enabled: true, schedule: a.schedule, steps: a.steps });
+    expect(draftBody(draftOf(a))).toEqual({ name: a.name, enabled: true, start: a.start, steps: a.steps });
   });
 
   it('a draft made from an automation saved with step budgets saves without them (no-budgets spec §7)', () => {
@@ -96,7 +96,7 @@ describe('pipeline drafts', () => {
 describe('editBody', () => {
   it('never says on or off, so editing a switched-off automation leaves it off', () => {
     const a = automation({ enabled: false });
-    expect(editBody({ ...draftOf(a), name: 'New name' })).toEqual({ name: 'New name', schedule: a.schedule, steps: a.steps });
+    expect(editBody({ ...draftOf(a), name: 'New name' })).toEqual({ name: 'New name', start: a.start, steps: a.steps });
   });
   it('is null while incomplete', () => expect(editBody({ ...draftOf(automation()), name: '' })).toBeNull());
 });

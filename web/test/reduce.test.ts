@@ -42,7 +42,7 @@ describe('reduce', () => {
   });
   it('automation.updated replaces the automations', () => {
     const a: Automation = {
-      id: 1, name: 'Daily report', enabled: true, schedule: { kind: 'daily', time: '09:00' }, steps: [], nextRunAt: null, offReason: null,
+      id: 1, name: 'Daily report', enabled: true, start: { kind: 'daily', time: '09:00' }, steps: [], nextRunAt: null, offReason: null,
       lastRun: null, lastTaskId: null, problem: null,
     };
     expect(reduce(s, { type: 'automation.updated', automations: [a] }).snapshot!.automations).toEqual([a]);

@@ -1,5 +1,5 @@
 import { mkdirSync, rmSync } from 'node:fs';
-import { nextRun, type Schedule } from '@agent-office/shared';
+import { nextRun, type Start } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RESULT_MAX_CHARS, RUNS_KEPT } from '../../src/automations/automations.js';
 import { ConflictError, NotFoundError } from '../../src/errors.js';
@@ -21,7 +21,7 @@ describe('create and edit', () => {
   it('works out the next run and announces it', () => {
     const a = h.automations.create(h.body());
     expect(a).toEqual({
-      id: a.id, name: 'Daily report', enabled: true, schedule: DAILY, nextRunAt: nextRun(DAILY, h.now).toISOString(), offReason: null,
+      id: a.id, name: 'Daily report', enabled: true, start: DAILY, nextRunAt: nextRun(DAILY, h.now).toISOString(), offReason: null,
       steps: [{ agentId: h.agents[0], projectId: h.projectId, instructions: 'Write the report', checkAfter: false }],
       lastRun: null, lastTaskId: null, problem: null,
     });
@@ -61,13 +61,13 @@ describe('create and edit', () => {
   it('a changed schedule counts from now; other edits leave the next run alone', () => {
     const { id } = h.automations.create(h.body());
     h.now = local(29, 12); // 09:00 passed without a check, so it is still due
-    expect(h.automations.edit(id, { name: 'New name', schedule: DAILY, enabled: true })).toMatchObject({ name: 'New name', nextRunAt: iso(29, 9) });
-    expect(h.automations.edit(id, { schedule: { kind: 'daily', time: '10:00' } }).nextRunAt).toBe(iso(30, 10));
+    expect(h.automations.edit(id, { name: 'New name', start: DAILY, enabled: true })).toMatchObject({ name: 'New name', nextRunAt: iso(29, 9) });
+    expect(h.automations.edit(id, { start: { kind: 'daily', time: '10:00' } }).nextRunAt).toBe(iso(30, 10));
   });
   it('a schedule changed while off leaves it off', () => {
     const { id } = h.automations.create(h.body({ enabled: false }));
-    const weekly: Schedule = { kind: 'weekly', day: 1, time: '08:00' };
-    expect(h.automations.edit(id, { schedule: weekly })).toMatchObject({ enabled: false, nextRunAt: null, schedule: weekly });
+    const weekly: Start = { kind: 'weekly', day: 1, time: '08:00' };
+    expect(h.automations.edit(id, { start: weekly })).toMatchObject({ enabled: false, nextRunAt: null, start: weekly });
   });
   it('turning off stops a scheduled run that has not started yet', () => {
     h.sched.create({ agentId: h.agents[0]!, projectId: h.projectId, instructions: 'mine' }); // the agent is busy, so the run queues

@@ -14,6 +14,10 @@ export const Schedule = z.discriminatedUnion('kind', [
 ]);
 export type Schedule = z.infer<typeof Schedule>;
 
+/** What starts an automation. */
+export const Start = Schedule;
+export type Start = z.infer<typeof Start>;
+
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** The clock times the schedule has on a local day of the week, earliest first. */

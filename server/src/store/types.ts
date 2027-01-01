@@ -48,11 +48,17 @@ export interface JobRow {
   createdAt: string; approvedAt: string | null; endedAt: string | null;
 }
 
-/** `scheduleJson` is a `Schedule`. `nextRunAt` is null while the automation is off. */
+/** `startJson` is a `Start`. `nextRunAt` is null while the automation is off, and always when it starts from files. */
 export interface AutomationRow {
-  id: number; name: string; enabled: boolean; scheduleJson: string; nextRunAt: string | null; offReason: string | null;
+  id: number; name: string; enabled: boolean; startJson: string; nextRunAt: string | null; offReason: string | null;
   createdAt: string; updatedAt: string; deletedAt: string | null;
+  /** The full path its file records belong to; null for a schedule. */
+  filesPath: string | null;
+  /** Runs in a row started only by files that appeared while a run was working (file triggers spec §8.3). */
+  followOns: number;
 }
+type AutomationExtras = 'filesPath' | 'followOns';
+export type AutomationInsert = Omit<AutomationRow, 'id' | AutomationExtras> & Partial<Pick<AutomationRow, AutomationExtras>>;
 export type AutomationStepRow = AutomationStep & {
   id: number; automationId: number; position: number;
   /** Unused since migration 009 and always 0: the column is NOT NULL (no-budgets spec §7). */
@@ -63,8 +69,25 @@ export type AutomationStepRow = AutomationStep & {
  * owner hasn't taken the run over. `asksClosed`: an approval timed out, so later ones are declined at once.
  */
 export interface AutomationRunRow {
-  id: number; automationId: number; trigger: 'schedule' | 'manual'; dueAt: string; createdAt: string;
+  id: number; automationId: number; trigger: 'schedule' | 'manual' | 'files'; dueAt: string; createdAt: string;
   skipReason: SkipReason | null; skipCount: number; resumed: boolean; unattended: boolean; asksClosed: boolean;
+  /** The folder and names of the files the run was given, as JSON; null for other runs. */
+  filesJson: string | null;
+  /** False: none of its tasks may go online, however they are continued (file triggers spec §8.1). */
+  internet: boolean;
+}
+type RunExtras = 'filesJson' | 'internet';
+export type AutomationRunInsert = Omit<AutomationRunRow, 'id' | RunExtras> & Partial<Pick<AutomationRunRow, RunExtras>>;
+
+/** What an automation knows about a file in its folder: one record for each name (file triggers spec §4). */
+export interface AutomationFileRow {
+  id: number; automationId: number; name: string; size: number; modifiedMs: number; firstSeenAt: string;
+  /** Left alone, or given to a run. Otherwise it waits for one. */
+  handled: boolean;
+  /** The last run it was given to. That run may have been deleted since. */
+  runId: number | null;
+  /** It appeared while a run of an automation in the project was going. */
+  duringRun: boolean;
 }
 
 export interface Store {
@@ -106,7 +129,7 @@ export interface Store {
     lastSaid(taskId: number): string | null;
   };
   automations: {
-    insert(a: Omit<AutomationRow, 'id'>): AutomationRow;
+    insert(a: AutomationInsert): AutomationRow;
     update(id: number, patch: Partial<Omit<AutomationRow, 'id'>>): AutomationRow;
     /** Finds deleted ones too. */
     get(id: number): AutomationRow | undefined;
@@ -116,7 +139,7 @@ export interface Store {
     setSteps(id: number, steps: Array<Omit<AutomationStep, 'checkAfter'> & { checkAfter?: boolean }>): void;
   };
   automationRuns: {
-    insert(r: Omit<AutomationRunRow, 'id'>): AutomationRunRow;
+    insert(r: AutomationRunInsert): AutomationRunRow;
     update(id: number, patch: Partial<Omit<AutomationRunRow, 'id'>>): AutomationRunRow;
     get(id: number): AutomationRunRow | undefined;
     /** Deletes a run that never got a task. */
@@ -128,6 +151,16 @@ export interface Store {
     latestTask(automationId: number): TaskRow | undefined;
     /** Permanently deletes all but the newest `keep` runs with their tasks and activity, never one whose task is unfinished. */
     prune(automationId: number, keep: number): number;
+    /** Whether a run of any automation in the project was going at some point since `since`. */
+    workedSince(projectId: number, since: string): boolean;
+  };
+  automationFiles: {
+    /** Those first seen longest ago come first, then by name. */
+    list(automationId: number): AutomationFileRow[];
+    /** Adds a file's record, or replaces the one with its name. */
+    put(automationId: number, f: Omit<AutomationFileRow, 'id' | 'automationId'>): void;
+    /** Forgets these files, or all of the automation's. */
+    remove(automationId: number, names?: string[]): void;
   };
   approvals: {
     insert(a: Omit<Approval, 'id'>): Approval;

@@ -73,7 +73,7 @@ describe('startOfficeServer', () => {
       }).id;
       const projectId = store.projects.insert({ name: 'P', folderPath: tmpdir(), brief: '', createdAt: T }).id;
       const { id } = srv.deps.automations.create({
-        name: 'Daily', enabled: true, schedule: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions: 'x' }],
+        name: 'Daily', enabled: true, start: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions: 'x' }],
       });
       store.automations.update(id, { nextRunAt: T });
       return { srv, runs: () => srv.deps.automations.runs(id) };

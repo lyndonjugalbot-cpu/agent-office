@@ -18,7 +18,7 @@ let projectId: number;
 const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown) =>
   app.inject({ method, url, headers: { host: 'localhost:7420', 'content-type': 'application/json' }, ...(body === undefined ? {} : { payload: JSON.stringify(body) }) });
 const body = (instructions = 'QUICK', o: Record<string, unknown> = {}) =>
-  ({ name: 'Daily report', schedule: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions }], ...o });
+  ({ name: 'Daily report', start: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions }], ...o });
 const create = async (instructions?: string): Promise<Automation> => (await call('POST', '/api/automations', body(instructions))).json();
 const runNow = async (id: number): Promise<AutomationRun> => (await call('POST', `/api/automations/${id}/run`)).json();
 const lastRun = async (id: number): Promise<AutomationRun> => (await call('GET', `/api/automations/${id}/runs`)).json()[0];
@@ -99,7 +99,7 @@ describe('automation routes', () => {
   it('400 for a bad body or id', async () => {
     const { id } = await create();
     const step = body().steps[0]!;
-    for (const bad of [{}, body('QUICK', { steps: [step, { ...step, projectId: step.projectId + 1 }] }), body('QUICK', { name: ' ' }), body('QUICK', { schedule: { kind: 'daily', time: '25:00' } })]) {
+    for (const bad of [{}, body('QUICK', { steps: [step, { ...step, projectId: step.projectId + 1 }] }), body('QUICK', { name: ' ' }), body('QUICK', { start: { kind: 'daily', time: '25:00' } })]) {
       expect((await call('POST', '/api/automations', bad)).statusCode).toBe(400);
     }
     expect((await call('PATCH', `/api/automations/${id}`, { nextRunAt: null })).statusCode).toBe(400);

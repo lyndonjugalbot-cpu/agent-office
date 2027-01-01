@@ -3,7 +3,7 @@ import {
   AUTOMATION_NAME_MAX, CLAUDE_STATES, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, JOB_HOLDS,
   JOB_PHASES, JOB_STATUSES, JOB_STEPS_MAX, JOB_TEXT_MAX, PROVIDERS, SKIP_REASONS, TASK_STATUSES, isModelOf, isProviderOrder,
 } from './constants.js';
-import { Schedule } from './schedule.js';
+import { Start } from './schedule.js';
 
 const ProviderSchema = z.enum(PROVIDERS);
 const TaskStatusSchema = z.enum(TASK_STATUSES);
@@ -202,7 +202,7 @@ export type AutomationStep = z.infer<typeof AutomationStep>;
 export const AutomationRun = z.object({
   id: z.number(),
   automationId: z.number(),
-  trigger: z.enum(['schedule', 'manual']),
+  trigger: z.enum(['schedule', 'manual', 'files']),
   /** When it should have started. */
   dueAt: z.string(),
   createdAt: z.string(),
@@ -227,7 +227,7 @@ export const Automation = z.object({
   id: z.number(),
   name: z.string(),
   enabled: z.boolean(),
-  schedule: Schedule,
+  start: Start,
   steps: z.array(AutomationStep),
   nextRunAt: z.string().nullable(),
   offReason: z.enum(['agent_fired']).nullable(),
@@ -359,7 +359,7 @@ const automationSteps = z
 
 export const CreateAutomationBody = z.object({
   name: automationName,
-  schedule: Schedule,
+  start: Start,
   steps: automationSteps,
   enabled: z.boolean().default(true),
 });
@@ -368,7 +368,7 @@ export type CreateAutomationBody = z.infer<typeof CreateAutomationBody>;
 export const EditAutomationBody = z
   .object({
     name: automationName.optional(),
-    schedule: Schedule.optional(),
+    start: Start.optional(),
     steps: automationSteps.optional(),
     enabled: z.boolean().optional(),
   })

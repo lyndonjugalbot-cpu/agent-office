@@ -47,7 +47,7 @@ function AutomationRow({ automation: a, now, onOpen }: { automation: Automation;
       </div>
       <p data-testid={`automation-agents-${a.id}`} className="text-xs text-muted">{agentsText(a, team)} · {project?.name ?? 'A removed project'}</p>
       <p className="text-xs text-ink">
-        {scheduleText(a.schedule)}
+        {scheduleText(a.start)}
         <span className="text-muted"> · {nextRunText(a.nextRunAt, now)}</span>
       </p>
       {a.lastRun && (

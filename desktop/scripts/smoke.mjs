@@ -68,7 +68,7 @@ try {
   const { id: agentId } = await call('POST', '/api/team', { slug: card.slug, nickname: 'Smokey' });
   const { id: projectId } = await call('POST', '/api/projects', { name: 'Smoke', folderPath: project });
   const { id } = await call('POST', '/api/automations', {
-    name: 'Smoke', schedule: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions: 'Check [e2e:quick]' }],
+    name: 'Smoke', start: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions: 'Check [e2e:quick]' }],
   });
   await call('POST', `/api/automations/${id}/run`);
   await until('an automation runs to the end', async () => (await call('GET', `/api/automations/${id}/runs`))[0]?.status === 'done');

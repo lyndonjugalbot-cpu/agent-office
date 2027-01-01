@@ -77,7 +77,7 @@ const row = (o: Partial<TaskRow> = {}): TaskRow =>
 const status = (id: number): TaskStatus => sched.view(id).status;
 const newAutomation = (deletedAt: string | null = null): number =>
   store.automations.insert({
-    name: 'Daily', enabled: true, scheduleJson: '{"kind":"daily","time":"09:00"}', nextRunAt: T, offReason: null, createdAt: T, updatedAt: T, deletedAt,
+    name: 'Daily', enabled: true, startJson: '{"kind":"daily","time":"09:00"}', nextRunAt: T, offReason: null, createdAt: T, updatedAt: T, deletedAt,
   }).id;
 const newRun = (automationId: number): number =>
   store.automationRuns.insert({
