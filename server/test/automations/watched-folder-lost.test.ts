@@ -1,19 +1,21 @@
-/** The folder goes away in the middle of a listing. Its own file, because it stands in for two functions of `fs`. */
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+/** What `fs` says at a bad moment or on another system. Its own file, because it stands in for some of its functions. */
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, type Dirent } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const before = vi.hoisted(() => ({ file: (_path: string): void => {} }));
+const before = vi.hoisted(() => ({ file: (_path: string): void => {}, entries: (all: Dirent[]): Dirent[] => all }));
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
   const lstatSync = ((p: string) => (before.file(p), fs.lstatSync(p))) as typeof fs.lstatSync;
-  return { ...fs, lstatSync };
+  const readdirSync = ((p: string, o: { withFileTypes: true }) => before.entries(fs.readdirSync(p, o))) as unknown as typeof fs.readdirSync;
+  return { ...fs, lstatSync, readdirSync };
 });
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
   const lstat = (async (p: string) => (before.file(p), fs.lstat(p))) as typeof fs.lstat;
-  return { ...fs, lstat };
+  const readdir = (async (p: string, o: { withFileTypes: true }) => before.entries(await fs.readdir(p, o))) as unknown as typeof fs.readdir;
+  return { ...fs, lstat, readdir };
 });
 const { FolderGone, list, listNow } = await import('../../src/automations/watched-folder.js');
 
@@ -27,6 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   before.file = () => {};
+  before.entries = (all) => all;
   rmSync(base, { recursive: true, force: true });
 });
 
@@ -60,4 +63,10 @@ it('one file that leaves during the listing is left out', async () => {
   before.file = (p) => { if (p.endsWith('b.txt')) rmSync(p, { force: true }); };
   restore = () => writeFileSync(join(project, 'Inbox', 'b.txt'), 'x');
   for (const r of await both()) expect((r as { name: string }[]).map((f) => f.name).sort()).toEqual(['a.txt', 'c.txt']);
+});
+
+it('files kept in the cloud count: Windows lists them as links, though they are ordinary files', async () => {
+  symlinkSync(join(project, 'Inbox', 'a.txt'), join(project, 'Inbox', 'link.txt'));
+  before.entries = (all) => all.map((e) => Object.assign(Object.create(e) as Dirent, { isFile: () => false, isSymbolicLink: () => true }));
+  for (const r of await both()) expect((r as { name: string }[]).map((f) => f.name).sort()).toEqual(['a.txt', 'b.txt', 'c.txt']);
 });

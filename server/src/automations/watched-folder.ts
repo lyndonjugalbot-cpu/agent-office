@@ -31,7 +31,11 @@ const UNSAFE = /[\p{Cc}\u2028\u2029]/u;
 export const countsByName = (name: string): boolean =>
   !name.startsWith('.') && !name.startsWith('~$') && !SYSTEM.test(name) && !UNFINISHED.test(name) && !UNSAFE.test(name);
 
-const candidates = (entries: Dirent[]): string[] => entries.filter((e) => e.isFile() && countsByName(e.name)).map((e) => e.name);
+/**
+ * Everything but folders: Windows lists a file kept in the cloud (OneDrive) as a link, though its details say it is an
+ * ordinary file. The details decide, and they leave real links out.
+ */
+const candidates = (entries: Dirent[]): string[] => entries.filter((e) => !e.isDirectory() && countsByName(e.name)).map((e) => e.name);
 
 /** An empty file doesn't count: Firefox leaves one with the final name while it downloads. */
 const toFile = (name: string, s: Stats): FolderFile[] =>
