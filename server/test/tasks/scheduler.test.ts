@@ -1129,8 +1129,10 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       signedIn: (p) => (p === 'chatgpt' ? gptSignedIn : signedIn), onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
     });
   }
+  /** Waits by the clock: a move between providers runs git, which takes as long as the computer needs. */
   async function until(cond: () => boolean): Promise<void> {
-    for (let i = 0; i < 500; i++) {
+    const end = performance.now() + 4_000;
+    while (performance.now() < end) {
       if (cond()) return;
       await new Promise((r) => setImmediate(r));
     }
