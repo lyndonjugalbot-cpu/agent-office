@@ -1,7 +1,8 @@
 // Opens a packaged app with a throwaway data folder and the fake engine (no plan is used), and checks what only a real
 // build can get wrong: the window reaches the server with its key, the database works, an automation runs, the
-// CEO plans a job that then runs, closing the window keeps the app going, and quitting ends it. Usage: node desktop/scripts/smoke.mjs <executable>
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+// CEO plans a job that then runs, closing the window keeps the app going, a file dropped in then starts a run by itself,
+// and quitting ends it. Usage: node desktop/scripts/smoke.mjs <executable>
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -11,14 +12,16 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { _electron } = createRequire(join(REPO, 'web', 'package.json'))('@playwright/test');
 const executablePath = resolve(process.argv[2] ?? '');
 const WAIT_MS = 60_000;
+/** The app looks at a folder every 30 seconds, and a file has to look the same twice. */
+const FILES_WAIT_MS = 150_000;
 
 const home = mkdtempSync(join(realpathSync.native(tmpdir()), 'agent-office-smoke-'));
 const project = join(home, 'project');
 mkdirSync(project);
 
 /** Polls until `check` gives something truthy, and fails the build when it never does. */
-async function until(what, check) {
-  const deadline = Date.now() + WAIT_MS;
+async function until(what, check, waitMs = WAIT_MS) {
+  const deadline = Date.now() + waitMs;
   let last;
   while (Date.now() < deadline) {
     try {
@@ -81,11 +84,22 @@ try {
   await call('POST', `/api/jobs/${job.id}/approve`, { steps: proposed.plan.steps });
   await until('the job runs to the end', async () => (await call('GET', `/api/jobs/${job.id}`)).status === 'done');
 
+  const { id: filesId } = await call('POST', '/api/automations', {
+    name: 'Smoke files', start: { kind: 'files', folder: 'Inbox', internet: false },
+    steps: [{ agentId, projectId, instructions: 'Check the files [e2e:quick]' }],
+  });
+
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await until('closing the window only hides it', () =>
     app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length === 1 && !BrowserWindow.getAllWindows()[0].isVisible()));
-  if ((await call('GET', '/api/automations')).length !== 1) throw new Error('The server stopped answering after the window closed');
+  if ((await call('GET', '/api/automations')).length !== 2) throw new Error('The server stopped answering after the window closed');
   console.log('ok   the app keeps going without its window');
+
+  writeFileSync(join(project, 'Inbox', 'invoice 12.txt'), 'Total: 40');
+  await until('a file dropped in starts a run by itself', async () => {
+    const [run] = await call('GET', `/api/automations/${filesId}/runs`);
+    return run?.trigger === 'files' && run.files.join() === 'invoice 12.txt' && run.status === 'done';
+  }, FILES_WAIT_MS);
 
   await app.evaluate(({ app: a }) => a.quit()).catch(() => {}); // the app goes away while it answers
   await until('it quits', () => Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 100))]));

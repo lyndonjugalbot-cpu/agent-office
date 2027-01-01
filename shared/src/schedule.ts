@@ -15,7 +15,7 @@ export const Schedule = z.discriminatedUnion('kind', [
 ]);
 export type Schedule = z.infer<typeof Schedule>;
 
-const FOLDER_MESSAGE = 'Use a folder inside the project, such as Inbox.';
+export const FOLDER_MESSAGE = 'Use a folder inside the project, such as Inbox.';
 /** Not hidden, not `.` or `..`, and nothing that could break a line where the name is shown. */
 const folderPart = (part: string): boolean => part !== '' && !part.startsWith('.') && !/[\p{Cc}\u2028\u2029]/u.test(part);
 

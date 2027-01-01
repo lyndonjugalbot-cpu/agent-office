@@ -1,5 +1,5 @@
 import {
-  AUTOMATION_NAME_MAX, FilesStart, isCeo, JOB_STEPS_MAX, nextRun, Schedule, WATCHED_FOLDER_MAX, type Automation, type Start,
+  AUTOMATION_NAME_MAX, FilesStart, FOLDER_MESSAGE, isCeo, JOB_STEPS_MAX, nextRun, Schedule, WATCHED_FOLDER_MAX, type Automation, type Start,
 } from '@agent-office/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../api';
@@ -139,7 +139,7 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
         <div className="space-y-2">
           {FilesStart.safeParse(starts).success
             ? <p className="text-xs text-muted">New files in this folder start a run. Files already there are left alone.</p>
-            : <p data-testid="automation-folder-problem" className="text-xs text-warn">Use a folder inside the project, such as Inbox.</p>}
+            : <p data-testid="automation-folder-problem" className="text-xs text-warn">{FOLDER_MESSAGE}</p>}
           <label className="flex items-center gap-2">
             <input data-testid="automation-internet" type="checkbox" role="switch" className="size-4 accent-accent" checked={starts.internet}
               onChange={(e) => set({ start: { ...starts, internet: e.target.checked } })} />
