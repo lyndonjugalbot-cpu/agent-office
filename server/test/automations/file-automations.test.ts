@@ -1,10 +1,24 @@
 import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { nextRun, type Automation, type Start } from '@agent-office/shared';
+import { FOLLOW_ONS_MAX, nextRun, type Automation, type AutomationRun, type Start } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConflictError, ValidationError } from '../../src/errors.js';
 import type { AutomationFileRow } from '../../src/store/types.js';
 import { DAILY, FILES, Harness } from './harness.js';
+
+/** Runs once after the clock's next listing, before the check goes on: what can happen while a folder is being listed. */
+const listed = vi.hoisted(() => ({ then: (): void => {} }));
+vi.mock('../../src/automations/watched-folder.js', async (original) => {
+  const real = await original<typeof import('../../src/automations/watched-folder.js')>();
+  const list: typeof real.list = async (...a) => {
+    const found = await real.list(...a);
+    const { then } = listed;
+    listed.then = () => {};
+    then();
+    return found;
+  };
+  return { ...real, list };
+});
 
 let h: Harness;
 beforeEach(() => { h = new Harness(); });
@@ -204,5 +218,425 @@ describe('a folder that cannot be used', () => {
     expect(h.automations.edit(id, { enabled: false }).enabled).toBe(false);
     expect(seen(id)).toEqual(['x.txt!']);
     mkdirSync(h.folder);
+  });
+});
+
+const CHECK_MS = 30_000;
+/** The clock's next check, 30 seconds on. */
+const check = async (...ids: number[]): Promise<void> => {
+  h.now = new Date(h.now.getTime() + CHECK_MS);
+  for (const id of ids) await h.automations.checkFiles(id);
+};
+const runs = (id: number): AutomationRun[] => h.automations.runs(id);
+const view = (id: number): Automation => h.automations.list().find((a) => a.id === id)!;
+const drops = (...names: string[]): void => { for (const n of names) h.drop(n); };
+const numbered = (n: number, prefix = 'f'): string[] => Array.from({ length: n }, (_, i) => `${prefix}${String(i).padStart(3, '0')}.txt`);
+/** Ends the run that is working, a few seconds after the last check. */
+const endRun = async (id: number): Promise<void> => {
+  h.now = new Date(h.now.getTime() + 5_000);
+  const task = h.task(id);
+  h.sched.stop(task.id);
+  await h.ended(task.id);
+};
+/** Has the clock see the files and start a run with them. */
+const started = async (id: number, ...names: string[]): Promise<void> => {
+  const before = runs(id).length;
+  drops(...names);
+  await check(id);
+  await check(id);
+  expect(runs(id)).toHaveLength(before + 1);
+};
+
+describe('starting a run when files arrive (file triggers spec §6)', () => {
+  it('one run for one drop, once the files have stopped changing', async () => {
+    h.drop('old.pdf');
+    const { id } = files();
+    await check(id);
+    expect(view(id).waitingFiles).toBe(0);
+    drops('b.pdf', 'a.pdf', 'c.pdf');
+    await check(id);
+    expect(runs(id)).toEqual([]);
+    expect(view(id).waitingFiles).toBe(3);
+    await check(id);
+    expect(runs(id)).toMatchObject([{ trigger: 'files', files: ['a.pdf', 'b.pdf', 'c.pdf'], status: 'working', skipReason: null }]);
+    expect(runs(id)[0]!.dueAt).toBe(runs(id)[0]!.createdAt); // never shown as late
+    const stored = h.store.automationRuns.latest(id)!;
+    expect(stored).toMatchObject({ internet: false, unattended: true });
+    expect(JSON.parse(stored.filesJson!)).toEqual({ folder: 'Inbox', names: ['a.pdf', 'b.pdf', 'c.pdf'] });
+    expect(h.calls[0]!.offline).toBe(true);
+    expect(view(id)).toMatchObject({ waitingFiles: 0, enabled: true, nextRunAt: null, problem: null });
+    expect(rows(id).filter((r) => r.runId === stored.id).map((r) => r.name)).toEqual(['a.pdf', 'b.pdf', 'c.pdf']);
+    await endRun(id);
+    await check(id);
+    await check(id);
+    expect(runs(id)).toHaveLength(1);
+  });
+  it('tells every client when files wait and when they no longer do, and not otherwise', async () => {
+    const { id } = files();
+    const told = (): number[] => h.events.flatMap((e) => (e.type === 'automation.updated' ? [e.automations[0]!.waitingFiles] : []));
+    h.events.length = 0;
+    await check(id);
+    await check(id);
+    expect(told()).toEqual([]);
+    h.drop('a.pdf');
+    await check(id);
+    expect(told()).toEqual([1]);
+    await check(id);
+    expect(told().at(-1)).toBe(0);
+  });
+  it('goes online only when the automation may', async () => {
+    const { id } = files({ start: { ...FILES, internet: true } as Start });
+    await started(id, 'a.pdf');
+    expect(h.store.automationRuns.latest(id)!.internet).toBe(true);
+    expect(h.calls[0]!.offline).toBeUndefined();
+  });
+  it('a multi-step automation starts its first step, with one run for the files', async () => {
+    const step = { projectId: h.projectId, instructions: 'x' };
+    const { id } = files({ steps: [{ ...step, agentId: h.agents[0]! }, { ...step, agentId: h.agents[1]! }] });
+    await started(id, 'a.pdf');
+    await h.until(() => h.calls.length === 1);
+    expect(runs(id)[0]).toMatchObject({ files: ['a.pdf'], jobStatus: 'running' });
+  });
+  it('a file still being copied holds its drop back, but not for more than 10 minutes', async () => {
+    const { id } = files();
+    drops('a.pdf', 'movie.mov');
+    await check(id);
+    for (let size = 2; size <= 20; size++) { // 19 checks: 9.5 minutes after it was first seen
+      h.drop('movie.mov', 'x'.repeat(size));
+      await check(id);
+      expect(runs(id)).toEqual([]);
+    }
+    h.drop('movie.mov', 'x'.repeat(21));
+    await check(id);
+    expect(runs(id)).toMatchObject([{ files: ['a.pdf'] }]);
+    expect(seen(id)).toEqual(['a.pdf', 'movie.mov!']);
+  });
+  it.skipIf(process.getuid?.() === 0)('a file that cannot be opened yet is not ready', async () => {
+    const { id } = files();
+    h.drop('a.pdf');
+    chmodSync(join(h.folder, 'Inbox', 'a.pdf'), 0o000);
+    await check(id);
+    await check(id);
+    expect(runs(id)).toEqual([]);
+    chmodSync(join(h.folder, 'Inbox', 'a.pdf'), 0o644);
+    await check(id);
+    expect(runs(id)).toHaveLength(1);
+  });
+  it('files dropped during a run wait for it to end, and no run is recorded as skipped', async () => {
+    const { id } = files();
+    await started(id, 'a.pdf');
+    drops('b.pdf', 'c.pdf');
+    for (let i = 0; i < 4; i++) await check(id);
+    expect(runs(id)).toHaveLength(1);
+    expect(view(id)).toMatchObject({ waitingFiles: 2, problem: null });
+    await endRun(id);
+    await check(id);
+    expect(runs(id)).toMatchObject([{ files: ['b.pdf', 'c.pdf'], skipReason: null }, { files: ['a.pdf'] }]);
+  });
+  it('says why files wait when the earlier run waits for something', async () => {
+    h.signedIn = false; // the run can't get its turn
+    const { id } = files();
+    await started(id, 'a.pdf');
+    h.drop('b.pdf');
+    await check(id);
+    expect(view(id).problem).toBe('Files are waiting because an earlier run is still waiting to start.');
+    const task = h.task(id);
+    h.store.tasks.update(task.id, { status: 'waiting_for_you' });
+    expect(view(id).problem).toBe('Files are waiting because an earlier run is waiting for you.');
+    h.store.tasks.update(task.id, { status: 'waiting_for_plan' });
+    expect(view(id).problem).toBe('Files are waiting because an earlier run is waiting for your plan to reset.');
+    h.store.tasks.update(task.id, { status: 'queued' });
+  });
+  it('60 files take two runs, and the second is not a follow-on', async () => {
+    const { id } = files();
+    await started(id, ...numbered(60));
+    expect(runs(id)[0]!.files).toEqual(numbered(60).slice(0, 50));
+    expect(view(id).waitingFiles).toBe(10);
+    await endRun(id);
+    await check(id);
+    expect(runs(id)[0]!.files).toEqual(numbered(60).slice(50));
+    expect(row(id).followOns).toBe(0);
+  });
+  it('a file changed or replaced under its name starts nothing; one that left and came back does', async () => {
+    h.drop('old.pdf');
+    const { id } = files();
+    h.drop('old.pdf', 'changed');
+    await check(id);
+    await check(id);
+    rmSync(join(h.folder, 'Inbox', 'old.pdf'));
+    h.drop('old.pdf', 'replaced between two checks');
+    await check(id);
+    await check(id);
+    expect(runs(id)).toEqual([]);
+    rmSync(join(h.folder, 'Inbox', 'old.pdf'));
+    await check(id);
+    expect(seen(id)).toEqual([]);
+    await started(id, 'old.pdf');
+  });
+  it('checks nothing for a schedule, for one that is off or for one that is deleted', async () => {
+    const off = files({ enabled: false });
+    const gone = files();
+    const timed = h.automations.create(h.body());
+    h.automations.remove(gone.id);
+    h.drop('a.pdf');
+    await check(off.id, gone.id, timed.id, 99);
+    await check(off.id, gone.id, timed.id, 99);
+    for (const { id } of [off, gone, timed]) expect(rows(id)).toEqual([]);
+    expect(h.calls).toEqual([]);
+  });
+  it('an agent that left turns it off', async () => {
+    const { id } = files();
+    h.store.agents.update(h.agents[0]!, { firedAt: h.now.toISOString() }); // without the event that would do it first
+    await check(id);
+    expect(view(id)).toMatchObject({ enabled: false, offReason: 'agent_fired', waitingFiles: 0 });
+  });
+  it("a run that couldn't start keeps its files handled and isn't tried again", async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { id } = files();
+    vi.spyOn(h.sched, 'create').mockImplementation(() => { throw new Error('disk full'); });
+    await started(id, 'a.pdf');
+    expect(runs(id)).toMatchObject([{ skipReason: 'could_not_start', files: ['a.pdf'], taskId: null }]);
+    expect(view(id)).toMatchObject({ problem: "The last run couldn't start.", waitingFiles: 0 });
+    await check(id);
+    await check(id);
+    expect(runs(id)).toHaveLength(1);
+    await started(id, 'b.pdf'); // its own line, or the history would not say which files it was for
+    expect(runs(id).map((r) => r.files)).toEqual([['b.pdf'], ['a.pdf']]);
+    expect(errors).toHaveBeenCalled();
+  });
+  it('turning it off stops a run for files that has not started', async () => {
+    h.signedIn = false;
+    const { id } = files();
+    await started(id, 'a.pdf');
+    expect(h.task(id).status).toBe('queued');
+    h.automations.edit(id, { enabled: false });
+    expect(h.task(id).status).toBe('stopped');
+  });
+});
+
+describe('after a restart', () => {
+  it('picks up files dropped while the app was closed', async () => {
+    const { id } = files();
+    await check(id);
+    await h.restart();
+    await started(id, 'a.pdf');
+    expect(runs(id)[0]!.files).toEqual(['a.pdf']);
+  });
+  it('files dropped during the last session are not taken for ones from a run', async () => {
+    const { id } = files();
+    await started(id, 'a.pdf');
+    h.drop('b.pdf');
+    await h.restart(); // its run is interrupted now
+    await check(id);
+    expect(rows(id).find((r) => r.name === 'b.pdf')!.duringRun).toBe(false);
+  });
+});
+
+describe('a folder that goes away (Review Focus 1)', () => {
+  it('its drive unplugged and back: nothing starts, and waiting files still wait', async () => {
+    h.drop('old.pdf');
+    const { id } = files();
+    h.drop('new.pdf');
+    await check(id);
+    const before = rows(id);
+    const away = join(h.base, 'away');
+    renameSync(h.folder, away);
+    await check(id);
+    await check(id);
+    expect(view(id)).toMatchObject({ problem: "The project folder wasn't found. Files will be picked up when it's back.", waitingFiles: 1, enabled: true });
+    expect(rows(id)).toEqual(before);
+    renameSync(away, h.folder);
+    h.signedIn = false;
+    await check(id);
+    expect(view(id).problem).toBeNull();
+    expect(runs(id)).toMatchObject([{ files: ['new.pdf'] }]); // the one that was waiting, and nothing else
+    await check(id);
+    expect(runs(id)).toHaveLength(1);
+  });
+  it('the folder itself deleted: says so until it is back, and remembers its files', async () => {
+    h.drop('old.pdf');
+    const { id } = files();
+    const inbox = join(h.folder, 'Inbox');
+    renameSync(inbox, join(h.folder, 'Elsewhere'));
+    h.events.length = 0;
+    await check(id);
+    await check(id);
+    expect(view(id).problem).toBe("The folder Inbox wasn't found in the project. Turn this off and on to create it again, or choose another.");
+    expect(h.events.filter((e) => e.type === 'automation.updated')).toHaveLength(1);
+    expect(seen(id)).toEqual(['old.pdf']);
+    renameSync(join(h.folder, 'Elsewhere'), inbox);
+    await check(id);
+    await check(id);
+    expect(view(id).problem).toBeNull();
+    expect(runs(id)).toEqual([]);
+  });
+  it('turning it off and on makes the folder again and clears the problem', async () => {
+    const { id } = files();
+    rmSync(join(h.folder, 'Inbox'), { recursive: true });
+    await check(id);
+    expect(view(id).problem).toContain("wasn't found");
+    expect(h.automations.edit(id, { enabled: false }).problem).toBeNull();
+    expect(h.automations.edit(id, { enabled: true }).problem).toBeNull();
+    expect(existsSync(join(h.folder, 'Inbox'))).toBe(true);
+  });
+  it('a project given another folder: everything there is left alone', async () => {
+    const { id } = files();
+    wait(id, 'waiting.txt');
+    const second = join(h.base, 'second');
+    mkdirSync(join(second, 'Inbox'), { recursive: true });
+    for (const n of ['one.pdf', 'two.pdf']) writeFileSync(join(second, 'Inbox', n), 'x');
+    h.store.projects.update(h.projectId, { folderPath: second });
+    await check(id);
+    await check(id);
+    expect(runs(id)).toEqual([]);
+    expect(seen(id)).toEqual(['one.pdf', 'two.pdf']);
+    expect(row(id).filesPath).toBe(join(second, 'Inbox'));
+    writeFileSync(join(second, 'Inbox', 'three.pdf'), 'x');
+    await check(id);
+    await check(id);
+    expect(runs(id)).toMatchObject([{ files: ['three.pdf'] }]);
+  });
+});
+
+describe('a change while the folder is being listed (Review Focus 3)', () => {
+  /** A file is ready, and `change` happens during the check that would start its run. */
+  const during = async (change: (id: number) => void): Promise<number> => {
+    const { id } = files();
+    h.drop('a.pdf');
+    await check(id);
+    listed.then = () => change(id);
+    await check(id);
+    return id;
+  };
+  it('turned off: no run', async () => {
+    const id = await during((i) => h.automations.edit(i, { enabled: false }));
+    expect(runs(id)).toEqual([]);
+  });
+  it('given another folder: no run, and none of the old folder\'s files', async () => {
+    const id = await during((i) => h.automations.edit(i, { start: inFolder('Other') }));
+    expect([runs(id), rows(id)]).toEqual([[], []]);
+  });
+  it('deleted: no run and no records', async () => {
+    const id = await during((i) => h.automations.remove(i));
+    expect(rows(id)).toEqual([]);
+    expect(h.calls).toEqual([]);
+  });
+  it('turned off and on again: a file that came meanwhile is left alone, as the owner was told', async () => {
+    const id = await during((i) => {
+      h.drop('meanwhile.pdf'); // not in the listing that has just ended
+      h.automations.edit(i, { enabled: false });
+      h.automations.edit(i, { enabled: true });
+    });
+    await check(id);
+    await check(id);
+    expect(runs(id)).toEqual([]);
+    expect(seen(id)).toEqual(['a.pdf', 'meanwhile.pdf']);
+  });
+  it('its files given to another run: they stay handled', async () => {
+    const id = await during((i) => {
+      const r = rows(i)[0]!;
+      h.store.automationFiles.put(i, { ...r, handled: true, runId: 5 });
+    });
+    expect(runs(id)).toEqual([]);
+    expect(rows(id)).toMatchObject([{ name: 'a.pdf', handled: true, runId: 5 }]);
+  });
+  it('the app closing: nothing more is read or started', async () => {
+    const id = await during(() => h.automations.dispose());
+    expect(runs(id)).toEqual([]);
+    expect(seen(id)).toEqual(['a.pdf!']);
+  });
+  it('a second check at the same time does nothing', async () => {
+    const { id } = files();
+    h.drop('a.pdf');
+    await check(id);
+    h.now = new Date(h.now.getTime() + CHECK_MS);
+    await Promise.all([h.automations.checkFiles(id), h.automations.checkFiles(id)]);
+    expect(runs(id)).toHaveLength(1);
+  });
+});
+
+describe('no endless loops (file triggers spec §8.3)', () => {
+  const LOOP = 'Turned off: five runs in a row started from files that appeared while a run was working. '
+    + 'Make sure results are saved outside Inbox, then turn it on. Run now handles the files that are in the folder.';
+  /** The run working now leaves a file in the folder and ends; then the clock sees it. */
+  const feeds = async (id: number, name: string): Promise<void> => {
+    h.drop(name);
+    await endRun(id);
+    await check(id);
+    await check(id);
+  };
+
+  it('five runs in a row may start from what a run left; the sixth turns it off', async () => {
+    const { id } = files();
+    await started(id, 'mine.pdf');
+    expect(row(id).followOns).toBe(0);
+    for (let n = 1; n <= FOLLOW_ONS_MAX; n++) {
+      await feeds(id, `made ${n}.txt`);
+      expect(runs(id)[0]!.files).toEqual([`made ${n}.txt`]);
+      expect(row(id).followOns).toBe(n);
+    }
+    await feeds(id, 'made 6.txt');
+    expect(runs(id)).toHaveLength(1 + FOLLOW_ONS_MAX);
+    expect(view(id)).toMatchObject({ enabled: false, offReason: 'file_loop', problem: LOOP, waitingFiles: 0 });
+    await check(id);
+    expect(runs(id)).toHaveLength(1 + FOLLOW_ONS_MAX);
+
+    expect(h.automations.edit(id, { enabled: true })).toMatchObject({ enabled: true, offReason: null, problem: null });
+    expect(row(id).followOns).toBe(0);
+    await started(id, 'mine too.pdf');
+  });
+  it('switching one that was turned off to a schedule forgets the loop; a new name does not', () => {
+    const { id } = files({ enabled: false });
+    h.store.automations.update(id, { offReason: 'file_loop' });
+    expect(h.automations.edit(id, { name: 'New name' })).toMatchObject({ offReason: 'file_loop', problem: LOOP });
+    expect(h.automations.edit(id, { start: DAILY })).toMatchObject({ enabled: false, offReason: null, problem: null });
+  });
+  it('a drop made while nothing works sets the count back', async () => {
+    const { id } = files();
+    await started(id, 'mine.pdf');
+    await feeds(id, 'made.txt');
+    expect(row(id).followOns).toBe(1);
+    await endRun(id);
+    await check(id); // the last one that can have seen that run
+    await started(id, 'mine too.pdf');
+    expect(row(id).followOns).toBe(0);
+  });
+  it('one of the owner\'s files among them is enough to count as the owner\'s', async () => {
+    const { id } = files();
+    await started(id, 'mine.pdf');
+    h.drop('made.txt');
+    await endRun(id);
+    await check(id);
+    h.drop('mine too.pdf'); // no run works now
+    await check(id);
+    await check(id);
+    expect(runs(id)[0]!.files).toEqual(['made.txt', 'mine too.pdf']);
+    expect(row(id).followOns).toBe(0);
+  });
+  it('the owner\'s own task in the project does not count as a run', async () => {
+    const { id } = files();
+    await check(id);
+    h.sched.create({ agentId: h.agents[1]!, projectId: h.projectId, instructions: 'mine' });
+    await started(id, 'a.pdf');
+    expect(rows(id)[0]!.duringRun).toBe(false);
+  });
+  it('two automations that feed each other stop too', async () => {
+    const a = files();
+    const b = files({ start: inFolder('Outbox') });
+    await started(a.id, 'mine.pdf');
+    let last = a.id;
+    for (let n = 1; n <= 20; n++) {
+      const next = last === a.id ? b.id : a.id;
+      writeFileSync(join(h.folder, next === a.id ? 'Inbox' : 'Outbox', `made ${n}.txt`), 'x');
+      await endRun(last);
+      await check(a.id, b.id);
+      await check(a.id, b.id);
+      if (!view(next).enabled) break;
+      last = next;
+    }
+    expect([view(a.id).enabled, view(b.id).enabled].sort()).toEqual([false, true]);
+    const total = h.calls.length;
+    for (let i = 0; i < 4; i++) await check(a.id, b.id);
+    expect(h.calls).toHaveLength(total);
   });
 });

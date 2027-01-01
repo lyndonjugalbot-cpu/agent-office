@@ -99,6 +99,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
       closed = true;
       process.off('exit', onExit);
       clock?.stop(); // first: nothing new may start while the rest closes
+      deps.automations.dispose(); // a folder still being listed then touches nothing
       deps.claude.stop();
       deps.providerStatuses.stop();
       await shutdown(deps, () => app.close(), { release: lock.release });

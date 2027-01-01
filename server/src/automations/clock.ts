@@ -26,7 +26,7 @@ function rereadTimeZone(): void {
   else process.env.TZ = TZ;
 }
 
-/** Starts automations when they are due, and resumes runs that a restart or sleep broke (automations spec §5.2, §6.2). */
+/** Starts automations when they are due or files arrive for them, and resumes runs that a restart or sleep broke (automations spec §5.2, §6.2). */
 export class AutomationClock {
   private readonly now: () => number;
   private readonly tickMs: number;
@@ -92,6 +92,10 @@ export class AutomationClock {
       const now = new Date(this.now()).toISOString();
       for (const a of this.d.store.automations.list()) {
         if (a.enabled && a.nextRunAt !== null && a.nextRunAt <= now) this.d.automations.fireDue(a.id);
+      }
+      // Last, and not waited for: a folder can be slow to list (file triggers spec §6).
+      for (const a of this.d.store.automations.list()) {
+        if (a.enabled && a.filesPath !== null) void this.d.automations.checkFiles(a.id);
       }
     } catch (e) {
       console.error('AutomationClock: a check failed:', e);
