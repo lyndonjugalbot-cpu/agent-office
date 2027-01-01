@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { WATCHED_FOLDER_MAX } from './constants.js';
 
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
@@ -13,6 +14,24 @@ export const Schedule = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('weekly'), day: z.number().int().min(0).max(6), time }),
 ]);
 export type Schedule = z.infer<typeof Schedule>;
+
+export const FOLDER_MESSAGE = 'Use a folder inside the project, such as Inbox.';
+/** Not hidden, not `.` or `..`, and nothing that could break a line where the name is shown. */
+const folderPart = (part: string): boolean => part !== '' && !part.startsWith('.') && !/[\p{Cc}\u2028\u2029]/u.test(part);
+
+/** A folder written from its project's folder, such as `Inbox` or `Clients/Inbox`. Links are checked where it is used. */
+export const WatchedFolder = z
+  .string()
+  .transform((s) => s.trim().replace(/\\/g, '/').replace(/\/+$/, ''))
+  .pipe(z.string().max(WATCHED_FOLDER_MAX).refine((s) => s.split('/').every(folderPart), FOLDER_MESSAGE));
+
+/** Starts when files arrive in the folder. Its runs may go online only when `internet` is on (file triggers spec §8.1). */
+export const FilesStart = z.object({ kind: z.literal('files'), folder: WatchedFolder, internet: z.boolean() });
+export type FilesStart = z.infer<typeof FilesStart>;
+
+/** What starts an automation. */
+export const Start = z.discriminatedUnion('kind', [...Schedule.options, FilesStart]);
+export type Start = z.infer<typeof Start>;
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -50,6 +69,10 @@ export function scheduleText(s: Schedule, locale?: string): string {
   const days = s.kind === 'daily' ? 'Every day' : s.kind === 'weekdays' ? 'Weekdays' : `${DAY_NAMES[s.day]}s`;
   return `${days} at ${at}`;
 }
+
+/** Any start in words. */
+export const startText = (s: Start, locale?: string): string =>
+  s.kind === 'files' ? `When files arrive in ${s.folder}` : scheduleText(s, locale);
 
 /** Runs on a day the schedule is active. */
 export const runsPerDay = (s: Schedule): number => (s.kind === 'hours' ? 24 / s.every : 1);

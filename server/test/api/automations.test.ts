@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StateSnapshot, type Automation, type AutomationRun } from '@agent-office/shared';
@@ -18,7 +18,7 @@ let projectId: number;
 const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown) =>
   app.inject({ method, url, headers: { host: 'localhost:7420', 'content-type': 'application/json' }, ...(body === undefined ? {} : { payload: JSON.stringify(body) }) });
 const body = (instructions = 'QUICK', o: Record<string, unknown> = {}) =>
-  ({ name: 'Daily report', schedule: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions }], ...o });
+  ({ name: 'Daily report', start: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions }], ...o });
 const create = async (instructions?: string): Promise<Automation> => (await call('POST', '/api/automations', body(instructions))).json();
 const runNow = async (id: number): Promise<AutomationRun> => (await call('POST', `/api/automations/${id}/run`)).json();
 const lastRun = async (id: number): Promise<AutomationRun> => (await call('GET', `/api/automations/${id}/runs`)).json()[0];
@@ -81,6 +81,32 @@ describe('automation routes', () => {
     expect([gone.statusCode, gone.body]).toEqual([204, '']);
     expect((await call('GET', '/api/automations')).json()).toEqual([]);
   });
+  it('saves one that starts from files, and refuses a folder outside the project', async () => {
+    const start = { kind: 'files', folder: 'Clients\\Inbox', internet: false };
+    const made = await call('POST', '/api/automations', body('QUICK', { start }));
+    expect(made.statusCode).toBe(201);
+    expect(made.json()).toMatchObject({ start: { kind: 'files', folder: 'Clients/Inbox', internet: false }, nextRunAt: null, waitingFiles: 0 });
+    expect(existsSync(join(base, 'proj', 'Clients', 'Inbox'))).toBe(true);
+    expect(StateSnapshot.parse((await call('GET', '/api/state')).json()).automations).toEqual([made.json()]);
+    const refused = await call('POST', '/api/automations', body('QUICK', { start: { ...start, folder: '../x' } }));
+    expect(refused.statusCode).toBe(400);
+    expect(refused.body).toContain('Use a folder inside the project, such as Inbox.');
+    expect(existsSync(join(base, 'x'))).toBe(false);
+    rmSync(join(base, 'proj'), { recursive: true });
+    const missing = await call('PATCH', `/api/automations/${made.json().id}`, { start: { ...start, folder: 'Other' } });
+    expect([missing.statusCode, missing.json().error ?? missing.json().message]).toEqual([409, 'Project folder not found']);
+  });
+  it('runs one for the files in its folder now', async () => {
+    const { id } = (await call('POST', '/api/automations', body('QUICK', { start: { kind: 'files', folder: 'Inbox', internet: false } }))).json();
+    const none = await call('POST', `/api/automations/${id}/run`);
+    expect(none.statusCode).toBe(409);
+    expect(none.body).toContain('There are no files in Inbox.');
+    writeFileSync(join(base, 'proj', 'Inbox', 'a.pdf'), 'x');
+    const started = await call('POST', `/api/automations/${id}/run`);
+    expect([started.statusCode, started.json().files, started.json().trigger]).toEqual([201, ['a.pdf'], 'manual']);
+    await statusIs(id, 'done');
+    expect(await lastRun(id)).toMatchObject({ files: ['a.pdf'], result: 'All good' });
+  });
   it('runs one now and lists its runs, a page at a time', async () => {
     const { id } = await create();
     const started = await call('POST', `/api/automations/${id}/run`);
@@ -99,7 +125,7 @@ describe('automation routes', () => {
   it('400 for a bad body or id', async () => {
     const { id } = await create();
     const step = body().steps[0]!;
-    for (const bad of [{}, body('QUICK', { steps: [step, { ...step, projectId: step.projectId + 1 }] }), body('QUICK', { name: ' ' }), body('QUICK', { schedule: { kind: 'daily', time: '25:00' } })]) {
+    for (const bad of [{}, body('QUICK', { steps: [step, { ...step, projectId: step.projectId + 1 }] }), body('QUICK', { name: ' ' }), body('QUICK', { start: { kind: 'daily', time: '25:00' } })]) {
       expect((await call('POST', '/api/automations', bad)).statusCode).toBe(400);
     }
     expect((await call('PATCH', `/api/automations/${id}`, { nextRunAt: null })).statusCode).toBe(400);

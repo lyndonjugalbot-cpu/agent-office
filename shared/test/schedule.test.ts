@@ -1,6 +1,6 @@
 process.env.TZ = 'America/New_York';
 import { describe, expect, it } from 'vitest';
-import { nextRun, runsPerDay, Schedule, scheduleText } from '../src/schedule.js';
+import { FilesStart, nextRun, runsPerDay, Schedule, scheduleText, Start, startText, WatchedFolder } from '../src/schedule.js';
 
 type Local = [number, number, number, number, number];
 const next = (s: Schedule, local: Local) => nextRun(s, new Date(...local)).toISOString();
@@ -70,3 +70,37 @@ it.each([
   { kind: 'hours', every: 5 }, { kind: 'daily', time: '24:00' }, { kind: 'daily', time: '9:00' }, { kind: 'daily', time: '09:60' },
   { kind: 'weekly', day: 7, time: '09:00' }, { kind: 'monthly', time: '09:00' },
 ])('rejects %j', (s) => expect(Schedule.safeParse(s).success).toBe(false));
+
+describe('a start from files (file triggers spec §4, §5)', () => {
+  const files = { kind: 'files', folder: 'Inbox', internet: false } as const;
+
+  it('is one of the starts, and the four schedules still are', () => {
+    expect(Start.parse(files)).toEqual(files);
+    expect(FilesStart.parse({ ...files, internet: true }).internet).toBe(true);
+    for (const s of [nine, { kind: 'hours', every: 6 }, { kind: 'weekdays', time: '09:00' }, { kind: 'weekly', day: 1, time: '09:00' }]) {
+      expect(Start.parse(s)).toEqual(s);
+    }
+    expect(Schedule.safeParse(files).success).toBe(false);
+    expect(Start.safeParse({ kind: 'files', folder: 'Inbox' }).success).toBe(false);
+    expect(Start.safeParse({ kind: 'email' }).success).toBe(false);
+  });
+  it('takes a folder inside the project and tidies how it is written', () => {
+    for (const [typed, folder] of [['Inbox', 'Inbox'], [' Clients\\Inbox/ ', 'Clients/Inbox'], ['Clients/New files', 'Clients/New files'], ['Inbox//', 'Inbox'], ['x'.repeat(200), 'x'.repeat(200)]]) {
+      expect(WatchedFolder.parse(typed), typed).toBe(folder);
+      expect(Start.parse({ ...files, folder: typed })).toEqual({ ...files, folder });
+    }
+  });
+  it('refuses any other', () => {
+    for (const typed of ['..', 'a/../b', '/abs', '\\\\server\\share', '.git', 'a/.hidden', './Inbox', '', '  ', '/', 'a//b', 'a\nb', 'a\u2028b']) {
+      const r = WatchedFolder.safeParse(typed);
+      expect(r.success, JSON.stringify(typed)).toBe(false);
+      expect(r.error!.issues[0]!.message).toBe('Use a folder inside the project, such as Inbox.');
+    }
+    expect(WatchedFolder.safeParse('x'.repeat(201)).success).toBe(false);
+  });
+  it('says every start in words', () => {
+    expect(startText(files)).toBe('When files arrive in Inbox');
+    expect(startText({ ...files, folder: 'Clients/Inbox' })).toBe('When files arrive in Clients/Inbox');
+    expect(startText(nine, 'en-US')).toBe(scheduleText(nine, 'en-US'));
+  });
+});

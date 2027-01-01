@@ -11,10 +11,12 @@ import { PlanUsageStore } from './claude/plan-usage.js';
 import { SignInHold } from './claude/sign-in-hold.js';
 import { createSettings, type SettingsService } from './config/settings.js';
 import { CodexEngine, realCodexClient } from './providers/codex-engine.js';
+import { codexMcpList, codexToolsOff } from './providers/codex-offline.js';
 import { ProviderAuthRunner, fakeProviderAuthRunner, type ProviderAuth } from './providers/auth.js';
 import { ProviderStatuses, fakeProviderProbes, realProviderProbes, resolveCodexBinary, type ProviderProbes } from './providers/status.js';
 import { EventBus } from './events/bus.js';
-import { SPIKE_FINDINGS } from './gate/findings.js';
+import { SPIKE_FINDINGS, type SpikeFindings } from './gate/findings.js';
+import { keepsCommands } from './gate/offline.js';
 import { execGit } from './git.js';
 import { Jobs } from './jobs/jobs.js';
 import { Projects } from './projects/projects.js';
@@ -48,6 +50,8 @@ export interface AppDeps {
   jobs: Jobs;
   /** Whether a clock starts automations on time. */
   schedulesRun: boolean;
+  /** Whether a run without internet keeps its commands on this computer. */
+  offlineCommands: boolean;
   settings: SettingsService;
   plan: PlanUsageStore;
   claude: ClaudeAuth;
@@ -70,7 +74,7 @@ function pickProbe(o: { engine?: AgentEngine; authProbe?: AuthProbe }, paths: Ap
   return binaryProbe(paths.claudeConfigDir, resolveClaudeBinary());
 }
 
-function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: string): AgentEngine {
+function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: string, findings: SpikeFindings): AgentEngine {
   if (o.engine) return o.engine;
   if (process.env.AGENT_OFFICE_ENGINE === 'fake') {
     const file = process.env.AGENT_OFFICE_FAKE_SCRIPT;
@@ -78,7 +82,7 @@ function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: stri
     return FakeEngine.fromFile(file);
   }
   return new ClaudeAgentEngine({
-    findings: SPIKE_FINDINGS,
+    findings,
     claudeConfigDir: paths.claudeConfigDir,
     blockedRoots: blockedRoots(paths, realHome),
   });
@@ -89,7 +93,8 @@ function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: stri
  * `home` is the app-data base (its `.agent-office` folder; AGENT_OFFICE_HOME, else the home folder).
  * `realHome` is the owner's real home, used by the gate, Projects and the folder browser (R31).
  */
-export function createApp(o: { home?: string; realHome?: string; bundledRosterDir?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth; schedulesRun?: boolean } = {}): AppDeps {
+export function createApp(o: { home?: string; realHome?: string; bundledRosterDir?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth; schedulesRun?: boolean; findings?: SpikeFindings } = {}): AppDeps {
+  const findings = o.findings ?? SPIKE_FINDINGS;
   const paths = appPaths(o.home);
   const realHome = o.realHome ?? homedir();
   ensureAppDirs(paths); // before openStore: the store's folder must exist, owner-only
@@ -156,7 +161,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
   });
   settingsRef = settings;
   const plan = new PlanUsageStore({ store, events });
-  const claudeEngine = pickEngine(o, paths, realHome);
+  const claudeEngine = pickEngine(o, paths, realHome, findings);
   // With a fake engine every provider runs on it (tests, e2e: no tool is ever started). Otherwise ChatGPT runs through
   // the `codex` on PATH, on the owner's ChatGPT sign-in only (spec §5).
   const codexBin = isFake(o) ? null : resolveCodexBinary();
@@ -164,7 +169,8 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     ? fakeProviderAuthRunner()
     : new ProviderAuthRunner({ claudeConfigDir: paths.claudeConfigDir, claudeBin: resolveClaudeBinary, codexBin: resolveCodexBinary }));
   const chatgptEngine = isFake(o) ? claudeEngine : new CodexEngine({
-    client: () => realCodexClient(codexBin),
+    client: (settings) => realCodexClient(codexBin, settings),
+    toolsOff: (cwd, settings) => codexToolsOff(codexMcpList(codexBin, cwd), settings),
     credential: () => (providerStatuses.signedIn('chatgpt') ? 'none' : `chatgpt-${providerStatuses.state('chatgpt')}`),
   });
   const engineFor = (p: Provider): AgentEngine => {
@@ -179,7 +185,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     approvals,
     paths,
     home: realHome,
-    findings: SPIKE_FINDINGS,
+    findings,
     onTaskChanged: (taskId) => events.emit({ type: 'task.updated', task: sched().view(taskId) }),
     onRateLimit: (m) => plan.record(m),
     // An assistant rate_limit error is the plan's limit only with a good sign-in (spec §6.2).
@@ -209,7 +215,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
   });
   jobs = new Jobs({ store, scheduler, team, projects, events, roster });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, jobs, schedulesRun: o.schedulesRun ?? false, settings, plan, claude, providerStatuses, providerAuth, signInHold };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, jobs, schedulesRun: o.schedulesRun ?? false, offlineCommands: keepsCommands(findings), settings, plan, claude, providerStatuses, providerAuth, signInHold };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */

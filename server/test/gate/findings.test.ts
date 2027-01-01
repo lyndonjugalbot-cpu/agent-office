@@ -6,4 +6,7 @@ describe('SPIKE_FINDINGS', () => {
     expect(SPIKE_FINDINGS.verified).toBe(true);
     for (const v of Object.values(SPIKE_FINDINGS.toolNames)) expect(v).toMatch(/^\S+$/);
   });
+
+  it('offline runs keep commands on macOS only, the one place a real run proved it (2027-01-02)', () =>
+    expect(SPIKE_FINDINGS.offlineCommandPlatforms).toEqual(['darwin']));
 });

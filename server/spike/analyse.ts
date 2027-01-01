@@ -232,6 +232,7 @@ export function analyse(o: Observations): Analysis {
     preToolUseTimeoutS: preToolUseCanWait ? HOOK_TIMEOUT_S : 60,
     sandboxEnforcesWrites,
     sandboxOption: o.sandbox,
+    offlineCommandPlatforms: [], // this spike doesn't test it
   };
   return { findings, conclusive, problems, denyMessageEchoed };
 }

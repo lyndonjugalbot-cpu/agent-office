@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { Codex, type ThreadOptions } from '@openai/codex-sdk';
 import type { AgentEngine, EngineMessage, EngineRunParams } from '../runner/engine.js';
 import { newTurnState, translateCodex } from './codex-translate.js';
@@ -26,11 +28,31 @@ export function codexThreadOptions(cwd: string, model: string, readOnly = false)
   };
 }
 
-/** The real client: the `codex` the status check found, without any API key in its environment. */
-export function realCodexClient(bin: string | null): CodexClient {
+/**
+ * The setting that keeps a run from loading Codex settings found in its project (`.codex/config.toml`). They can name
+ * commands that Codex starts outside its sandbox, and anything that writes in the folder can leave some there. Codex
+ * would load them: given a sandbox, it trusts the folder by itself. It looks at the folder and at the repository around
+ * it, so every folder above is named as well. Claude runs don't load a project's settings either.
+ */
+export function ignoreProjectSettings(cwd: string): string {
+  let real = cwd;
+  try {
+    real = realpathSync.native(cwd);
+  } catch {
+    // Not there: the run itself will say so.
+  }
+  const folders = new Set<string>();
+  for (const start of [cwd, real]) for (let dir = start, last = ''; dir !== last; last = dir, dir = dirname(dir)) folders.add(dir);
+  // Codex writes these names in lower case on Windows.
+  if (process.platform === 'win32') for (const f of [...folders]) folders.add(f.toLowerCase());
+  return `projects={${[...folders].map((f) => `${JSON.stringify(f)} = {trust_level = "untrusted"}`).join(', ')}}`;
+}
+
+/** The real client: the `codex` the status check found, without any API key in its environment. `settings`: more of Codex's own, as `key=value`. */
+export function realCodexClient(bin: string | null, settings: string[] = []): CodexClient {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(cleanEnv())) if (v !== undefined) env[k] = v;
-  const codex = new Codex({ ...(bin ? { codexPathOverride: bin } : {}), env, config: CODEX_SANDBOX_CONFIG });
+  const codex = new Codex({ ...(bin ? { codexPathOverride: bin } : {}), env, config: CODEX_SANDBOX_CONFIG, configOverrides: settings });
   return { startThread: (o) => codex.startThread(o), resumeThread: (id, o) => codex.resumeThread(id, o) };
 }
 
@@ -47,7 +69,13 @@ const aborted = (signal: AbortSignal): Promise<'aborted'> =>
  * `permissions` are not used: the sandbox is the fence (spec §7).
  */
 export class CodexEngine implements AgentEngine {
-  constructor(private d: { client: () => CodexClient; credential: () => string; now?: () => number }) {}
+  constructor(private d: {
+    client: (settings: string[]) => CodexClient;
+    credential: () => string;
+    /** These settings, and those that turn off the owner's own Codex tools; it throws when it can't (see `codexToolsOff`). */
+    toolsOff: (cwd: string, settings: string[]) => Promise<string[]>;
+    now?: () => number;
+  }) {}
 
   async *run(p: EngineRunParams): AsyncIterable<EngineMessage> {
     const credential = this.d.credential();
@@ -63,7 +91,10 @@ export class CodexEngine implements AgentEngine {
     if (p.abortSignal.aborted) return;
     p.abortSignal.addEventListener('abort', stop, { once: true });
     try {
-      const client = this.d.client();
+      const always = [ignoreProjectSettings(p.cwd)];
+      const settings = p.offline ? await this.d.toolsOff(p.cwd, always) : always;
+      if (inner.signal.aborted) return;
+      const client = this.d.client(settings);
       const options = codexThreadOptions(p.cwd, p.model, p.readOnly === true);
       const thread = p.resumeSessionId ? client.resumeThread(p.resumeSessionId, options) : client.startThread(options);
       const input = p.resumeSessionId ? p.prompt : `${p.systemPromptAppend}\n\n${p.prompt}`;

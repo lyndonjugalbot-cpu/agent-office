@@ -80,7 +80,7 @@ describe('shared schemas', () => {
 
 describe('automation bodies', () => {
   const step = { agentId: 1, projectId: 1, instructions: 'Write the report' };
-  const body = { name: ' Daily report ', schedule: { kind: 'daily', time: '09:00' }, steps: [step] };
+  const body = { name: ' Daily report ', start: { kind: 'daily', time: '09:00' }, steps: [step] };
 
   it('trims the name, and is on unless told otherwise', () =>
     expect(CreateAutomationBody.parse(body)).toEqual({ ...body, name: 'Daily report', enabled: true }));
@@ -99,6 +99,12 @@ describe('automation bodies', () => {
   });
   it('needs instructions', () => {
     expect(CreateAutomationBody.safeParse({ ...body, steps: [{ ...step, instructions: '' }] }).success).toBe(false);
+  });
+  it('starts from a folder of files as well as on a schedule', () => {
+    const start = { kind: 'files', folder: 'Inbox', internet: false };
+    expect(CreateAutomationBody.parse({ ...body, start: { ...start, folder: 'Inbox/' } }).start).toEqual(start);
+    expect(EditAutomationBody.parse({ start })).toEqual({ start });
+    expect(CreateAutomationBody.safeParse({ ...body, start: { ...start, folder: '../Inbox' } }).success).toBe(false);
   });
   it('an edit takes any of the fields, never fills one in, and rejects unknown ones', () => {
     expect(EditAutomationBody.parse({ name: 'New' })).toEqual({ name: 'New' });

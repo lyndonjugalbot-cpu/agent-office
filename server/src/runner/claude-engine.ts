@@ -7,6 +7,7 @@ import { resolveClaudeBinary } from '../claude/binary.js';
 import { AbortError } from '../errors.js';
 import type { SpikeFindings, ToolNames } from '../gate/findings.js';
 import { assertPreToolUseTimeout, CHECK_FAILED_MESSAGE, TIMED_OUT_MESSAGE } from '../gate/handlers.js';
+import { OFFLINE_NETWORK, offlineTools } from '../gate/offline.js';
 
 export { PRE_TOOL_USE_TIMEOUT_MESSAGE } from '../gate/handlers.js';
 export { NOT_SIGNED_IN_MESSAGE } from './explain-error.js';
@@ -93,8 +94,8 @@ export function agentTools(t: ToolNames): string[] {
   return [t.read, t.write, t.edit, t.notebookEdit, t.glob, t.grep, t.bash, t.webSearch, t.webFetch];
 }
 
-/** The spike's sandbox value with the fields the gate relies on forced on top (F1). */
-export function enforcedSandbox(fromSpike: Record<string, unknown> | null, blockedRoots: readonly string[]): SandboxSettings {
+/** The spike's sandbox value with the fields the gate relies on forced on top (F1). An offline run reaches no website. */
+export function enforcedSandbox(fromSpike: Record<string, unknown> | null, blockedRoots: readonly string[], offline = false): SandboxSettings {
   // Fields that weaken the sandbox are never passed on from the spike value (the SDK documents each as reducing
   // security): commands run outside it, ignored violations, the weaker nested/network modes, user namespaces and
   // Apple Events.
@@ -108,6 +109,7 @@ export function enforcedSandbox(fromSpike: Record<string, unknown> | null, block
   const credentials = base.credentials ?? {};
   return {
     ...base,
+    ...(offline ? { network: OFFLINE_NETWORK } : {}),
     // The gate lets Bash run without asking when the sandbox enforces writes, so the sandbox must be on (or the
     // run must fail), and a sandboxed command must still go through canUseTool.
     enabled: true,
@@ -186,8 +188,8 @@ export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Optio
     strictMcpConfig: true,
     permissionMode: 'default',
     env: agentEnv(d.claudeConfigDir),
-    tools: p.readOnly ? [t.read, t.glob, t.grep] : agentTools(t),
-    disallowedTools: [t.subagent],
+    tools: p.readOnly ? [t.read, t.glob, t.grep] : p.offline ? offlineTools(findings) : agentTools(t),
+    disallowedTools: p.offline ? [t.subagent, t.webSearch, t.webFetch] : [t.subagent],
     maxTurns: p.stepLimit,
     abortController: d.abortController,
     canUseTool,
@@ -202,7 +204,7 @@ export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Optio
   }
   if (findings.sandboxEnforcesWrites) {
     if (d.blockedRoots.length === 0) throw new Error(NO_BLOCKED_ROOTS_MESSAGE);
-    options.sandbox = enforcedSandbox(findings.sandboxOption, d.blockedRoots);
+    options.sandbox = enforcedSandbox(findings.sandboxOption, d.blockedRoots, p.offline);
     // Sent as one flag before anything runs. It holds folder paths and no credentials; unset, a later SDK would change how.
     options.settingsDelivery = 'argv';
   }

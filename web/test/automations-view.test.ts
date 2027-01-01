@@ -1,36 +1,45 @@
-import type { Automation, AutomationRun } from '@agent-office/shared';
+import type { Automation, AutomationRun, Start } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import {
-  agentsText, dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, nextRunText, planNote, runLine, whenText, withKind, type AutomationDraft,
+  agentsText, dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, nextRunText, planNote, runLine, startsText, summarizeFilesDraft,
+  whenText, withKind, type AutomationDraft,
 } from '../src/panels/automations/view';
 
 const automation = (over: Partial<Automation> = {}): Automation => ({
-  id: 1, name: 'Tidy up', enabled: true, schedule: { kind: 'weekly', day: 1, time: '18:30' },
+  id: 1, name: 'Tidy up', enabled: true, start: { kind: 'weekly', day: 1, time: '18:30' },
   steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', checkAfter: false }],
-  nextRunAt: null, offReason: null, lastRun: null, lastTaskId: null, problem: null, ...over,
+  nextRunAt: null, offReason: null, lastRun: null, lastTaskId: null, waitingFiles: 0, problem: null, ...over,
 });
 const run = (over: Partial<AutomationRun> = {}): AutomationRun => ({
   id: 1, automationId: 1, trigger: 'schedule', dueAt: '2026-12-29T09:00:00.000Z', createdAt: '2026-12-29T09:00:00.000Z',
-  skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', jobId: null, jobStatus: null, steps: [], ...over,
+  skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', files: [], jobId: null, jobStatus: null, steps: [], ...over,
 });
+const FILES: Start = { kind: 'files', folder: 'Inbox', internet: false };
 const full: AutomationDraft = { ...emptyDraft(), name: 'Tidy up', agentId: 2, projectId: 3, instructions: 'Tidy the notes' };
 
 describe('drafts', () => {
   it('an empty draft runs daily at 9:00', () => {
-    expect(emptyDraft()).toEqual({ name: '', agentId: null, projectId: null, instructions: '', schedule: { kind: 'daily', time: '09:00' } });
+    expect(emptyDraft()).toEqual({ name: '', agentId: null, projectId: null, instructions: '', start: { kind: 'daily', time: '09:00' } });
     expect(emptyDraft()).not.toHaveProperty('budget');
   });
 
   it('the daily report fills in everything but the agent and project', () =>
     expect(dailyReportDraft()).toEqual({
-      name: 'Daily project report', agentId: null, projectId: null, schedule: { kind: 'daily', time: '09:00' },
+      name: 'Daily project report', agentId: null, projectId: null, start: { kind: 'daily', time: '09:00' },
       instructions:
         "Review this project folder and write a short report in reports/, named with today's date (for example 2027-01-15.md). Cover what changed recently, what needs attention, and suggested next steps. Don't change any other files.",
     }));
 
+  it('the files one fills in everything but the agent and project too', () =>
+    expect(summarizeFilesDraft()).toEqual({
+      name: 'Summarize files I drop in', agentId: null, projectId: null, start: FILES,
+      instructions:
+        "Read each new file and write a short summary of it in Summaries/, in a Markdown file named after it (for example Summaries/invoice 12.pdf.md). Skip a file that already has a summary there. Don't change the files themselves.",
+    }));
+
   it('a complete draft becomes the request, trimmed', () =>
     expect(draftBody({ ...full, name: ' Tidy up ', instructions: ' Tidy the notes\n' })).toEqual({
-      name: 'Tidy up', enabled: true, schedule: { kind: 'daily', time: '09:00' },
+      name: 'Tidy up', enabled: true, start: { kind: 'daily', time: '09:00' },
       steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', checkAfter: false }],
     }));
 
@@ -40,13 +49,21 @@ describe('drafts', () => {
     ['no agent', { agentId: null }],
     ['no project', { projectId: null }],
     ['blank instructions', { instructions: ' \n' }],
-    ['a cleared time', { schedule: { kind: 'daily', time: '' } }],
+    ['a cleared time', { start: { kind: 'daily', time: '' } }],
+    ['a folder outside the project', { start: { ...FILES, folder: '../x' } }],
+    ['a cleared folder', { start: { ...FILES, folder: ' ' } }],
   ])('%s is not ready to save', (_, over) => expect(draftBody({ ...full, ...over })).toBeNull());
 
   it('an automation survives the trip through the form', () => {
     const a = automation();
-    expect(draftBody(draftOf(a))).toEqual({ name: a.name, enabled: true, schedule: a.schedule, steps: a.steps });
+    expect(draftBody(draftOf(a))).toEqual({ name: a.name, enabled: true, start: a.start, steps: a.steps });
+    const files = automation({ start: { ...FILES, folder: 'Clients/Inbox', internet: true } });
+    expect(draftBody(draftOf(files))!.start).toEqual(files.start);
+    expect(editBody(draftOf(files))!.start).toEqual(files.start);
   });
+
+  it('a folder is saved as the server would write it', () =>
+    expect(draftBody({ ...full, start: { ...FILES, folder: ' Clients\\Inbox/ ' } })!.start).toEqual({ ...FILES, folder: 'Clients/Inbox' }));
 
   it('a draft made from an automation saved with step budgets saves without them (no-budgets spec §7)', () => {
     // As a 0.3.0 server answered: every step carries a budget.
@@ -96,7 +113,7 @@ describe('pipeline drafts', () => {
 describe('editBody', () => {
   it('never says on or off, so editing a switched-off automation leaves it off', () => {
     const a = automation({ enabled: false });
-    expect(editBody({ ...draftOf(a), name: 'New name' })).toEqual({ name: 'New name', schedule: a.schedule, steps: a.steps });
+    expect(editBody({ ...draftOf(a), name: 'New name' })).toEqual({ name: 'New name', start: a.start, steps: a.steps });
   });
   it('is null while incomplete', () => expect(editBody({ ...draftOf(automation()), name: '' })).toBeNull());
 });
@@ -109,10 +126,19 @@ describe('schedules', () => {
     expect(withKind({ kind: 'daily', time: '07:15' }, 'hours')).toEqual({ kind: 'hours', every: 6 });
   });
 
+  it('files start with Inbox and no internet, and a time after them is 9:00', () => {
+    expect(withKind({ kind: 'daily', time: '07:15' }, 'files')).toEqual(FILES);
+    expect(withKind({ ...FILES, folder: 'Mine' } as Start, 'files')).toEqual({ ...FILES, folder: 'Mine' });
+    expect(withKind(FILES, 'weekdays')).toEqual({ kind: 'weekdays', time: '09:00' });
+    expect(withKind(FILES, 'weekly')).toEqual({ kind: 'weekly', day: 1, time: '09:00' });
+    expect(withKind(FILES, 'hours')).toEqual({ kind: 'hours', every: 6 });
+  });
+
   it('notes how much an hourly schedule uses the plan', () => {
     expect(planNote({ kind: 'hours', every: 1 })).toBe("This runs 24 times a day and counts against your plan's limits.");
     expect(planNote({ kind: 'hours', every: 12 })).toBe("This runs 2 times a day and counts against your plan's limits.");
     expect(planNote({ kind: 'daily', time: '09:00' })).toBeNull();
+    expect(planNote(FILES)).toBeNull();
   });
 
   it('says when something runs or ran', () => {
@@ -132,6 +158,17 @@ it('says when an automation runs next, and never promises a time that has passed
   expect(text(new Date(2026, 11, 28, 9, 0))).toBe('Due since yesterday at 9:00 AM');
   expect(text(new Date(2026, 11, 26, 9, 0))).toBe('Due since Sat, Dec 26 at 9:00 AM');
   expect(text(null)).toBe('Off');
+});
+
+it('says what an automation that starts from files is doing', () => {
+  const now = new Date(2026, 11, 29, 8, 0);
+  const text = (over: Partial<Automation>): string => startsText(automation(over), now, 'en-US').replace(/\s/g, ' ');
+  expect(text({ start: FILES })).toBe('Watching');
+  expect(text({ start: FILES, waitingFiles: 1 })).toBe('1 file waiting');
+  expect(text({ start: FILES, waitingFiles: 3 })).toBe('3 files waiting');
+  expect(text({ start: FILES, enabled: false })).toBe('Off');
+  expect(text({ nextRunAt: new Date(2026, 11, 29, 9, 0).toISOString() })).toBe('Next run: Today at 9:00 AM');
+  expect(text({ enabled: false })).toBe('Off');
 });
 
 it('hasProblem is true when any automation needs attention', () => {
@@ -167,6 +204,12 @@ describe('runLine', () => {
   it('counts declined steps', () => {
     expect(runLine(run({ declined: 1 })).notes).toEqual(['1 risky step declined']);
     expect(runLine(run({ declined: 2 })).notes).toEqual(['2 risky steps declined']);
+  });
+  it('counts the files it was for, also when it never started', () => {
+    expect(runLine(run({ files: ['a.pdf'] })).notes).toEqual(['1 file']);
+    expect(runLine(run({ files: Array.from({ length: 12 }, (_, i) => `${i}.pdf`), declined: 1 })).notes).toEqual(['12 files', '1 risky step declined']);
+    expect(runLine(run({ files: ['a.pdf', 'b.pdf'], skipReason: 'could_not_start', skipCount: 1, taskId: null, status: null })))
+      .toMatchObject({ status: "Couldn't start", notes: ['2 files'] });
   });
   it('never says what a run used (no-budgets spec §4)', () => {
     const line = runLine(run({ costUsd: 0.5, declined: 1 }));

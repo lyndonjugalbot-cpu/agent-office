@@ -21,6 +21,8 @@ export interface EngineRunParams {
   abortSignal: AbortSignal;
   /** Reading only: no commands, no changes, nothing online (the CEO, CEO spec §4). */
   readOnly?: boolean;
+  /** No website: the web tools are gone, and so are commands unless the sandbox is proven to keep them offline. */
+  offline?: boolean;
 }
 
 /**

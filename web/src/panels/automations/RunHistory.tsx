@@ -24,10 +24,10 @@ function RunRow({ run, now, onOpen }: { run: AutomationRun; now: Date; onOpen: (
     </>
   );
   const box = 'block w-full rounded-lg bg-night-2 px-3 py-2 text-left';
-  // A run that never started has no activity to open.
+  // A run that never started has no activity to open, but it can have files to show.
   return (
     <li>
-      {run.taskId === null && run.jobId === null ? (
+      {run.taskId === null && run.jobId === null && run.files.length === 0 ? (
         <div data-testid={`run-row-${run.id}`} className={box}>{text}</div>
       ) : (
         <button data-testid={`run-row-${run.id}`} className={`${box} outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-accent`} onClick={onOpen}>{text}</button>
@@ -92,7 +92,17 @@ export function RunHistory({ automation }: { automation: Automation }) {
     return (
       <div data-testid="run-details" className="space-y-3">
         <button className={back} onClick={() => closeRun(open)}>All runs</button>
-        {open.jobId === null ? <ActivityTab taskId={open.taskId} /> : <PipelineRun run={open} />}
+        {open.files.length > 0 && (
+          <div className="space-y-1">
+            <h3 className="text-xs text-muted">Files</h3>
+            <ul data-testid="run-files" className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg bg-night-2 px-3 py-2 text-xs">
+              {open.files.map((name) => <li key={name} className="break-words">{name}</li>)}
+            </ul>
+          </div>
+        )}
+        {open.jobId !== null ? <PipelineRun run={open} />
+          : open.taskId !== null ? <ActivityTab taskId={open.taskId} />
+          : <p className="text-muted">{runLine(open).status}</p>}
       </div>
     );
   }

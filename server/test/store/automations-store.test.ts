@@ -5,15 +5,16 @@ import type { TaskStatus } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NotFoundError } from '../../src/errors.js';
 import { openStore } from '../../src/store/store.js';
-import type { AutomationRow, AutomationRunRow, Store, TaskInsert } from '../../src/store/types.js';
+import type { AutomationFileRow, AutomationRow, AutomationRunRow, Store, TaskInsert } from '../../src/store/types.js';
 
 const AT = '2026-12-29T09:00:00.000Z';
 const automation = (o: Partial<AutomationRow> = {}): Omit<AutomationRow, 'id'> => ({
-  name: 'Daily report', enabled: true, scheduleJson: '{"kind":"daily","time":"09:00"}', nextRunAt: AT, offReason: null,
-  createdAt: AT, updatedAt: AT, deletedAt: null, ...o,
+  name: 'Daily report', enabled: true, startJson: '{"kind":"daily","time":"09:00"}', nextRunAt: AT, offReason: null,
+  createdAt: AT, updatedAt: AT, deletedAt: null, filesPath: null, followOns: 0, ...o,
 });
 const run = (automationId: number, o: Partial<AutomationRunRow> = {}): Omit<AutomationRunRow, 'id'> => ({
-  automationId, trigger: 'schedule', dueAt: AT, createdAt: AT, skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false, ...o,
+  automationId, trigger: 'schedule', dueAt: AT, createdAt: AT, skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false,
+  filesJson: null, internet: true, ...o,
 });
 const task = (o: Partial<TaskInsert> = {}): TaskInsert => ({
   projectId: 1, agentId: 1, instructions: 'do', status: 'done', budgetUsd: 1, costUsd: 0, sessionId: null,
@@ -175,6 +176,88 @@ it('007 upgrades a version 6 database and keeps its tasks as the owner\'s own', 
     const up = openStore(file);
     expect(up.tasks.get(1)).toMatchObject({ instructions: 'i', automationRunId: null });
     expect(up.automations.list()).toEqual([]);
+    up.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('automation files', () => {
+  const file = (name: string, o: Partial<AutomationFileRow> = {}) =>
+    ({ name, size: 10, modifiedMs: 1_000, firstSeenAt: AT, handled: false, runId: null, duringRun: false, ...o });
+  const LATER = '2026-12-29T09:01:00.000Z';
+
+  it('keeps one record for each automation and name, oldest first', () => {
+    const [a, b] = [s.automations.insert(automation()).id, s.automations.insert(automation()).id];
+    s.automationFiles.put(a, file('b.pdf', { firstSeenAt: LATER }));
+    s.automationFiles.put(a, file('z.pdf'));
+    s.automationFiles.put(a, file('a.pdf'));
+    s.automationFiles.put(b, file('a.pdf', { size: 99 }));
+    s.automationFiles.put(a, file('a.pdf', { size: 20, modifiedMs: 2_000, handled: true, runId: 7, duringRun: true }));
+    const rows = s.automationFiles.list(a);
+    expect(rows.map((f) => f.name)).toEqual(['a.pdf', 'z.pdf', 'b.pdf']);
+    expect(rows[0]).toEqual({ id: rows[0]!.id, automationId: a, ...file('a.pdf', { size: 20, modifiedMs: 2_000, handled: true, runId: 7, duringRun: true }) });
+    s.automationFiles.remove(a, ['a.pdf', 'never there']);
+    expect(s.automationFiles.list(a).map((f) => f.name)).toEqual(['z.pdf', 'b.pdf']);
+    s.automationFiles.remove(a);
+    expect(s.automationFiles.list(a)).toEqual([]);
+    expect(s.automationFiles.list(b)).toMatchObject([{ name: 'a.pdf', size: 99 }]);
+  });
+  it('a file automation and its run keep what they were given', () => {
+    const a = s.automations.insert(automation({ nextRunAt: null, filesPath: '/p/Inbox', followOns: 2 }));
+    expect(s.automations.get(a.id)).toMatchObject({ filesPath: '/p/Inbox', followOns: 2 });
+    const r = s.automationRuns.insert(run(a.id, { trigger: 'files', filesJson: '{"folder":"Inbox","names":["a.pdf"]}', internet: false }));
+    expect(s.automationRuns.get(r.id)).toMatchObject({ trigger: 'files', filesJson: '{"folder":"Inbox","names":["a.pdf"]}', internet: false });
+  });
+  it('without them, the database fills in a run that may go online and an automation that watches nothing', () => {
+    const { filesPath: _p, followOns: _f, ...a } = automation();
+    const id = s.automations.insert(a).id;
+    expect(s.automations.get(id)).toMatchObject({ filesPath: null, followOns: 0 });
+    const { filesJson: _j, internet: _i, ...r } = run(id);
+    expect(s.automationRuns.insert(r)).toMatchObject({ filesJson: null, internet: true });
+  });
+  it('workedSince: a run of any automation in the project was going at some point since then', () => {
+    const other = s.projects.insert({ name: 'Q', folderPath: '/q', brief: '', createdAt: AT }).id;
+    const runId = s.automationRuns.insert(run(s.automations.insert(automation()).id)).id;
+    const worked = (o: Partial<TaskInsert>) => {
+      const t = s.tasks.insert(task({ automationRunId: runId, startedAt: AT, ...o }));
+      const answer = s.automationRuns.workedSince(1, AT);
+      s.tasks.update(t.id, { status: 'done', startedAt: AT, finishedAt: '2026-01-01T00:00:00.000Z' });
+      return answer;
+    };
+    for (const status of ['working', 'waiting_for_you', 'waiting_for_plan', 'queued'] as const) expect(worked({ status }), status).toBe(true);
+    expect(worked({ status: 'done', finishedAt: LATER })).toBe(true);
+    expect(worked({ status: 'done', finishedAt: '2026-12-29T08:59:00.000Z' })).toBe(false);
+    expect(worked({ status: 'queued', startedAt: null })).toBe(false);
+    expect(worked({ status: 'working', projectId: other })).toBe(false);
+    expect(worked({ status: 'working', automationRunId: null })).toBe(false);
+  });
+});
+
+it('012 upgrades a 0.3.2 database and keeps its schedules, runs and history', async () => {
+  const { default: Database } = await import('better-sqlite3');
+  const dir = mkdtempSync(join(tmpdir(), 'ao-db-'));
+  try {
+    const file = join(dir, 'o.db');
+    const folder = new URL('../../migrations/', import.meta.url);
+    const v11 = new Database(file);
+    for (const m of readdirSync(folder).filter((f) => f.endsWith('.sql') && f < '012').sort()) v11.exec(readFileSync(new URL(m, folder), 'utf8'));
+    v11.pragma('user_version = 11');
+    v11.exec("INSERT INTO hired_agents (roster_slug, division, nickname, emoji, color, model, persona_snapshot, persona_hash, desk_index, hired_at) VALUES ('a','d','n','e','c','claude-opus-5-6','p','h',0,'t')");
+    v11.exec("INSERT INTO projects (name, folder_path, created_at) VALUES ('p','/p','t')");
+    v11.prepare("INSERT INTO automations (name, enabled, schedule_json, next_run_at, created_at, updated_at) VALUES ('Daily', 1, ?, ?, 't', 't')").run('{"kind":"daily","time":"09:00"}', AT);
+    v11.exec("INSERT INTO automation_steps (automation_id, position, agent_id, project_id, instructions, budget_usd) VALUES (1,0,1,1,'i',0)");
+    v11.prepare("INSERT INTO automation_runs (automation_id, trigger, due_at, created_at) VALUES (1,'schedule',?,?)").run(AT, AT);
+    v11.exec("INSERT INTO tasks (project_id, agent_id, instructions, status, budget_usd, created_at, automation_run_id) VALUES (1,1,'i','interrupted',0,'t',1)");
+    v11.close();
+    const up = openStore(file);
+    expect(up.automations.get(1)).toMatchObject({
+      name: 'Daily', enabled: true, startJson: '{"kind":"daily","time":"09:00"}', nextRunAt: AT, filesPath: null, followOns: 0,
+    });
+    expect(up.automations.steps(1)).toMatchObject([{ agentId: 1, projectId: 1, instructions: 'i' }]);
+    expect(up.automationRuns.latest(1)).toMatchObject({ trigger: 'schedule', dueAt: AT, filesJson: null, internet: true });
+    expect(up.automationRuns.latestTask(1)).toMatchObject({ status: 'interrupted', automationRunId: 1 });
+    expect(up.automationFiles.list(1)).toEqual([]);
     up.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

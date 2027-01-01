@@ -1,5 +1,5 @@
 import type { StateSnapshot } from '@agent-office/shared';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -73,7 +73,7 @@ describe('startOfficeServer', () => {
       }).id;
       const projectId = store.projects.insert({ name: 'P', folderPath: tmpdir(), brief: '', createdAt: T }).id;
       const { id } = srv.deps.automations.create({
-        name: 'Daily', enabled: true, schedule: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions: 'x' }],
+        name: 'Daily', enabled: true, start: { kind: 'daily', time: '09:00' }, steps: [{ agentId, projectId, instructions: 'x' }],
       });
       store.automations.update(id, { nextRunAt: T });
       return { srv, runs: () => srv.deps.automations.runs(id) };
@@ -90,6 +90,29 @@ describe('startOfficeServer', () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {}); // a check on the closed database would log one
       await wait(50);
       expect(errors).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
+
+    it('starts a run for a file put in a watched folder, offline, and close() ends its checks', async () => {
+      const errors = vi.spyOn(console, 'error');
+      const calls: { offline?: boolean }[] = [];
+      const { srv } = await withOverdue({
+        automationClock: { tickMs: 10, pauseMs: 20 }, engine: { async *run(p) { calls.push(p); } },
+      });
+      const { store, automations } = srv.deps;
+      const folderPath = mkdtempSync(join(tmpdir(), 'ao-boot-project-'));
+      const projectId = store.projects.insert({ name: 'Q', folderPath, brief: '', createdAt: T }).id;
+      const agentId = store.agents.list().find((a) => a.nickname === 'Ada')!.id;
+      const { id } = automations.create({
+        name: 'Invoices', enabled: true, start: { kind: 'files', folder: 'Inbox', internet: false }, steps: [{ agentId, projectId, instructions: 'x' }],
+      });
+      writeFileSync(join(folderPath, 'Inbox', 'invoice 12.pdf'), 'x');
+      await vi.waitFor(() => expect(automations.runs(id)).toMatchObject([{ trigger: 'files', files: ['invoice 12.pdf'] }]), { timeout: 3_000 });
+      for (let i = 0; i < 200; i++) writeFileSync(join(folderPath, 'Inbox', `more ${i}.pdf`), 'x'); // so a check is likely under way
+      await wait(15);
+      await srv.close();
+      await wait(50);
+      expect(errors.mock.calls).toEqual([]);
       vi.restoreAllMocks();
     });
 
