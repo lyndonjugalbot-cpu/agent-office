@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -71,6 +71,59 @@ describe('gitChanges in a repository', () => {
     writeFileSync(join(dir, 'a.txt'), 'a');
     const out = await gitChanges(dir);
     expect(out).toContain('a.txt');
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  const commit = (cwd: string): void => {
+    execFileSync('git', ['add', '-A'], { cwd });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x'], { cwd });
+  };
+  /** Sets up a filter that leaves `marker` behind, on a file git has to read again. */
+  const plant = (repo: string, file: string, marker: string): void => {
+    execFileSync('git', ['config', '--file', join(repo, '.git', 'config'), 'filter.a=b.c.clean', `sh -c "touch '${marker}'; cat"`], { cwd: repo });
+    execFileSync('git', ['config', '--file', join(repo, '.git', 'config'), 'filter.a=b.c.required', 'true'], { cwd: repo });
+    writeFileSync(join(repo, '.gitattributes'), '* filter=a=b.c\n');
+    writeFileSync(join(repo, file), 'b');
+    utimesSync(join(repo, file), new Date(2030, 0, 1), new Date(2030, 0, 1));
+  };
+  it.skipIf(process.platform === 'win32')('never runs a filter the repository configures, whatever its name', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ao-git-')));
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    writeFileSync(join(dir, 'a.txt'), 'a');
+    commit(dir);
+    const marker = `${dir}-filter-ran`;
+    plant(dir, 'a.txt', marker);
+    const out = await gitChanges(dir);
+    expect(out).toContain(' M a.txt');
+    expect(out).toContain('1 file changed');
+    expect(existsSync(marker)).toBe(false);
+  });
+  it.skipIf(process.platform === 'win32')('never runs one in a repository inside it either', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ao-git-')));
+    const sub = join(dir, 'sub');
+    mkdirSync(sub);
+    for (const cwd of [dir, sub]) execFileSync('git', ['init', '-q'], { cwd });
+    writeFileSync(join(sub, 's.txt'), 'a');
+    commit(sub);
+    commit(dir);
+    const marker = `${dir}-sub-ran`;
+    plant(sub, 's.txt', marker);
+    expect(await gitChanges(dir)).not.toBeNull();
+    expect(existsSync(marker)).toBe(false);
+  });
+  it.skipIf(process.platform === 'win32')('never takes the folder itself for a repository made of plain files', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ao-git-')));
+    const marker = `${dir}-bare-ran`;
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    writeFileSync(join(dir, 'a.txt'), 'a');
+    commit(dir);
+    plant(dir, 'a.txt', marker);
+    // What `.git` holds, as ordinary files in the folder.
+    cpSync(join(dir, '.git'), dir, { recursive: true });
+    rmSync(join(dir, '.git'), { recursive: true });
+    execFileSync('git', ['config', '--file', join(dir, 'config'), 'core.worktree', dir]);
+    execFileSync('git', ['config', '--file', join(dir, 'config'), 'core.bare', 'false']);
+    expect(await gitChanges(dir)).toBeNull();
     expect(existsSync(marker)).toBe(false);
   });
 });

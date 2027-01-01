@@ -19,6 +19,7 @@ import { Runner, type RunOutcome } from '../../src/runner/runner.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store, TaskRow } from '../../src/store/types.js';
 import { Team } from '../../src/team/team.js';
+import * as handoff from '../../src/tasks/handoff.js';
 import { TaskScheduler } from '../../src/tasks/scheduler.js';
 
 const T = '2026-12-01T10:00:00.000Z';
@@ -1275,6 +1276,31 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       expect(waits).toHaveLength(2);
       expect((waits[1]!.detail as { resetsAt?: string } | null)?.resetsAt).toBe(later.toISOString());
       expect(waits[1]!.summary).toContain('Waiting for your Claude plan');
+    });
+
+    it('git is not run in the folder when the run was kept off the internet: its files may be hostile', async () => {
+      const git = vi.spyOn(handoff, 'gitChanges');
+      try {
+        wireBoth([], [COST(0), COST(0)]);
+        plan.limit(new Date(E * 1000));
+        const a = store.automations.insert({
+          name: 'Files', enabled: true, startJson: JSON.stringify({ kind: 'files', folder: 'Inbox', internet: false }), nextRunAt: null, offReason: null,
+          createdAt: nowDate.toISOString(), updatedAt: nowDate.toISOString(), deletedAt: null,
+        });
+        const run = (internet: boolean) => store.automationRuns.insert({
+          automationId: a.id, trigger: 'files', dueAt: nowDate.toISOString(), createdAt: nowDate.toISOString(), skipReason: null, skipCount: 0, resumed: false,
+          unattended: true, asksClosed: false, internet,
+        });
+        for (const [internet, calls] of [[false, 0], [true, 1]] as const) {
+          const t = row({ status: 'waiting_for_plan', finishedAt: null, nextPrompt: null, automationRunId: run(internet).id });
+          sched.kick();
+          await until(() => status(t.id) === 'done');
+          expect(git, `internet: ${internet}`).toHaveBeenCalledTimes(calls);
+        }
+        expect(gptEngine.calls[0]!.prompt).toContain('No git summary of the project folder is available.');
+      } finally {
+        git.mockRestore();
+      }
     });
 
     it('a Claude limit moves the task to ChatGPT, from a handoff, and finishes there', async () => {

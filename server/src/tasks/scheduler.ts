@@ -13,6 +13,7 @@ import { redactSecrets } from '../redact.js';
 import { explainError } from '../runner/explain-error.js';
 import { buildFirstPrompt, taskInstructions } from '../runner/persona.js';
 import { filesNote } from '../automations/files-note.js';
+import { isOffline } from '../gate/offline.js';
 import { buildHandoff, gitChanges } from './handoff.js';
 import { isSignInFailure, type RunOutcome, type Runner } from '../runner/runner.js';
 import type { Store, TaskRow } from '../store/types.js';
@@ -344,7 +345,8 @@ export class TaskScheduler {
       const before = store.tasks.get(taskId);
       const project = before && store.projects.get(before.projectId);
       if (!before || !project) return;
-      const changes = await gitChanges(project.folderPath);
+      // Files from someone else can set up commands for git to run, so git isn't run where they may have (file triggers spec §8.1).
+      const changes = isOffline(store, before) ? null : await gitChanges(project.folderPath);
       const row = store.tasks.get(taskId);
       if (!row || this.active.has(taskId) || !(['queued', 'waiting_for_plan'] as TaskStatus[]).includes(row.status)) return;
       const own = this.ownProvider(row);
