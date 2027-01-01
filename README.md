@@ -94,13 +94,14 @@ team does what.
   can't be fired. Planning uses a little of your plan, as any agent's work does.
 - **One job runs in a project at a time.** Others wait their turn.
 
-An automation can have up to six steps in one project too. They run the same way, on its schedule.
+An automation can have up to six steps in one project too. They run the same way, each time it starts.
 
 ## Automations
 
-An automation gives an agent the same task on a schedule: every few hours, every day, on weekdays or once a week.
+An automation gives an agent the same task on a schedule (every few hours, every day, on weekdays or once a week), or
+when files arrive in a folder.
 Create one on the **Automations** screen, where you also see every run and its result. The ready-made **daily project
-report** is a good first one.
+report** and **Summarize files I drop in** are good first ones.
 
 - **They run on your computer**, so it has to be on and awake, with Agent Office open. In the desktop app, closing the
   window leaves it running in the menu bar or tray. **Settings → Background** has that switch and one to start the app
@@ -112,13 +113,28 @@ report** is a good first one.
 - **A run that a restart or sleep interrupts** resumes by itself once.
 - **Every run counts against your plan's limits.** Each run stops after 60 steps, and Continue picks it up from there.
 
-Schedules run only in the desktop app. `pnpm start` and `pnpm dev` leave them off, so development doesn't use your plan;
-start the server with `AGENT_OFFICE_AUTOMATIONS=1` to turn them on. **Run now** works everywhere.
+### When files arrive
+
+Choose **When files arrive** and name a folder inside the project, such as `Inbox`. The app makes the folder if it isn't
+there, looks at it every 30 seconds, and starts a run once the new files have stopped changing.
+
+- **One run takes all the new files**, up to 50 at a time. Files that arrive during a run go into the next one.
+- **Only a new name counts.** Files already there when you save or switch on the automation are left alone, and so is a
+  file you change or replace under the same name. **Run now** takes everything in the folder, old or new.
+- **Ignored:** empty files, hidden files, unfinished downloads and anything inside subfolders.
+- **Save results outside the watched folder**, or they start the next run. After five runs in a row that started from
+  files which appeared during a run, the automation switches itself off and says why.
+- **These runs have no internet access unless you allow it**, because a file from someone else can contain hidden
+  instructions. On macOS, Claude agents can still use commands in these runs, with the network blocked. On Windows they
+  get no commands at all, because the block hasn't been tested there.
+
+Automations start by themselves only in the desktop app. `pnpm start` and `pnpm dev` leave that off, so development
+doesn't use your plan; start the server with `AGENT_OFFICE_AUTOMATIONS=1` to turn it on. **Run now** works everywhere.
 
 ## Stages
 
 1. **Engine + basic office** (built): hire agents, create projects, give one agent a task, watch it live in an isometric 3D office, approve risky steps in the browser.
-2. **Automations and collaboration**: automations on a schedule (built), the CEO and jobs that hand work between departments (built), then starting from events such as a new file or GitHub issue.
+2. **Automations and collaboration**: automations that start on a schedule or when files arrive (built), the CEO and jobs that hand work between departments (built), then starting from other events such as a GitHub issue.
 3. **Phone**: private access over Tailscale, passcode, installable app, push notifications for approvals.
 4. **Polish**: art, animation, usage per task, saved pipeline templates.
 
