@@ -26,6 +26,14 @@ The first run exposed two flaws in the check itself (fixed in `7007c33`):
 Also: the owner's own `~/.codex/config.toml` (including any MCP servers) applies to every run. The engine should pass
 the settings it depends on explicitly rather than rely on it.
 
+**Runs without internet (2027-01-02, `codex-cli 0.166.0`).** Checked with the real `codex` against a stand-in model on the
+same computer, in a throwaway `CODEX_HOME`: no account, no plan use. With today's settings, a configured MCP server's tools
+are offered to the model even though the sandbox has no network. `mcp_servers={"name" = {enabled = false}}` removes them,
+for names with dots and spaces too; `mcp_servers={}` does not, and a dotted key fails on such names. `codex mcp list --json`
+with the same `-c` settings shows whether a server is off. `features.apps=false` and the other feature switches show as off
+in `codex features list`, but connected apps need a ChatGPT sign-in, so that their tools go away was not seen.
+Repeat this check when Codex changes.
+
 ## Antigravity CLI (Gemini)
 
 Rerun on 2026-12-15 (agy 1.5.31) after the owner's Google quota reset, with `--output-format stream-json --sandbox`.

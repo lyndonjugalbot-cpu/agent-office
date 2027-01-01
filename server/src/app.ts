@@ -11,6 +11,7 @@ import { PlanUsageStore } from './claude/plan-usage.js';
 import { SignInHold } from './claude/sign-in-hold.js';
 import { createSettings, type SettingsService } from './config/settings.js';
 import { CodexEngine, realCodexClient } from './providers/codex-engine.js';
+import { codexMcpList, codexToolsOff } from './providers/codex-offline.js';
 import { ProviderAuthRunner, fakeProviderAuthRunner, type ProviderAuth } from './providers/auth.js';
 import { ProviderStatuses, fakeProviderProbes, realProviderProbes, resolveCodexBinary, type ProviderProbes } from './providers/status.js';
 import { EventBus } from './events/bus.js';
@@ -168,7 +169,8 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     ? fakeProviderAuthRunner()
     : new ProviderAuthRunner({ claudeConfigDir: paths.claudeConfigDir, claudeBin: resolveClaudeBinary, codexBin: resolveCodexBinary }));
   const chatgptEngine = isFake(o) ? claudeEngine : new CodexEngine({
-    client: () => realCodexClient(codexBin),
+    client: (settings) => realCodexClient(codexBin, settings),
+    toolsOff: (cwd) => codexToolsOff(codexMcpList(codexBin, cwd)),
     credential: () => (providerStatuses.signedIn('chatgpt') ? 'none' : `chatgpt-${providerStatuses.state('chatgpt')}`),
   });
   const engineFor = (p: Provider): AgentEngine => {

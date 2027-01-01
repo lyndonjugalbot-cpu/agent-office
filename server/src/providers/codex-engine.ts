@@ -26,11 +26,11 @@ export function codexThreadOptions(cwd: string, model: string, readOnly = false)
   };
 }
 
-/** The real client: the `codex` the status check found, without any API key in its environment. */
-export function realCodexClient(bin: string | null): CodexClient {
+/** The real client: the `codex` the status check found, without any API key in its environment. `settings`: more of Codex's own, as `key=value`. */
+export function realCodexClient(bin: string | null, settings: string[] = []): CodexClient {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(cleanEnv())) if (v !== undefined) env[k] = v;
-  const codex = new Codex({ ...(bin ? { codexPathOverride: bin } : {}), env, config: CODEX_SANDBOX_CONFIG });
+  const codex = new Codex({ ...(bin ? { codexPathOverride: bin } : {}), env, config: CODEX_SANDBOX_CONFIG, configOverrides: settings });
   return { startThread: (o) => codex.startThread(o), resumeThread: (id, o) => codex.resumeThread(id, o) };
 }
 
@@ -47,7 +47,13 @@ const aborted = (signal: AbortSignal): Promise<'aborted'> =>
  * `permissions` are not used: the sandbox is the fence (spec §7).
  */
 export class CodexEngine implements AgentEngine {
-  constructor(private d: { client: () => CodexClient; credential: () => string; now?: () => number }) {}
+  constructor(private d: {
+    client: (settings: string[]) => CodexClient;
+    credential: () => string;
+    /** The settings that turn off the owner's own Codex tools in this folder; it throws when it can't (see `codexToolsOff`). */
+    toolsOff: (cwd: string) => Promise<string[]>;
+    now?: () => number;
+  }) {}
 
   async *run(p: EngineRunParams): AsyncIterable<EngineMessage> {
     const credential = this.d.credential();
@@ -63,7 +69,9 @@ export class CodexEngine implements AgentEngine {
     if (p.abortSignal.aborted) return;
     p.abortSignal.addEventListener('abort', stop, { once: true });
     try {
-      const client = this.d.client();
+      const settings = p.offline ? await this.d.toolsOff(p.cwd) : [];
+      if (inner.signal.aborted) return;
+      const client = this.d.client(settings);
       const options = codexThreadOptions(p.cwd, p.model, p.readOnly === true);
       const thread = p.resumeSessionId ? client.resumeThread(p.resumeSessionId, options) : client.startThread(options);
       const input = p.resumeSessionId ? p.prompt : `${p.systemPromptAppend}\n\n${p.prompt}`;
