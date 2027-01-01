@@ -153,9 +153,10 @@ macOS uses the first way if the real run passes, and the second if it fails. **W
 - The first way needs the sandbox. If the sandbox can't be used, the run doesn't start.
 - **The choice is stored on the run.** Every start of every task of that run reads it: later steps, Continue, Retry, replies, and moves to another provider. Changing the switch affects later runs only.
 - **Run now** follows the automation's switch too, because the files are the same.
-- **ChatGPT agents:** Codex's sandbox keeps their commands and web search offline in every run. Tools the owner added to Codex (MCP servers, connected apps, browsers) work outside that sandbox, so an offline run turns them off and doesn't start unless Codex confirms it. Other ChatGPT runs keep them, as today.
+- **ChatGPT agents:** Codex's sandbox keeps their commands and web search offline in every run. Tools the owner added to Codex (MCP servers, connected apps, browsers) work outside that sandbox, so an offline run turns them off. Codex can confirm that each MCP server is off, and the run doesn't start without that. For apps and browsers the app uses Codex's own switches, which it has no way to check. Other ChatGPT runs keep the owner's tools, as today.
+- **Codex settings inside a project** (`.codex/config.toml`) are ignored in every ChatGPT run, as Claude runs already ignore a project's settings. Codex would otherwise load them by itself, and they can name commands that it starts outside its sandbox.
 - **Paths to other computers (Windows):** only looking at a path such as `\\server\file` contacts that server, so an offline run is refused one before anything looks at it. A project that is itself on a shared drive still works.
-- **Git's own files:** an offline run can't change anything in a `.git` folder. Commands placed there would run later, outside the run, when something else uses git. For the same reason the app doesn't run git in the folder when such a run moves to another provider, and wherever it does run git, commands set up by the repository are off.
+- **Settings of git and Codex:** an offline run's file tools can't change anything in a `.git` or `.codex` folder. Commands placed there would run later, outside the run. For the same reason the app doesn't run git in the folder when such a run moves to another provider, and wherever it does run git, commands set up by the repository are off.
 - Scheduled automations keep today's behaviour.
 
 ### 8.2 What stays possible

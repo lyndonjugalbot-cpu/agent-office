@@ -34,6 +34,12 @@ with the same `-c` settings shows whether a server is off. `features.apps=false`
 in `codex features list`, but connected apps need a ChatGPT sign-in, so that their tools go away was not seen.
 Repeat this check when Codex changes.
 
+The same check showed that `codex exec` with a sandbox trusts the folder it runs in by itself: it loads the folder's
+`.codex/config.toml`, starts the MCP servers named there, and writes the trust into the owner's `config.toml`. `codex mcp
+list` doesn't show those servers. `projects={"<folder>" = {trust_level = "untrusted"}}` stops all three, on a first start and
+on a resume. In a subfolder of a repository the owner trusts, the repository's folder has to be named too. Not tried on
+Windows.
+
 ## Antigravity CLI (Gemini)
 
 Rerun on 2026-12-15 (agy 1.5.31) after the owner's Google quota reset, with `--output-format stream-json --sandbox`.

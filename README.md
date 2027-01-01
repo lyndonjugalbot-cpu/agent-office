@@ -126,8 +126,8 @@ there, looks at it every 30 seconds, and starts a run once the new files have st
   files which appeared during a run, the automation switches itself off and says why.
 - **These runs have no internet access unless you allow it**, because a file from someone else can contain hidden
   instructions. On macOS, Claude agents can still use commands in these runs, with the network blocked. On Windows they
-  get no commands at all, because the block hasn't been tested there. ChatGPT agents work without the tools you added
-  to Codex, such as MCP servers and connected apps.
+  get no commands at all, because the block hasn't been tested there. For ChatGPT agents, the app turns off the
+  tools you added to Codex, such as MCP servers and connected apps.
 
 Automations start by themselves only in the desktop app. `pnpm start` and `pnpm dev` leave that off, so development
 doesn't use your plan; start the server with `AGENT_OFFICE_AUTOMATIONS=1` to turn it on. **Run now** works everywhere.
