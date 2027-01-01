@@ -12,6 +12,7 @@ import type { Projects } from '../projects/projects.js';
 import { redactSecrets } from '../redact.js';
 import { explainError } from '../runner/explain-error.js';
 import { buildFirstPrompt, taskInstructions } from '../runner/persona.js';
+import { filesNote } from '../automations/files-note.js';
 import { buildHandoff, gitChanges } from './handoff.js';
 import { isSignInFailure, type RunOutcome, type Runner } from '../runner/runner.js';
 import type { Store, TaskRow } from '../store/types.js';
@@ -97,8 +98,14 @@ export class TaskScheduler {
   private promptFor(row: TaskRow, text?: string): string {
     if (row.sessionId && !this.sessionElsewhere(row)) return text ?? RESUME_PROMPT;
     const pending = row.status === 'stopped' && row.sessionId === null ? row.nextPrompt : null;
-    const first = pending ?? buildFirstPrompt(this.d.store.projects.get(row.projectId)?.brief ?? '', taskInstructions(row));
+    const first = pending ?? buildFirstPrompt(this.d.store.projects.get(row.projectId)?.brief ?? '', this.told(row));
     return text === undefined ? first : `${first}\n\n${text}`;
+  }
+
+  /** What the task's agent is asked to do. What its automation run adds is read from the run each time, so it is always there. */
+  private told(t: Pick<TaskRow, 'instructions' | 'automationRunId' | 'handover' | 'jobStep'>): string {
+    const run = t.automationRunId === null ? undefined : this.d.store.automationRuns.get(t.automationRunId);
+    return taskInstructions(t, run ? filesNote(run, t.jobStep) : null);
   }
 
   /** Starts waiting and queued tasks. Call when concurrency rises or the Claude sign-in turns up. */
@@ -153,7 +160,7 @@ export class TaskScheduler {
       budgetUsd: 0, costUsd: 0, sessionId: null, error: null,
       createdAt: this.now().toISOString(), startedAt: null, finishedAt: null,
       automationRunId, jobId: o.jobId ?? null, jobStep: o.jobStep ?? null, handover,
-      nextPrompt: buildFirstPrompt(project.brief, taskInstructions({ instructions: b.instructions, automationRunId, handover })),
+      nextPrompt: buildFirstPrompt(project.brief, this.told({ instructions: b.instructions, automationRunId, handover, jobStep: o.jobStep ?? null })),
     });
     this.changed(row.id);
     this.pump();
@@ -345,7 +352,7 @@ export class TaskScheduler {
       // Keep the fallback session intact so the next pump can still run the queued step.
       if (why === 'back' && (to !== own || !this.available(to))) return;
       const prompt = buildHandoff({
-        instructions: taskInstructions(row), brief: project.brief ?? '', events: store.events.list(taskId), changes, from, to, why,
+        instructions: this.told(row), brief: project.brief ?? '', events: store.events.list(taskId), changes, from, to, why,
       });
       store.tasks.update(taskId, {
         status: 'queued', runProvider: to === own ? null : to, sessionId: null, sessionProvider: null, sessionCostUsd: 0, nextPrompt: prompt, error: null,

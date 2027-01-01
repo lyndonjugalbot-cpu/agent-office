@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StateSnapshot, type Automation, type AutomationRun } from '@agent-office/shared';
@@ -95,6 +95,17 @@ describe('automation routes', () => {
     rmSync(join(base, 'proj'), { recursive: true });
     const missing = await call('PATCH', `/api/automations/${made.json().id}`, { start: { ...start, folder: 'Other' } });
     expect([missing.statusCode, missing.json().error ?? missing.json().message]).toEqual([409, 'Project folder not found']);
+  });
+  it('runs one for the files in its folder now', async () => {
+    const { id } = (await call('POST', '/api/automations', body('QUICK', { start: { kind: 'files', folder: 'Inbox', internet: false } }))).json();
+    const none = await call('POST', `/api/automations/${id}/run`);
+    expect(none.statusCode).toBe(409);
+    expect(none.body).toContain('There are no files in Inbox.');
+    writeFileSync(join(base, 'proj', 'Inbox', 'a.pdf'), 'x');
+    const started = await call('POST', `/api/automations/${id}/run`);
+    expect([started.statusCode, started.json().files, started.json().trigger]).toEqual([201, ['a.pdf'], 'manual']);
+    await statusIs(id, 'done');
+    expect(await lastRun(id)).toMatchObject({ files: ['a.pdf'], result: 'All good' });
   });
   it('runs one now and lists its runs, a page at a time', async () => {
     const { id } = await create();

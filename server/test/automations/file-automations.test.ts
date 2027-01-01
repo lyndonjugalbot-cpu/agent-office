@@ -4,7 +4,7 @@ import { FOLLOW_ONS_MAX, nextRun, type Automation, type AutomationRun, type Star
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConflictError, ValidationError } from '../../src/errors.js';
 import type { AutomationFileRow } from '../../src/store/types.js';
-import { DAILY, FILES, Harness } from './harness.js';
+import { DAILY, DONE, FILES, Harness } from './harness.js';
 
 /** Runs once after the clock's next listing, before the check goes on: what can happen while a folder is being listed. */
 const listed = vi.hoisted(() => ({ then: (): void => {} }));
@@ -638,5 +638,125 @@ describe('no endless loops (file triggers spec §8.3)', () => {
     const total = h.calls.length;
     for (let i = 0; i < 4; i++) await check(a.id, b.id);
     expect(h.calls).toHaveLength(total);
+  });
+});
+
+describe('Run now (file triggers spec §6)', () => {
+  const now = (id: number): AutomationRun => h.automations.runNow(id);
+  const names = (id: number): string[] => runs(id)[0]!.files;
+
+  it('takes the files as they are, on or off, also those that were left alone', async () => {
+    drops('a.pdf', 'b.pdf');
+    const on = files();
+    expect(now(on.id)).toMatchObject({ trigger: 'manual', files: ['a.pdf', 'b.pdf'], skipReason: null });
+    expect(h.store.automationRuns.latest(on.id)!.internet).toBe(false);
+    expect(h.calls[0]!.offline).toBe(true);
+    expect(h.calls[0]!.prompt).toContain('Files for this run, in the folder "Inbox":\n- "Inbox/a.pdf"\n- "Inbox/b.pdf"');
+    await endRun(on.id);
+    await check(on.id);
+    await check(on.id);
+    expect(runs(on.id)).toHaveLength(1);
+
+    const off = files({ enabled: false, start: { ...FILES, internet: true } as Start });
+    expect(now(off.id).files).toEqual(['a.pdf', 'b.pdf']);
+    expect(h.store.automationRuns.latest(off.id)!.internet).toBe(true);
+  });
+  it('a waiting file goes with it, so the clock does not start a second run', async () => {
+    const { id } = files();
+    h.drop('a.pdf');
+    await check(id);
+    now(id);
+    expect(view(id).waitingFiles).toBe(0);
+    await endRun(id);
+    await check(id);
+    await check(id);
+    expect(runs(id)).toHaveLength(1);
+  });
+  it('goes through a folder of 120 files in three presses', async () => {
+    drops(...numbered(120));
+    const { id } = files({ enabled: false });
+    const had: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      now(id);
+      had.push(...names(id));
+      await endRun(id);
+    }
+    expect(had).toHaveLength(150);
+    expect(new Set(had).size).toBe(120);
+    expect(had.slice(0, 120)).toEqual(numbered(120)); // every file once before any twice
+  });
+  it('leaves out a waiting file that is still changing, and says so when there is no other', async () => {
+    const { id } = files();
+    h.drop('movie.mov');
+    await check(id);
+    h.drop('movie.mov', 'more of it');
+    expect(() => now(id)).toThrow(new ConflictError('The files in Inbox are still being copied. Try again in a moment.'));
+    h.drop('a.pdf');
+    now(id);
+    expect(names(id)).toEqual(['a.pdf']);
+    expect(seen(id)).toEqual(['a.pdf', 'movie.mov!']);
+  });
+  it('says when there is nothing to take, or no folder', () => {
+    const { id } = files();
+    h.drop('.DS_Store');
+    expect(() => now(id)).toThrow(new ConflictError('There are no files in Inbox.'));
+    rmSync(join(h.folder, 'Inbox'), { recursive: true });
+    expect(() => now(id)).toThrow(new ConflictError("The folder Inbox wasn't found in the project."));
+    renameSync(h.folder, join(h.base, 'away'));
+    expect(() => now(id)).toThrow(new ConflictError('Project folder not found'));
+    mkdirSync(h.folder);
+    expect(runs(id)).toEqual([]);
+  });
+  it('is refused while a run is going', async () => {
+    const { id } = files();
+    await started(id, 'a.pdf');
+    h.drop('b.pdf');
+    expect(() => now(id)).toThrow(new ConflictError('This automation is still running'));
+  });
+  it('sets the count of follow-on runs back', () => {
+    const { id } = files();
+    h.drop('a.pdf');
+    h.store.automations.update(id, { followOns: 4 });
+    now(id);
+    expect(row(id).followOns).toBe(0);
+  });
+  it('one that could not be created keeps its files handled and shows the error', async () => {
+    const { id } = files();
+    h.drop('a.pdf');
+    vi.spyOn(h.sched, 'create').mockImplementationOnce(() => { throw new Error('disk full'); });
+    expect(() => now(id)).toThrow('disk full');
+    expect(runs(id)).toMatchObject([{ skipReason: 'could_not_start', files: ['a.pdf'] }]);
+    await check(id);
+    await check(id);
+    expect(runs(id)).toHaveLength(1);
+  });
+  it('pressed while the folder is being listed: every file gets one run (Review Focus 3)', async () => {
+    const { id } = files();
+    h.drop('a.pdf');
+    await check(id);
+    listed.then = () => {
+      h.drop('b.pdf'); // the clock's listing, which has just ended, doesn't have it
+      now(id);
+    };
+    await check(id);
+    expect(names(id)).toEqual(['a.pdf', 'b.pdf']);
+    await endRun(id);
+    for (let i = 0; i < 3; i++) await check(id);
+    expect(runs(id)).toHaveLength(1);
+    expect(seen(id)).toEqual(['a.pdf', 'b.pdf']);
+  });
+  it('tells every step which files the run is for', async () => {
+    h.script(DONE, DONE);
+    h.drop('a.pdf');
+    const step = { projectId: h.projectId, instructions: 'Read them' };
+    const { id } = files({ steps: [{ ...step, agentId: h.agents[0]! }, { ...step, agentId: h.agents[1]! }] });
+    now(id);
+    await h.until(() => h.calls.length === 2);
+    const [first, second] = h.calls.map((c) => c.prompt) as [string, string];
+    for (const p of [first, second]) expect(p).toContain('Files for this run, in the folder "Inbox":\n- "Inbox/a.pdf"\n\n');
+    expect(first).not.toContain('An earlier step may have moved or changed them.');
+    expect(second.trimEnd().endsWith('This run has no internet access.')).toBe(true); // after its handover
+    expect(second).toContain('An earlier step may have moved or changed them.');
+    expect(h.calls.map((c) => c.offline)).toEqual([true, true]);
   });
 });

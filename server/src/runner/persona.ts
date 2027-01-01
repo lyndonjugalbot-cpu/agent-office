@@ -21,11 +21,14 @@ export const AUTOMATED_RUN_NOTE =
 
 /**
  * What the agent is asked to do. A job's task also hears its handover (CEO spec §7), which says what the automated-run
- * note would. The stored instructions stay the owner's, or the plan's, own.
+ * note would. `note` is what its run adds last, such as the files it is for. The stored instructions stay the owner's,
+ * or the plan's, own.
  */
-export const taskInstructions = (t: Pick<TaskRow, 'instructions' | 'automationRunId'> & { handover?: string | null }): string => {
-  if (t.handover) return `${t.instructions}\n\n${t.handover}`;
-  return t.automationRunId === null ? t.instructions : `${t.instructions}\n\n${AUTOMATED_RUN_NOTE}`;
+export const taskInstructions = (
+  t: Pick<TaskRow, 'instructions' | 'automationRunId'> & { handover?: string | null }, note: string | null = null,
+): string => {
+  const about = t.handover || (t.automationRunId === null ? null : AUTOMATED_RUN_NOTE);
+  return [t.instructions, about, note].filter(Boolean).join('\n\n');
 };
 
 export function buildFirstPrompt(brief: string, instructions: string): string {

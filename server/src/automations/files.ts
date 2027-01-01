@@ -3,7 +3,7 @@
  * store: the folder's files and the automation's records of them go in, and a decision comes out.
  */
 import { RUN_FILE_NAMES_MAX, RUN_FILES_MAX } from '@agent-office/shared';
-import type { AutomationFileRow } from '../store/types.js';
+import type { AutomationFileRow, AutomationRunRow } from '../store/types.js';
 import type { FolderFile } from './watched-folder.js';
 
 /** How long a settled file waits for the rest of its drop: one endless download can't hold up the others forever. */
@@ -40,6 +40,11 @@ export function readyFiles(waiting: AutomationFileRow[], settled: ReadonlySet<st
   const waitedLong = ready.some((r) => now.getTime() - Date.parse(r.firstSeenAt) >= FILES_WAIT_MS);
   return ready.length === waiting.length || waitedLong ? ready : [];
 }
+
+/** What a run keeps of the files it was given: the folder they were in then, and their names. */
+export interface RunFiles { folder: string; names: string[] }
+export const runFiles = (r: Pick<AutomationRunRow, 'filesJson'>): RunFiles | null =>
+  r.filesJson === null ? null : JSON.parse(r.filesJson) as RunFiles;
 
 /** How a file is named to an agent: from the project's folder, quoted, so nothing in a name reads as anything else. */
 export const quoted = (folder: string, name: string): string => JSON.stringify(`${folder}/${name}`);

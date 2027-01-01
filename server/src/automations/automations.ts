@@ -9,7 +9,7 @@ import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
 import type { AutomationRow, AutomationRunRow, Store, TaskRow } from '../store/types.js';
 import { FIRED_MESSAGE, LIVE, type TaskScheduler } from '../tasks/scheduler.js';
-import { compare, isFollowOn, readyFiles, take } from './files.js';
+import { compare, isFollowOn, readyFiles, runFiles, runNowOrder, take, type RunFiles } from './files.js';
 import { canOpen, FolderGone, list, listNow, makeFolder, watchedPath, type FolderFile } from './watched-folder.js';
 
 /** Runs kept per automation. Older ones are deleted with their tasks and activity. */
@@ -51,9 +51,6 @@ const loopProblem = (folder: string): string =>
   'Turned off: five runs in a row started from files that appeared while a run was working. '
   + `Make sure results are saved outside ${folder}, then turn it on. Run now handles the files that are in the folder.`;
 
-/** What a run keeps of the files it was given. */
-interface RunFiles { folder: string; names: string[] }
-const runFiles = (r: Pick<AutomationRunRow, 'filesJson'>): RunFiles | null => (r.filesJson === null ? null : JSON.parse(r.filesJson) as RunFiles);
 
 /** A step with exactly what an automation shows and runs of it: the stored row's unused budget stays behind (no-budgets spec §7). */
 const plain = ({ agentId, projectId, instructions, checkAfter }: AutomationStep): AutomationStep => ({ agentId, projectId, instructions, checkAfter });
@@ -184,13 +181,16 @@ export class Automations {
 
   runNow(id: number): AutomationRun {
     const { store } = this.d;
-    this.live(id);
+    const a = this.live(id);
     const steps = this.steps(id);
     if (this.anyGone(steps)) throw new ConflictError(FIRED_MESSAGE);
     const blocked = this.blocked(id, steps);
     if (blocked === 'still_running') throw new ConflictError('This automation is still running');
     if (blocked === 'folder_missing') throw new ConflictError('Project folder not found');
-    const run = store.transaction(() => this.record(id, 'manual', this.now().toISOString()));
+    const start = this.start(a);
+    const run = start.kind === 'files'
+      ? this.recordFolder(a, start, steps[0]!.projectId)
+      : store.transaction(() => this.record(id, 'manual', this.now().toISOString()));
     try {
       this.createTask(run);
     } catch (e) {
@@ -391,6 +391,34 @@ export class Automations {
     }
     automations.update(id, { followOns: followOn ? followOns + 1 : 0 });
     return this.recordFiles(id, 'files', start, files);
+  }
+
+  /** **Run now** on a folder: takes what is in it at this moment, whether or not a run has had it (file triggers spec §6). */
+  private recordFolder(a: AutomationRow, start: Extract<Start, { kind: 'files' }>, projectId: number): AutomationRunRow {
+    const { store, projects } = this.d;
+    const root = projects.get(projectId).folderPath;
+    let found: FolderFile[];
+    try {
+      found = listNow(root, start.folder);
+    } catch (e) {
+      if (e instanceof FolderGone) throw new ConflictError(`The folder ${start.folder} wasn't found in the project.`);
+      throw e;
+    }
+    if (found.length === 0) throw new ConflictError(`There are no files in ${start.folder}.`);
+    const seen = store.automationFiles.list(a.id);
+    const files = take(start.folder, runNowOrder(seen, found, a.enabled && a.filesPath === watchedPath(root, start.folder)));
+    if (files.length === 0) throw new ConflictError(`The files in ${start.folder} are still being copied. Try again in a moment.`);
+    const rows = new Map(seen.map((r) => [r.name, r]));
+    const at = this.now().toISOString();
+    const run = store.transaction(() => {
+      store.automations.update(a.id, { followOns: 0 });
+      return this.recordFiles(a.id, 'manual', start, files.map((f) => {
+        const row = rows.get(f.name);
+        return { ...f, firstSeenAt: row?.firstSeenAt ?? at, duringRun: row?.duringRun ?? false };
+      }));
+    });
+    this.changed(a.id);
+    return run;
   }
 
   /** Records a run for these files and marks them as handled by it. Call it in a transaction. */
