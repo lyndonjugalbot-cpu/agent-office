@@ -22,6 +22,13 @@ macOS with the shipped gate and sandbox. Both of its plain `curl` calls (a GET t
 failed to connect to a stand-in server that was answering outside the sandbox, and no request arrived. The check covers
 Claude agents on macOS and plain `curl` only.
 
+**Engine update check (2026-12-30): still holds on SDK 0.3.358 (Claude Code 2.1.358).** Two small tasks ran on macOS
+through the app's own server, gate and sandbox: one on Opus 5.6 and one on Sonnet 5.6. Reading, writing and a plain
+command inside the project needed no approval. A script the gate could not see into was stopped by the sandbox when it
+wrote outside the project (to a temp folder and to a normal one), read the app's data folder and called a local server.
+A plain write outside was asked about first, and the sandbox stopped it even after approval. The hook's long wait and
+the oversized-output read-back were not repeated.
+
 ## What the defaults mean
 
 | Finding | Default | Effect on the gate |

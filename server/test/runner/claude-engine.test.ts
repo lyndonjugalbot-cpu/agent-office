@@ -117,6 +117,9 @@ describe('buildQueryOptions', () => {
     expect(o).not.toHaveProperty('maxBudgetUsd');
   });
 
+  it('says how the sandbox settings reach Claude Code, so a new SDK default cannot change it unnoticed', () =>
+    expect(buildQueryOptions(params, deps).settingsDelivery).toBe('argv'));
+
   it('leaves resume out when there is no session to resume', () =>
     expect('resume' in buildQueryOptions(params, deps)).toBe(false));
 

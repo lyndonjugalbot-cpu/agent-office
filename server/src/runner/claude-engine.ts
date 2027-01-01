@@ -203,6 +203,8 @@ export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Optio
   if (findings.sandboxEnforcesWrites) {
     if (d.blockedRoots.length === 0) throw new Error(NO_BLOCKED_ROOTS_MESSAGE);
     options.sandbox = enforcedSandbox(findings.sandboxOption, d.blockedRoots);
+    // Sent as one flag before anything runs. It holds folder paths and no credentials; unset, a later SDK would change how.
+    options.settingsDelivery = 'argv';
   }
   return options;
 }

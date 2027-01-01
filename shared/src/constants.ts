@@ -1,7 +1,8 @@
 export const PORT = 7420;
-export const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
+/** Claude's models as the app offers them: the newest of each first, then the ones before them. */
+export const MODELS = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5'] as const;
 export type Model = (typeof MODELS)[number];
-export const DEFAULT_MODEL: Model = 'claude-opus-5-5';
+export const DEFAULT_MODEL: Model = 'claude-opus-5-6';
 
 /** The AI subscriptions an agent can run on (providers spec §4). */
 export const PROVIDERS = ['claude', 'chatgpt', 'gemini'] as const;
@@ -13,9 +14,9 @@ export const PROVIDER_LABELS: Record<Provider, string> = { claude: 'Claude', cha
  */
 export const PROVIDER_MODELS: Record<Provider, readonly string[]> = { claude: MODELS, chatgpt: ['default'], gemini: ['default'] };
 export const DEFAULT_MODELS: Record<Provider, string> = { claude: DEFAULT_MODEL, chatgpt: 'default', gemini: 'default' };
-/** Providers whose engine exists. The others can be seen but not hired yet. */
 /** Steps a task gets each time the owner starts or continues it, the CEO's planning included: Claude's SDK turns, ChatGPT's tool steps (no-budgets spec §3). */
 export const RUN_STEP_LIMIT = 60;
+/** Providers whose engine exists. The others can be seen but not hired yet. */
 export const RUNNABLE_PROVIDERS: readonly Provider[] = ['claude', 'chatgpt'];
 export const DEFAULT_PROVIDER_ORDER: readonly Provider[] = ['claude', 'chatgpt', 'gemini'];
 

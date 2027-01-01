@@ -1,7 +1,11 @@
 import type { ProviderStatus } from '@agent-office/shared';
 
-/** How a model id reads in a select: `default` is the tool's own default model. */
-export const modelLabel = (model: string): string => (model === 'default' ? 'Tool default' : model);
+/** How a model id reads in a select: `claude-opus-5-6` is "Opus 5.6", and `default` is the tool's own default model. */
+export function modelLabel(model: string): string {
+  if (model === 'default') return 'Tool default';
+  const [, name, major, minor] = /^claude-([a-z]+)-(\d+)-(\d+)$/.exec(model) ?? [];
+  return name ? `${name[0]!.toUpperCase()}${name.slice(1)} ${major}.${minor}` : model;
+}
 
 /**
  * Whether a provider can be picked when hiring or switching, and why not. A provider whose engine isn't here yet is
