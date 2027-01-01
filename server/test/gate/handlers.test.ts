@@ -6,7 +6,7 @@ import { AbortError } from '../../src/errors.js';
 import { EventBus } from '../../src/events/bus.js';
 import { SPIKE_FINDINGS, type SpikeFindings } from '../../src/gate/findings.js';
 import { createPermissionHandlers, PRE_TOOL_USE_TIMEOUT_MESSAGE, STOPPED_MESSAGE } from '../../src/gate/handlers.js';
-import { offlineFileRefusal, OFFLINE_GIT_MESSAGE, OFFLINE_MESSAGE } from '../../src/gate/offline.js';
+import { offlineFileRefusal, OFFLINE_MESSAGE, OFFLINE_SETTINGS_MESSAGE } from '../../src/gate/offline.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store } from '../../src/store/types.js';
 import { makeGateFixture } from './fixture.js';
@@ -205,12 +205,12 @@ describe('an offline run (file triggers spec §8.1)', () => {
   });
   it('leaves every other run as it was', async () =>
     expect(await h.canUseTool('WebSearch', { query: 'x' }, { signal })).toEqual({ behavior: 'allow' }));
-  it("can't change git's own files, which could hold a command that a later git runs", async () => {
+  it("can't change the settings of git or Codex, which could hold a command that runs later", async () => {
     const o = offline([]);
-    const git = { behavior: 'deny', message: OFFLINE_GIT_MESSAGE };
+    const git = { behavior: 'deny', message: OFFLINE_SETTINGS_MESSAGE };
     mkdirSync(join(ctx.projectRoot, '.git'), { recursive: true });
     symlinkSync(join(ctx.projectRoot, '.git'), join(ctx.projectRoot, 'looks-fine'));
-    for (const file of ['.git/config', '.git', 'sub/.git/hooks/pre-commit', '.GIT/config', 'looks-fine/config', 'a/../.git/config', join(ctx.projectRoot, '.git', 'config')]) {
+    for (const file of ['.git/config', '.git', 'sub/.git/hooks/pre-commit', '.GIT/config', 'looks-fine/config', 'a/../.git/config', '.codex/config.toml', join(ctx.projectRoot, '.git', 'config')]) {
       for (const [tool, input] of [['Write', { file_path: file, content: 'x' }], ['Edit', { file_path: file, old_string: 'a', new_string: 'b' }], ['NotebookEdit', { notebook_path: file, new_source: 'x' }]] as const) {
         expect(await o.canUseTool(tool, input, { signal }), `${tool} ${file}`).toEqual(git);
         expect(await o.preToolUse(tool, input, { signal }), `${tool} ${file}`).toEqual(git);

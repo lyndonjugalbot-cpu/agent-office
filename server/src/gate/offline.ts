@@ -11,7 +11,7 @@ import type { GateContext, ToolCall } from './types.js';
  */
 export const OFFLINE_MESSAGE = 'This run has no internet access, so this action was blocked.';
 
-export const OFFLINE_GIT_MESSAGE = "This run can't change git's own files, so this action was blocked.";
+export const OFFLINE_SETTINGS_MESSAGE = "This run can't change the settings of git or Codex, so this action was blocked.";
 
 /** Whether the task's run was started without internet access. It is read from the run, so it stays as the run began. */
 export const isOffline = (store: Pick<Store, 'automationRuns'>, t: Pick<TaskRow, 'automationRunId'>): boolean =>
@@ -33,15 +33,15 @@ export const OFFLINE_NETWORK: NonNullable<SandboxSettings['network']> = { allowe
 /** A path that names another computer on Windows: \\server\share, //server/share, and the longer forms of both. */
 const SERVER_PATH = /^[\s\p{Cc}]*(?:[\\/]{2}|[\\/]\?\?[\\/])/u;
 const SERVER_IN_PATTERN = /(?:^|[{,])[\s\p{Cc}]*(?:[\\/]{2}|[\\/]\?\?[\\/])/u;
-/** `.git`, and the other ways Windows lets it be written. */
-const GIT_PART = /^(?:\.git[. ]*(?::.*)?|git~\d+)$/i;
-const isGits = (p: string): boolean => p.split(/[\\/]/).some((part) => GIT_PART.test(part));
+/** `.git` and `.codex`, and the other ways Windows lets them be written. */
+const SETTINGS_PART = /^(?:\.(?:git|codex)[. ]*(?::.*)?|(?:git|codex)~\d+)$/i;
+const inSettings = (p: string): boolean => p.split(/[\\/]/).some((part) => SETTINGS_PART.test(part));
 
 /**
  * Why an offline run may not use a file tool as asked, or null. Called before anything looks at the path:
  * - On Windows, only looking at a path on another computer contacts it, so the path itself could carry text out. A
  *   project kept on such a computer stays within reach.
- * - Git's own files can hold commands, which would run later and outside this run when something else uses git.
+ * - The `.git` and `.codex` folders can hold commands, which would run later and outside this run.
  */
 export function offlineFileRefusal(call: ToolCall, ctx: GateContext, f: SpikeFindings, platform: string = process.platform): string | null {
   const { toolName, input } = call;
@@ -53,5 +53,5 @@ export function offlineFileRefusal(call: ToolCall, ctx: GateContext, f: SpikeFin
     if (toolName === t.glob && typeof input.pattern === 'string' && SERVER_IN_PATTERN.test(input.pattern)) return OFFLINE_MESSAGE;
   }
   if (![t.write, t.edit, t.notebookEdit].includes(toolName)) return null;
-  return paths.some((p) => [p, ...resolvePaths(p, ctx)].some(isGits)) ? OFFLINE_GIT_MESSAGE : null;
+  return paths.some((p) => [p, ...resolvePaths(p, ctx)].some(inSettings)) ? OFFLINE_SETTINGS_MESSAGE : null;
 }
