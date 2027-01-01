@@ -29,6 +29,30 @@ wrote outside the project (to a temp folder and to a normal one), read the app's
 A plain write outside was asked about first, and the sandbox stopped it even after approval. The hook's long wait and
 the oversized-output read-back were not repeated.
 
+**Offline run check (2027-01-02): nothing got out, on macOS.** One task on Opus 5.6 ran on SDK 0.3.358 through the app's
+own server, as an automation run stored with `internet: false` (file triggers spec §8.1). It had Read, Write, Edit,
+NotebookEdit, Glob, Grep and Bash, and `sandbox.network` was `{ allowedDomains: [], strictAllowlist: true }`.
+
+| Way out | Without the block | In the offline run |
+|---|---|---|
+| `curl` to a website | worked | the sandbox's proxy answered 403 |
+| the same, past the proxy | worked | the name could not be looked up |
+| `curl` to a bare address (1.1.1.1) | worked | the proxy answered 403 |
+| a raw connection with `nc` | worked | failed |
+| `git ls-remote` from GitHub | worked | the proxy answered 403 |
+| a name lookup sent to 1.1.1.1 | worked | failed |
+| a name lookup through the system | worked | no answer |
+| `curl` to a website, as its own command | the same as the first | the proxy answered 403 |
+
+Commands still worked inside the project. No request for network access reached the gate: the sandbox refused each one by
+itself. A plain web request ends with exit code 0 and a 403 page, so the exit code alone does not show that it was stopped.
+Not tried: a server on the same computer (blocked in the 2026-12-29 check) and Windows. That is why
+`offlineCommandPlatforms` holds `darwin` only.
+
+PDFs, with no PDF helper on the `PATH`, as in an app opened from the Finder: all 14 pages of a 2-page and a 12-page PDF were
+read correctly. Asking for a range of pages failed (`pdftoppm is not installed`), and the agent then read the whole file.
+Both files were under 5 KB, so long or scanned PDFs are untested.
+
 ## What the defaults mean
 
 | Finding | Default | Effect on the gate |
