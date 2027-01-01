@@ -279,6 +279,8 @@ export const StateSnapshot = z.object({
   jobs: z.array(Job),
   /** Whether this server starts automations on time. Only the desktop app does; elsewhere the owner starts them. */
   schedulesRun: z.boolean(),
+  /** Whether a run without internet can still use commands on this computer (file triggers spec §8.1). */
+  offlineCommands: z.boolean(),
   settings: SettingsView,
   todaySpendUsd: z.number(),
   roster: RosterStatus,

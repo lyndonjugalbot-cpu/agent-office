@@ -3,7 +3,7 @@ import { nextRun, type Start } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RESULT_MAX_CHARS, RUNS_KEPT } from '../../src/automations/automations.js';
 import { ConflictError, NotFoundError } from '../../src/errors.js';
-import { DAILY, DONE, FAIL, Harness } from './harness.js';
+import { DAILY, DONE, FAIL, Harness, LIMIT } from './harness.js';
 
 let h: Harness;
 const local = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute);
@@ -405,4 +405,41 @@ it('dispose stops listening', () => {
   const size = h.bus.size;
   h.automations.dispose();
   expect(h.bus.size).toBe(size - 1);
+});
+
+describe('a run kept off the internet (file triggers spec §8.1)', () => {
+  const offlineRun = (automationId: number) => h.store.automationRuns.insert({
+    automationId, trigger: 'files', dueAt: iso(29, 8), createdAt: iso(29, 8), skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false,
+    internet: false,
+  });
+  it('stays offline when it is continued and when the owner replies', async () => {
+    h.script(LIMIT, DONE, DONE);
+    const { id } = h.automations.create(h.body());
+    h.automations.startTask(offlineRun(id));
+    const taskId = h.task(id).id;
+    await h.ended(taskId);
+    expect(h.store.tasks.get(taskId)!.status).toBe('limit_reached');
+    h.sched.resume(taskId);
+    await h.ended(taskId);
+    h.sched.reply(taskId, 'Now look it up online');
+    await h.ended(taskId);
+    expect(h.calls.map((c) => c.offline)).toEqual([true, true, true]);
+  });
+  it('covers every step', async () => {
+    h.script(DONE, DONE);
+    const step = { projectId: h.projectId, instructions: 'x' };
+    const { id } = h.automations.create(h.body({ steps: [{ ...step, agentId: h.agents[0]! }, { ...step, agentId: h.agents[1]! }] }));
+    h.automations.startTask(offlineRun(id));
+    await h.until(() => h.calls.length === 2);
+    expect(h.calls.map((c) => c.offline)).toEqual([true, true]);
+  });
+  it('a scheduled run and a run started by hand may go online, as before', async () => {
+    h.script(DONE, DONE);
+    const { id } = h.automations.create(h.body());
+    due(id, local(29, 9));
+    await h.ended(h.task(id).id);
+    h.automations.runNow(id);
+    await h.ended(h.task(id).id);
+    expect(h.calls.map((c) => c.offline)).toEqual([undefined, undefined]);
+  });
 });

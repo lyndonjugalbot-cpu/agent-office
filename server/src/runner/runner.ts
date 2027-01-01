@@ -193,7 +193,9 @@ export class Runner {
       });
       // The CEO only reads, whichever provider it runs on (CEO spec §4).
       const readOnly = isCeo(agent);
-      const permissions = createPermissionHandlers({ ctx, approvals: d.approvals, taskId: task.id, findings: d.findings, readOnly });
+      // Read from the run at every start, so a continued, answered or moved task stays as its run began (file triggers spec §8.1).
+      const offline = task.automationRunId !== null && d.store.automationRuns.get(task.automationRunId)?.internet === false;
+      const permissions = createPermissionHandlers({ ctx, approvals: d.approvals, taskId: task.id, findings: d.findings, readOnly, offline });
       const stream = this.engineFor(provider).run({
         taskId: task.id,
         prompt: r.prompt,
@@ -205,6 +207,7 @@ export class Runner {
         permissions,
         abortSignal: controller.signal,
         ...(readOnly ? { readOnly } : {}),
+        ...(offline ? { offline } : {}),
       });
       read: for await (const m of stream) {
         // P16, R14: only the Claude sign-in may run, and the check fails closed. A session with any other credential

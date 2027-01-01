@@ -8,6 +8,7 @@ import { buildServer } from './api/server.js';
 import { createApp, syncRoster, type AppDeps } from './app.js';
 import { AutomationClock } from './automations/clock.js';
 import { appPaths, ensureAppDirs } from './config/paths.js';
+import type { SpikeFindings } from './gate/findings.js';
 import { acquireLock, alreadyRunningMessage } from './lock.js';
 import type { AgentEngine } from './runner/engine.js';
 import { shutdown } from './shutdown.js';
@@ -28,6 +29,8 @@ export interface StartServerOptions {
   automationClock?: boolean | { tickMs: number; pauseMs: number };
   /** Test-only engine override (fake mode). */
   engine?: AgentEngine;
+  /** Test-only: other recorded facts about the agent engine than the built-in ones. */
+  findings?: SpikeFindings;
 }
 
 export interface RunningOfficeServer {
@@ -62,6 +65,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
       ...(o.home !== undefined ? { home: o.home } : {}),
       ...(o.bundledRosterDir !== undefined ? { bundledRosterDir: o.bundledRosterDir } : {}),
       ...(o.engine !== undefined ? { engine: o.engine } : {}),
+      ...(o.findings !== undefined ? { findings: o.findings } : {}),
       schedulesRun: Boolean(o.automationClock),
     });
     deps.scheduler.recoverOnStartup();

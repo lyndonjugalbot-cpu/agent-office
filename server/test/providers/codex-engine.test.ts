@@ -68,6 +68,11 @@ describe('codexThreadOptions', () => {
     await collect(new CodexEngine({ client: () => f.client, credential: () => 'none' }).run(params({ readOnly: true })));
     expect(f.calls[0]).toMatchObject({ options: { sandboxMode: 'read-only' } });
   });
+  it('an offline run is what every run already is: no network and no web search (file triggers spec §8.1)', async () => {
+    const f = fakeClient([started, { type: 'turn.completed' }]);
+    await collect(new CodexEngine({ client: () => f.client, credential: () => 'none' }).run(params({ offline: true })));
+    expect(f.calls[0]).toMatchObject({ options: { networkAccessEnabled: false, webSearchMode: 'disabled', sandboxMode: 'workspace-write' } });
+  });
   it('names the model only when one was chosen', () => {
     expect(codexThreadOptions('/w', 'gpt-x').model).toBe('gpt-x');
     expect('model' in codexThreadOptions('/w', 'default')).toBe(false);

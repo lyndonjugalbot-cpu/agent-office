@@ -3,6 +3,7 @@ import type { Approvals } from '../approvals/approvals.js';
 import type { EnginePermissions, PermissionDecision } from '../runner/engine.js';
 import { classify } from './classify.js';
 import type { SpikeFindings } from './findings.js';
+import { OFFLINE_MESSAGE, offlineTools } from './offline.js';
 import type { GateContext } from './types.js';
 
 const CANT_APPROVE = "This action can't be approved safely yet, so it was blocked.";
@@ -31,15 +32,21 @@ export function createPermissionHandlers(a: {
   findings: SpikeFindings;
   /** A read-only run never asks the owner: whatever would be asked is refused (the CEO, CEO spec §4). */
   readOnly?: boolean;
+  /** A run with no internet access: any tool it was not given is refused, and the owner is not asked (file triggers spec §8.1). */
+  offline?: boolean;
 }): EnginePermissions {
-  const { ctx, approvals, taskId, findings, readOnly } = a;
+  const { ctx, approvals, taskId, findings, readOnly, offline } = a;
   assertPreToolUseTimeout(findings);
 
   const decide = (r: { approved: boolean; note: string | null }): PermissionDecision =>
     r.approved ? { behavior: 'allow' } : deny(r.note?.trim() || DENY_DEFAULT_MESSAGE);
 
+  // First of all, so a request for network access is refused whatever its name is.
+  const notGiven = (toolName: string): boolean => offline === true && !offlineTools(findings).includes(toolName);
+
   return {
     async canUseTool(toolName, input, o) {
+      if (notGiven(toolName)) return deny(OFFLINE_MESSAGE);
       const call = { toolName, input };
       const c = classify(call, ctx);
       if (c.decision === 'allow') return { behavior: 'allow' };
@@ -51,6 +58,7 @@ export function createPermissionHandlers(a: {
 
     async preToolUse(toolName, input, o) {
       try {
+        if (notGiven(toolName)) return deny(OFFLINE_MESSAGE);
         const call = { toolName, input };
         const c = classify(call, ctx);
         if (c.decision === 'block') return deny(c.reason);

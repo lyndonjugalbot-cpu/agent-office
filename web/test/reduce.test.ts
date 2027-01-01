@@ -15,7 +15,7 @@ const ev = (taskId: number, seq: number): { type: 'task.event'; event: TaskEvent
   event: { id: seq, taskId, seq, at: '2026-01-01T00:00:00Z', kind: 'said', summary: `e${seq}`, detail: null },
 });
 const snapshot: StateSnapshot = {
-  team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [], automations: [], jobs: [], schedulesRun: true,
+  team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [], automations: [], jobs: [], schedulesRun: true, offlineCommands: true,
   settings: { concurrency: 3, claude: { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: null, held: null }, providers: [], providerOrder: ['claude', 'chatgpt', 'gemini'] }, todaySpendUsd: 0,
   roster: { available: true, error: null, updatedAt: null },
   planUsage: { windows: {}, limitedUntil: null, updatedAt: null },

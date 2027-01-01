@@ -141,6 +141,38 @@ describe('buildQueryOptions', () => {
     expect(buildQueryOptions({ ...params, readOnly: false }, deps).tools).toEqual(agentTools(t));
   });
 
+  describe('an offline run (file triggers spec §8.1)', () => {
+    const offline = (platforms: string[], over: Partial<SpikeFindings> = {}) =>
+      buildQueryOptions({ ...params, offline: true }, { ...deps, findings: { ...findings, offlineCommandPlatforms: platforms, ...over } });
+
+    it('has no web tools, and commands only where they are proven offline', () => {
+      const t = findings.toolNames;
+      const files = [t.read, t.write, t.edit, t.notebookEdit, t.glob, t.grep];
+      expect(offline([process.platform]).tools).toEqual([...files, t.bash]);
+      expect(offline([]).tools).toEqual(files);
+      for (const o of [offline([process.platform]), offline([])]) expect(o.disallowedTools).toEqual([t.subagent, t.webSearch, t.webFetch]);
+    });
+    it('gives the sandbox no website, whatever network the recorded value had', () => {
+      const recorded = { enabled: true, network: { allowLocalBinding: true, allowedDomains: ['example.com'], allow: ['example.org'] } };
+      for (const o of [offline([process.platform], { sandboxOption: recorded }), offline([], { sandboxOption: recorded })]) {
+        expect(o.sandbox!.network).toEqual({ allowedDomains: [], strictAllowlist: true });
+        expect(o.sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false });
+      }
+    });
+    it('changes nothing for any other run', () => {
+      const today = buildQueryOptions(params, deps);
+      const online = buildQueryOptions({ ...params, offline: false }, deps);
+      expect(online.tools).toEqual(agentTools(findings.toolNames));
+      expect(online.disallowedTools).toEqual([findings.toolNames.subagent]);
+      expect(online.sandbox).toEqual(today.sandbox);
+      expect(online.sandbox).not.toHaveProperty('network');
+    });
+    it('a read-only run that is offline still only reads', () => {
+      const t = findings.toolNames;
+      expect(buildQueryOptions({ ...params, readOnly: true, offline: true }, deps).tools).toEqual([t.read, t.glob, t.grep]);
+    });
+  });
+
   it('keeps Bash in the project folder and scrubs credentials from subprocesses (R30, F1)', () =>
     expect(buildQueryOptions(params, deps).env).toMatchObject({
       CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',

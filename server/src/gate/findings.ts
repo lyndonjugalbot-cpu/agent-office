@@ -36,6 +36,8 @@ export interface SpikeFindings {
   sandboxEnforcesWrites: boolean;
   /** exact `sandbox` value used */
   sandboxOption: Record<string, unknown> | null;
+  /** Platforms where a real run showed that the sandbox keeps commands off every website (file triggers spec §8.1). */
+  offlineCommandPlatforms: string[];
 }
 
 export const SPIKE_FINDINGS: SpikeFindings = {
@@ -62,4 +64,5 @@ export const SPIKE_FINDINGS: SpikeFindings = {
     autoAllowBashIfSandboxed: false,
     allowUnsandboxedCommands: false,
   },
+  offlineCommandPlatforms: [],
 };

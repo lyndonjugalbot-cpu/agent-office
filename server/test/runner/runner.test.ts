@@ -112,6 +112,29 @@ describe('Runner', () => {
     expect(runner.currentAction(task.id)).toBeNull();
   });
 
+  it('runs offline what its automation run says is offline, on any provider, and nothing else (file triggers spec §8.1)', async () => {
+    const automation = store.automations.insert({
+      name: 'A', enabled: true, startJson: '{"kind":"daily","time":"09:00"}', nextRunAt: null, offReason: null, createdAt: T, updatedAt: T, deletedAt: null,
+    });
+    const base = {
+      automationId: automation.id, trigger: 'files' as const, dueAt: T, createdAt: T, skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false,
+    };
+    const ofRun = (internet: boolean, over: Partial<TaskRow> = {}) =>
+      store.tasks.update(task.id, { automationRunId: store.automationRuns.insert({ ...base, internet }).id, sessionId: null, ...over });
+    const offline = async (t: TaskRow, a = agent) => {
+      build([[{ result: { costUsd: 0 } }]]);
+      await runner.run({ ...req, task: t, agent: a });
+      return engine.calls[0]!.offline;
+    };
+    expect(await offline(task)).toBeUndefined();
+    expect(await offline(ofRun(true))).toBeUndefined();
+    expect(await offline(ofRun(false))).toBe(true);
+    // A ChatGPT agent's task that moved to Claude.
+    const chatgpt = store.agents.update(agent.id, { provider: 'chatgpt' });
+    expect(await offline(ofRun(false, { runProvider: 'claude' }), chatgpt)).toBe(true);
+    expect(await offline(ofRun(false, { runProvider: null }), chatgpt)).toBe(true);
+  });
+
   it('runs the CEO read-only on any provider, and nobody else (CEO spec §4)', async () => {
     await runFake([{ result: { costUsd: 0 } }]);
     expect(engine.calls[0]!.readOnly).toBeFalsy();

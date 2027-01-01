@@ -4,6 +4,7 @@ import { AbortError } from '../../src/errors.js';
 import { EventBus } from '../../src/events/bus.js';
 import { SPIKE_FINDINGS, type SpikeFindings } from '../../src/gate/findings.js';
 import { createPermissionHandlers, PRE_TOOL_USE_TIMEOUT_MESSAGE, STOPPED_MESSAGE } from '../../src/gate/handlers.js';
+import { OFFLINE_MESSAGE } from '../../src/gate/offline.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store } from '../../src/store/types.js';
 import { makeGateFixture } from './fixture.js';
@@ -169,3 +170,37 @@ describe('M8: the hook timeout floor', () => {
   });
 });
 
+describe('an offline run (file triggers spec §8.1)', () => {
+  const offline = (platforms: string[]) =>
+    createPermissionHandlers({ ctx, approvals, taskId: 1, findings: { ...SPIKE_FINDINGS, offlineCommandPlatforms: platforms }, offline: true });
+  const refused = { behavior: 'deny', message: OFFLINE_MESSAGE };
+
+  it('refuses the web tools and any tool it was not given, without asking', async () => {
+    const o = offline([process.platform]);
+    for (const [tool, input] of [
+      ['WebFetch', { url: 'https://example.com', prompt: 'x' }], ['WebSearch', { query: 'x' }],
+      ['SandboxNetworkAccess', { host: 'example.com' }], ['mcp__mail__send', { to: 'a' }],
+    ] as const) {
+      expect(await o.canUseTool(tool, input, { signal }), tool).toEqual(refused);
+      expect(await o.preToolUse(tool, input, { signal }), tool).toEqual(refused);
+    }
+    expect(approvals.pending()).toHaveLength(0);
+    expect(store.approvals.list({ taskId: 1 })).toHaveLength(0);
+  });
+  it('refuses commands where they are not proven offline, and only there', async () => {
+    expect(await offline([]).canUseTool('Bash', { command: 'ls' }, { signal })).toEqual(refused);
+    expect(await offline([]).preToolUse('Bash', { command: 'ls' }, { signal })).toEqual(refused);
+    expect(await offline([process.platform]).canUseTool('Bash', { command: 'ls' }, { signal })).toEqual({ behavior: 'allow' });
+  });
+  it('still works in the project, and still asks before writing outside it', async () => {
+    const o = offline([]);
+    expect(await o.canUseTool('Read', { file_path: 'a.txt' }, { signal })).toEqual({ behavior: 'allow' });
+    expect(await o.preToolUse('Read', { file_path: 'a.txt' }, { signal })).toBeNull();
+    const outside = o.canUseTool('Write', { file_path: '/somewhere/else.txt', content: 'x' }, { signal });
+    expect(approvals.pending()).toHaveLength(1);
+    approvals.resolve(approvals.pending()[0]!.id, 'deny');
+    expect(await outside).toMatchObject({ behavior: 'deny' });
+  });
+  it('leaves every other run as it was', async () =>
+    expect(await h.canUseTool('WebSearch', { query: 'x' }, { signal })).toEqual({ behavior: 'allow' }));
+});
