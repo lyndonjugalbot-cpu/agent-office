@@ -11,7 +11,7 @@ function runsOnMusl(): boolean {
   return !report?.header?.glibcVersionRuntime;
 }
 
-/** The SDK's own lookup order (SDK 0.3.332): platform packages that may hold the bundled Claude Code binary. */
+/** The SDK's own lookup order (SDK 0.3.358): platform packages that may hold the bundled Claude Code binary. */
 export function claudeBinaryCandidates(platform: string, arch: string, preferMusl: boolean): string[] {
   if (platform === 'win32') return [`${PREFIX}win32-${arch}/claude.exe`];
   if (platform === 'android') return [`${PREFIX}linux-${arch}-android/claude`];
