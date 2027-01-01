@@ -46,6 +46,7 @@ The owner wants work to start by itself when something happens, not only at a se
 **Migration 012**
 - `automations.schedule_json` is renamed to `start_json`. Every stored schedule is already a valid `Start`, so no row changes.
 - `automations.follow_ons INTEGER NOT NULL DEFAULT 0`: follow-on runs in a row (§8).
+- `automations.files_path TEXT`: the full path the file records belong to (§5).
 - `automation_runs.files_json TEXT`: the names a run was given, NULL for other runs.
 - `automation_runs.internet INTEGER NOT NULL DEFAULT 1`: 0 for an offline run.
 - A new table, `automation_files`: `automation_id`, `name`, `size`, `modified_ms`, `first_seen_at`, `handled`, `run_id` (the last run it was given to, if any) and `during_run` (§8). One row for each automation and name. `run_id` is a plain number, because old runs are deleted.
@@ -77,6 +78,12 @@ The owner wants work to start by itself when something happens, not only at a se
 
 **Left alone:** when the automation is turned on, or its folder or project changes, everything in the folder at that moment is recorded as handled. That includes files that were waiting when it was turned off. If the folder can't be listed, turning it on is refused, because later every old file would look new. Changing its name, agent or instructions leaves waiting files waiting.
 
+**Other changes**
+- **From a schedule to files:** the next run time is cleared, and it starts like one that was just turned on.
+- **From files to a schedule:** the file records are deleted, the follow-on count goes to zero, and the next run time counts from now.
+- **Deleting the automation** deletes its file records. Its runs stay, as today.
+- **Giving the project another folder:** the next check sees that `files_path` no longer matches. Everything in the new place is recorded as handled, so old files don't look new. Files that were waiting need **Run now**.
+
 ## 6. Starting a run
 
 **At each check,** for every file automation that is on:
@@ -100,6 +107,7 @@ The files are marked as handled in the same database step that records the run, 
 - It works whether the automation is on or off, and takes files as they are at that moment, without waiting for them to settle. Only a waiting file that has changed since the last check is left out.
 - It takes the files no run has had first, then those whose last run is longest ago, with the same limits. Pressing it again in a folder of 120 files goes on with the next 50.
 - The files it takes are marked as handled, like any run's.
+- In a folder that has filled up, it therefore repeats files that earlier runs already handled. Moving finished files out of the folder avoids that.
 - While an earlier run is still going it is refused, as today. With no files it answers 409: "There are no files in Inbox."
 
 **The clock.** File checks happen after broken runs are resumed and due schedules are started. They share the clock's one-minute pause after a start or a wake, and they run only where schedules do: in the desktop app. Listing doesn't block the app, and an automation never has two checks at once. After listing, the app looks again at whether the automation is still on with the same folder before it acts.
@@ -132,10 +140,17 @@ A file from someone else can hold hidden instructions, such as "send this folder
 | Way out | Today | Offline run |
 |---|---|---|
 | Web search and web pages | Allowed without asking | The tools aren't given to the agent, and the gate refuses them |
-| Commands such as `curl` or `git push` | The app sets no rule of its own; Claude's sandbox decides | The sandbox gets an empty list of allowed sites with `strictAllowlist`, which refuses every site without asking |
+| Commands such as `curl` or `git push` | The app sets no rule of its own; Claude's sandbox decides | Blocked, in one of the two ways below |
 
-- The gate also refuses, without asking the owner, any request for network access that still reaches it.
-- An offline run needs the sandbox. If the sandbox can't be used, the run doesn't start.
+**How commands are blocked.** What is required is that no command reaches a website. There are two ways to do it:
+1. **Commands stay, and the sandbox refuses every site:** an empty list of allowed sites with the SDK's `strictAllowlist`. The agent can still move files and run scripts. So far this is known only from the SDK's documentation, so it is used only where a real run has proved it (§11).
+2. **The agent gets no command tool.** It can still read, search, write and edit files. This needs no proof, because nothing is left that could go online.
+
+macOS uses the first way if the real run passes, and the second if it fails. **Windows uses the second way** until the same check has passed on a Windows computer.
+
+**Also**
+- The gate refuses, without asking the owner, any request for network access that still reaches it. The real run records what such a request looks like.
+- The first way needs the sandbox. If the sandbox can't be used, the run doesn't start.
 - **The choice is stored on the run.** Every start of every task of that run reads it: later steps, Continue, Retry, replies, and moves to another provider. Changing the switch affects later runs only.
 - **Run now** follows the automation's switch too, because the files are the same.
 - **ChatGPT agents** are always offline, so the switch changes nothing for them. It still matters if their work moves to Claude.
@@ -154,7 +169,7 @@ An agent that saves its results in the watched folder would start itself again, 
 - A new file is marked `during_run` when any automation's run in the same project was going at some point since the check before. Only the time it was first seen matters, so files left over from a big drop aren't marked later.
 - A run is a **follow-on** when every file it gets is marked. Five in a row are allowed. Instead of starting a sixth, the automation turns off with the reason `file_loop`.
 - Any other run sets the count back to zero, and so does turning the automation on.
-- **This can also stop an honest automation:** the owner might drop files only while runs are going, six times in a row. The message says what to do, and **Run now** handles the files that were waiting.
+- **This can also stop an honest automation:** the owner might drop files only while runs are going, six times in a row. The message says what to do. Files that were waiting then need **Run now**.
 
 ## 9. In the app
 
@@ -162,11 +177,11 @@ An agent that saves its results in the watched folder would start itself again, 
 - **Folder in the project**, filled in with `Inbox`, and the line "New files in this folder start a run. Files already there are left alone."
 - **Let it use the internet**, off. Turning it on shows: "A file can contain hidden instructions. With internet access, they could make the agent send your project's files to someone."
 
-For a ChatGPT agent, the existing line that it can't go online stays.
+Where offline runs have no command tool (§8.1), the form also says: "Without internet, Claude agents in these runs can't use commands." For a ChatGPT agent, the existing line that it can't go online stays.
 
 **The list.** A file automation shows "When files arrive in Inbox", followed by "Watching", "3 files waiting" or "Off".
 
-**With no automations yet,** a second ready-made one is offered beside the daily report: "Summarize files I drop in". It fills in the example from §1, and the owner picks the agent and project.
+**With no automations yet,** a second ready-made one is offered beside the daily report: "Summarize files I drop in". It fills in the example from §1, and the owner picks the agent and project. Its instructions say to skip a file that already has a summary, so **Run now** doesn't repeat finished work.
 
 **Runs.** A file run shows its number of files, and its details list their names.
 
@@ -177,7 +192,7 @@ For a ChatGPT agent, the existing line that it can't go online stays.
 | Folder missing or unreadable | "The folder Inbox wasn't found in the project. Turn this off and on to create it again, or choose another." |
 | Project folder missing | "The project folder wasn't found. Files will be picked up when it's back." |
 | Files waiting behind a run that waits for the owner, the plan or its turn | "Files are waiting because an earlier run is …", with today's three endings |
-| `file_loop` | "Turned off: five runs in a row started from files that appeared while a run was working. Make sure results are saved outside Inbox, then turn it on and use Run now for the waiting files." |
+| `file_loop` | "Turned off: five runs in a row started from files that appeared while a run was working. Make sure results are saved outside Inbox, then turn it on. Run now handles the files that are in the folder." |
 
 The note outside the desktop app becomes "Automations start by themselves only in the desktop app. Run now works here."
 
@@ -198,25 +213,25 @@ The note outside the desktop app becomes "Automations start by themselves only i
 ## 11. Testing
 
 - **Rules:** every kind of file in §5; settling; the 10-minute limit; 50 files and 6,000 characters; leftovers; follow-ons, including two automations that feed each other.
+- **Changes:** from a schedule to files and back, deleting, and a project that gets another folder.
 - **Real temporary folders:** links out of the project, a missing folder that comes back with its old files, a folder replaced by a link, names with quotes and line breaks.
 - **Engine:** a crash between recording a run and starting it; files that arrive during a run, while the app is closed and during sleep; turning off and on; Run now on a folder of 120 files.
-- **Offline:** the options given to Claude, and the gate's answers, for the first step, a later step, Continue, a reply, and a task moved from ChatGPT to Claude.
+- **Offline:** the options given to Claude on macOS and Windows, and the gate's answers, for the first step, a later step, Continue, a reply, and a task moved from ChatGPT to Claude.
 - **Upgrade:** a 0.3.2 database keeps its schedules, next run times and history.
 - **Browser tests:** make a file automation, turn it on, drop a file with the fake engine, and see the run and its file names.
 
-**One real run, only after the owner says yes.** It uses a throwaway project and checks two things:
-1. **A command can't reach a website in an offline run.** The unit tests only prove that the setting is sent. The release waits for this check, because the form promises it.
+**One real run, only after the owner says yes.** It happens as soon as offline runs are built, before the folder work and the screens. It uses a throwaway project on macOS and checks two things:
+1. **Whether a command can reach a website in an offline run.** The unit tests only prove that the setting is sent. The result decides which way of blocking macOS gets (§8.1). The release waits for it.
 2. **How well an agent reads PDFs in the app.** Nothing in this spec depends on the answer. If it reads them poorly, the form will say which kinds of file work well.
-
-The real run is on macOS. On Windows, the offline setting is tested only as far as the unit tests go, and the release notes will say so.
 
 ## 12. Build order
 
 1. `Start`, migration 012 and the store. Nothing changes for the owner.
-2. Offline runs in the runner and gate.
-3. The folder check, the rules and the clock.
-4. The screens.
-5. The real run, then the release as 0.4.0.
+2. Offline runs in the runner and gate, with both ways of blocking commands.
+3. The real run, which picks the way for macOS.
+4. The folder check, the rules and the clock.
+5. The screens.
+6. The release, as 0.4.0.
 
 ## 13. Out of scope
 
