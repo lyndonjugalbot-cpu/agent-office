@@ -6,6 +6,7 @@ import { blockedRoots, type AppPaths } from '../config/paths.js';
 import type { EventBus } from '../events/bus.js';
 import type { SpikeFindings } from '../gate/findings.js';
 import { createPermissionHandlers } from '../gate/handlers.js';
+import { isOffline } from '../gate/offline.js';
 import { makeGateContext } from '../gate/types.js';
 import { redactSecrets } from '../redact.js';
 import type { AgentRow, ProjectRow, Store, TaskRow } from '../store/types.js';
@@ -194,7 +195,7 @@ export class Runner {
       // The CEO only reads, whichever provider it runs on (CEO spec §4).
       const readOnly = isCeo(agent);
       // Read from the run at every start, so a continued, answered or moved task stays as its run began (file triggers spec §8.1).
-      const offline = task.automationRunId !== null && d.store.automationRuns.get(task.automationRunId)?.internet === false;
+      const offline = isOffline(d.store, task);
       const permissions = createPermissionHandlers({ ctx, approvals: d.approvals, taskId: task.id, findings: d.findings, readOnly, offline });
       const stream = this.engineFor(provider).run({
         taskId: task.id,
