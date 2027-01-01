@@ -90,7 +90,7 @@ The owner wants work to start by itself when something happens, not only at a se
 1. List the folder. If that fails, show the problem (§9), keep every record and stop. A drive that was unplugged must not make old files look new.
 2. Forget names that are gone. Add new ones as waiting. Update the size and time of waiting ones.
 3. Start a run when there is a settled file and every waiting file has settled. This keeps one drop in one run. If a settled file was first seen more than 10 minutes ago, the run starts without them, so one endless download can't hold up the rest.
-4. The run gets the settled files that have waited longest: **at most 50 files, and at most 6,000 characters of names**. The rest wait for the next run.
+4. The run gets the settled files that have waited longest: **at most 50 files, and at most 6,000 characters of names, counted with the folder in front**. The rest wait for the next run.
 
 The files are marked as handled in the same database step that records the run, so a crash can't start them twice.
 
