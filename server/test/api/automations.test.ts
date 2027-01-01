@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StateSnapshot, type Automation, type AutomationRun } from '@agent-office/shared';
@@ -80,6 +80,21 @@ describe('automation routes', () => {
     const gone = await call('DELETE', `/api/automations/${a.id}`);
     expect([gone.statusCode, gone.body]).toEqual([204, '']);
     expect((await call('GET', '/api/automations')).json()).toEqual([]);
+  });
+  it('saves one that starts from files, and refuses a folder outside the project', async () => {
+    const start = { kind: 'files', folder: 'Clients\\Inbox', internet: false };
+    const made = await call('POST', '/api/automations', body('QUICK', { start }));
+    expect(made.statusCode).toBe(201);
+    expect(made.json()).toMatchObject({ start: { kind: 'files', folder: 'Clients/Inbox', internet: false }, nextRunAt: null, waitingFiles: 0 });
+    expect(existsSync(join(base, 'proj', 'Clients', 'Inbox'))).toBe(true);
+    expect(StateSnapshot.parse((await call('GET', '/api/state')).json()).automations).toEqual([made.json()]);
+    const refused = await call('POST', '/api/automations', body('QUICK', { start: { ...start, folder: '../x' } }));
+    expect(refused.statusCode).toBe(400);
+    expect(refused.body).toContain('Use a folder inside the project, such as Inbox.');
+    expect(existsSync(join(base, 'x'))).toBe(false);
+    rmSync(join(base, 'proj'), { recursive: true });
+    const missing = await call('PATCH', `/api/automations/${made.json().id}`, { start: { ...start, folder: 'Other' } });
+    expect([missing.statusCode, missing.json().error ?? missing.json().message]).toEqual([409, 'Project folder not found']);
   });
   it('runs one now and lists its runs, a page at a time', async () => {
     const { id } = await create();

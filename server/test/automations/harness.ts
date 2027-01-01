@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CreateAutomationBody, ServerEvent, Start } from '@agent-office/shared';
+import type { CreateAutomationBody, Schedule, ServerEvent, Start } from '@agent-office/shared';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { Automations } from '../../src/automations/automations.js';
 import { PlanUsageStore } from '../../src/claude/plan-usage.js';
@@ -23,7 +23,8 @@ export const DONE: FakeStep[] = [{ say: 'All good' }, { result: { costUsd: 0.01 
 export const FAIL: FakeStep[] = [{ throw: 'boom' }];
 /** A run that stops at its step limit. */
 export const LIMIT: FakeStep[] = [{ say: 'Still going.' }, { result: { costUsd: 0.01, subtype: 'error_max_turns' } }];
-export const DAILY: Start = { kind: 'daily', time: '09:00' };
+export const DAILY: Schedule = { kind: 'daily', time: '09:00' };
+export const FILES: Start = { kind: 'files', folder: 'Inbox', internet: false };
 
 const T = '2026-12-01T10:00:00.000Z';
 const roster = { get: () => undefined, divisions: () => [{ slug: 'engineering', label: 'Engineering', color: '#fff', order: 0 }] };
@@ -108,6 +109,12 @@ export class Harness {
   body(o: Partial<CreateAutomationBody> & { agent?: number; instructions?: string } = {}): CreateAutomationBody {
     const { agent = 0, instructions = 'Write the report', ...rest } = o;
     return { name: 'Daily report', start: DAILY, enabled: true, steps: [{ agentId: this.agents[agent]!, projectId: this.projectId, instructions }], ...rest };
+  }
+
+  /** Puts a file in the project's Inbox, as the owner does. */
+  drop(name: string, text = 'x'): void {
+    mkdirSync(join(this.folder, 'Inbox'), { recursive: true });
+    writeFileSync(join(this.folder, 'Inbox', name), text);
   }
 
   /** The newest run's task. */
