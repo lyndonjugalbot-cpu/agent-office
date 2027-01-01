@@ -3,7 +3,7 @@ import {
   AUTOMATION_NAME_MAX, CLAUDE_STATES, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, JOB_HOLDS,
   JOB_PHASES, JOB_STATUSES, JOB_STEPS_MAX, JOB_TEXT_MAX, PROVIDERS, SKIP_REASONS, TASK_STATUSES, isModelOf, isProviderOrder,
 } from './constants.js';
-import { Schedule } from './schedule.js';
+import { Start } from './schedule.js';
 
 const ProviderSchema = z.enum(PROVIDERS);
 const TaskStatusSchema = z.enum(TASK_STATUSES);
@@ -202,7 +202,7 @@ export type AutomationStep = z.infer<typeof AutomationStep>;
 export const AutomationRun = z.object({
   id: z.number(),
   automationId: z.number(),
-  trigger: z.enum(['schedule', 'manual']),
+  trigger: z.enum(['schedule', 'manual', 'files']),
   /** When it should have started. */
   dueAt: z.string(),
   createdAt: z.string(),
@@ -216,6 +216,8 @@ export const AutomationRun = z.object({
   declined: z.number(),
   /** The agent's last message, shortened. */
   result: z.string().nullable(),
+  /** The names of the files it was given; empty for a run that wasn't started for files. */
+  files: z.array(z.string()),
   /** A multi-step run's job, its status and its steps; null, null and empty for a one-step run. */
   jobId: z.number().nullable(),
   jobStatus: z.enum(JOB_STATUSES).nullable(),
@@ -227,13 +229,15 @@ export const Automation = z.object({
   id: z.number(),
   name: z.string(),
   enabled: z.boolean(),
-  schedule: Schedule,
+  start: Start,
   steps: z.array(AutomationStep),
   nextRunAt: z.string().nullable(),
-  offReason: z.enum(['agent_fired']).nullable(),
+  offReason: z.enum(['agent_fired', 'file_loop']).nullable(),
   lastRun: AutomationRun.nullable(),
   /** The newest task any of its runs created. */
   lastTaskId: z.number().nullable(),
+  /** Files in its folder that no run has been given yet; 0 on a schedule. */
+  waitingFiles: z.number(),
   /** One plain sentence about what needs the owner's attention, or null. */
   problem: z.string().nullable(),
 });
@@ -279,6 +283,8 @@ export const StateSnapshot = z.object({
   jobs: z.array(Job),
   /** Whether this server starts automations on time. Only the desktop app does; elsewhere the owner starts them. */
   schedulesRun: z.boolean(),
+  /** Whether a run without internet can still use commands on this computer (file triggers spec §8.1). */
+  offlineCommands: z.boolean(),
   settings: SettingsView,
   todaySpendUsd: z.number(),
   roster: RosterStatus,
@@ -359,7 +365,7 @@ const automationSteps = z
 
 export const CreateAutomationBody = z.object({
   name: automationName,
-  schedule: Schedule,
+  start: Start,
   steps: automationSteps,
   enabled: z.boolean().default(true),
 });
@@ -368,7 +374,7 @@ export type CreateAutomationBody = z.infer<typeof CreateAutomationBody>;
 export const EditAutomationBody = z
   .object({
     name: automationName.optional(),
-    schedule: Schedule.optional(),
+    start: Start.optional(),
     steps: automationSteps.optional(),
     enabled: z.boolean().optional(),
   })

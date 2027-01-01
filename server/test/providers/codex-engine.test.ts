@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ThreadOptions } from '@openai/codex-sdk';
-import { CODEX_SANDBOX_CONFIG, CodexEngine, codexThreadOptions, type CodexClient } from '../../src/providers/codex-engine.js';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CODEX_SANDBOX_CONFIG, CodexEngine as Engine, codexThreadOptions, ignoreProjectSettings, type CodexClient } from '../../src/providers/codex-engine.js';
 import type { EngineMessage, EngineRunParams } from '../../src/runner/engine.js';
 
 const never = { canUseTool: async () => { throw new Error('not consulted'); }, preToolUse: async () => { throw new Error('not consulted'); } };
@@ -37,6 +40,13 @@ function fakeClient(events: unknown[]): { client: CodexClient; calls: Call[] } {
   };
 }
 
+/** The engine, with the owner's own Codex tools never looked at unless a test says how. */
+const CodexEngine = class extends Engine {
+  constructor(d: Partial<ConstructorParameters<typeof Engine>[0]> & Pick<ConstructorParameters<typeof Engine>[0], 'client' | 'credential'>) {
+    super({ toolsOff: async () => { throw new Error('not consulted'); }, ...d });
+  }
+};
+
 const collect = async (it: AsyncIterable<EngineMessage>): Promise<EngineMessage[]> => {
   const out: EngineMessage[] = [];
   for await (const m of it) out.push(m);
@@ -49,6 +59,20 @@ const cmd = (id: string) => ({ type: 'item.started', item: { id, type: 'command_
 describe('CODEX_SANDBOX_CONFIG', () => {
   it('excludes the temp folders and pins the writable folders to none, whatever the owner\'s Codex config says', () => {
     expect(CODEX_SANDBOX_CONFIG).toEqual({ sandbox_workspace_write: { exclude_tmpdir_env_var: true, exclude_slash_tmp: true, writable_roots: [] } });
+  });
+});
+
+describe('ignoreProjectSettings', () => {
+  it('trusts neither the folder nor any folder above it, so no Codex settings in them are loaded', () => {
+    const off = (f: string) => `${JSON.stringify(f)} = {trust_level = "untrusted"}`;
+    expect(ignoreProjectSettings('/work/my "x"')).toBe(`projects={${off('/work/my "x"')}, ${off('/work')}, ${off('/')}}`);
+  });
+  it('names the real folder too when the path goes through a link', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'ao-codex-')));
+    mkdirSync(join(base, 'real'));
+    symlinkSync(join(base, 'real'), join(base, 'link'));
+    const settings = ignoreProjectSettings(join(base, 'link'));
+    for (const f of ['link', 'real']) expect(settings).toContain(`${JSON.stringify(join(base, f))} = {trust_level = "untrusted"}`);
   });
 });
 
@@ -67,6 +91,32 @@ describe('codexThreadOptions', () => {
     const f = fakeClient([started, { type: 'turn.completed' }]);
     await collect(new CodexEngine({ client: () => f.client, credential: () => 'none' }).run(params({ readOnly: true })));
     expect(f.calls[0]).toMatchObject({ options: { sandboxMode: 'read-only' } });
+  });
+  it("an offline run also starts without the tools the owner added to Codex (file triggers spec §8.1)", async () => {
+    const f = fakeClient([started, { type: 'turn.completed' }]);
+    const given: unknown[] = [];
+    const engine = new CodexEngine({
+      client: (settings) => { given.push(settings); return f.client; }, credential: () => 'none', toolsOff: async (cwd, settings) => [...settings, `off in ${cwd}`],
+    });
+    await collect(engine.run(params({ offline: true })));
+    await collect(engine.run(params({ offline: true, resumeSessionId: 'th_1' })));
+    await collect(engine.run(params()));
+    const always = ignoreProjectSettings('/work/project');
+    expect(given).toEqual([[always, 'off in /work/project'], [always, 'off in /work/project'], [always]]);
+    expect(f.calls[0]).toMatchObject({ options: { networkAccessEnabled: false, webSearchMode: 'disabled', sandboxMode: 'workspace-write' } });
+  });
+  it("an offline run doesn't start when those tools can't be turned off", async () => {
+    const f = fakeClient([started, { type: 'turn.completed' }]);
+    const engine = new CodexEngine({ client: () => f.client, credential: () => 'none', toolsOff: async () => { throw new Error('no'); } });
+    await expect(collect(engine.run(params({ offline: true })))).rejects.toThrow('no');
+    expect(f.calls).toHaveLength(0);
+  });
+  it('an offline run stopped while they are being turned off never starts', async () => {
+    const f = fakeClient([started, { type: 'turn.completed' }]);
+    const stop = new AbortController();
+    const engine = new CodexEngine({ client: () => f.client, credential: () => 'none', toolsOff: async () => { stop.abort(); return []; } });
+    expect(await collect(engine.run(params({ offline: true, abortSignal: stop.signal })))).toEqual([]);
+    expect(f.calls).toHaveLength(0);
   });
   it('names the model only when one was chosen', () => {
     expect(codexThreadOptions('/w', 'gpt-x').model).toBe('gpt-x');

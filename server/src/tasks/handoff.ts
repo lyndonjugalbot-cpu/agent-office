@@ -70,21 +70,41 @@ export function buildHandoff(o: HandoffInput): string {
   return out.length <= max ? out : out.slice(0, max);
 }
 
+/** Settings that turn these filters off. Passed in the environment, because `-c` can't name a filter with a `=` in it. */
+function filtersOff(keys: string[]): NodeJS.ProcessEnv {
+  const names = new Set(keys.filter((k) => k.startsWith('filter.') && k.lastIndexOf('.') > 'filter.'.length).map((k) => k.slice(0, k.lastIndexOf('.'))));
+  const settings = [...names].flatMap((n) => [[`${n}.clean`, ''], [`${n}.smudge`, ''], [`${n}.process`, ''], [`${n}.required`, 'false']] as const);
+  return Object.fromEntries([
+    ['GIT_CONFIG_COUNT', String(settings.length)],
+    ...settings.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]]),
+  ]) as NodeJS.ProcessEnv;
+}
+
 /**
  * `git status --short` and `git diff --stat` for the folder; null when it isn't a repository or git fails. The agents
  * can write to the folder, `.git/config` included, so git runs with every repository-configured command off
- * (fsmonitor, external diff, textconv) and never prompts or takes locks.
+ * (fsmonitor, filters, external diff, textconv) and never prompts or takes locks. Repositories inside it have settings
+ * of their own and are left out, and so is a folder that is itself laid out as a repository.
  */
 export function gitChanges(folder: string): Promise<string | null> {
-  const safe = ['-c', 'core.fsmonitor=', '-c', 'core.untrackedCache=false', '-c', 'core.hooksPath=/dev/null'];
+  const safe = ['-c', 'core.fsmonitor=', '-c', 'core.untrackedCache=false', '-c', 'core.hooksPath=/dev/null', '-c', 'safe.bareRepository=explicit'];
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
-  const run = (args: string[]): Promise<string | null> => new Promise((resolve) => {
-    execFile('git', [...safe, ...args], { cwd: folder, env, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout) => resolve(err ? null : stdout));
+  const git = (args: string[], settings: NodeJS.ProcessEnv = {}) => new Promise<{ code: unknown; out: string }>((resolve) => {
+    execFile('git', [...safe, ...args], { cwd: folder, env: { ...env, ...settings }, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+      (err, stdout) => resolve({ code: err ? err.code ?? 'stopped' : 0, out: stdout }));
   });
   return (async () => {
-    const status = await run(['status', '--short']);
+    // Exit code 1 is "none set". Any other failure means they aren't known, so nothing else is run.
+    const filters = await git(['config', '-z', '--name-only', '--get-regexp', '^filter\\.']);
+    if (filters.code !== 0 && filters.code !== 1) return null;
+    const off = filtersOff(filters.out.split('\0'));
+    const run = async (args: string[]): Promise<string | null> => {
+      const r = await git(args, off);
+      return r.code === 0 ? r.out : null;
+    };
+    const status = await run(['status', '--short', '--ignore-submodules=all']);
     if (status === null) return null;
-    const stat = (await run(['diff', '--stat', '--no-ext-diff', '--no-textconv'])) ?? '';
+    const stat = (await run(['diff', '--stat', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all'])) ?? '';
     const out = [status.trimEnd(), stat.trimEnd()].filter(Boolean).join('\n');
     return out || 'No uncommitted changes.';
   })();

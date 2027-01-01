@@ -3,7 +3,7 @@ import { nextRun, type Schedule } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RESULT_MAX_CHARS, RUNS_KEPT } from '../../src/automations/automations.js';
 import { ConflictError, NotFoundError } from '../../src/errors.js';
-import { DAILY, DONE, FAIL, Harness } from './harness.js';
+import { DAILY, DONE, FAIL, Harness, LIMIT } from './harness.js';
 
 let h: Harness;
 const local = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute);
@@ -21,9 +21,9 @@ describe('create and edit', () => {
   it('works out the next run and announces it', () => {
     const a = h.automations.create(h.body());
     expect(a).toEqual({
-      id: a.id, name: 'Daily report', enabled: true, schedule: DAILY, nextRunAt: nextRun(DAILY, h.now).toISOString(), offReason: null,
+      id: a.id, name: 'Daily report', enabled: true, start: DAILY, nextRunAt: nextRun(DAILY, h.now).toISOString(), offReason: null,
       steps: [{ agentId: h.agents[0], projectId: h.projectId, instructions: 'Write the report', checkAfter: false }],
-      lastRun: null, lastTaskId: null, problem: null,
+      lastRun: null, lastTaskId: null, waitingFiles: 0, problem: null,
     });
     expect(h.automations.list()).toEqual([a]);
     expect(h.events.at(-1)).toEqual({ type: 'automation.updated', automations: [a] });
@@ -61,13 +61,13 @@ describe('create and edit', () => {
   it('a changed schedule counts from now; other edits leave the next run alone', () => {
     const { id } = h.automations.create(h.body());
     h.now = local(29, 12); // 09:00 passed without a check, so it is still due
-    expect(h.automations.edit(id, { name: 'New name', schedule: DAILY, enabled: true })).toMatchObject({ name: 'New name', nextRunAt: iso(29, 9) });
-    expect(h.automations.edit(id, { schedule: { kind: 'daily', time: '10:00' } }).nextRunAt).toBe(iso(30, 10));
+    expect(h.automations.edit(id, { name: 'New name', start: DAILY, enabled: true })).toMatchObject({ name: 'New name', nextRunAt: iso(29, 9) });
+    expect(h.automations.edit(id, { start: { kind: 'daily', time: '10:00' } }).nextRunAt).toBe(iso(30, 10));
   });
   it('a schedule changed while off leaves it off', () => {
     const { id } = h.automations.create(h.body({ enabled: false }));
     const weekly: Schedule = { kind: 'weekly', day: 1, time: '08:00' };
-    expect(h.automations.edit(id, { schedule: weekly })).toMatchObject({ enabled: false, nextRunAt: null, schedule: weekly });
+    expect(h.automations.edit(id, { start: weekly })).toMatchObject({ enabled: false, nextRunAt: null, start: weekly });
   });
   it('turning off stops a scheduled run that has not started yet', () => {
     h.sched.create({ agentId: h.agents[0]!, projectId: h.projectId, instructions: 'mine' }); // the agent is busy, so the run queues
@@ -405,4 +405,41 @@ it('dispose stops listening', () => {
   const size = h.bus.size;
   h.automations.dispose();
   expect(h.bus.size).toBe(size - 1);
+});
+
+describe('a run kept off the internet (file triggers spec §8.1)', () => {
+  const offlineRun = (automationId: number) => h.store.automationRuns.insert({
+    automationId, trigger: 'files', dueAt: iso(29, 8), createdAt: iso(29, 8), skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false,
+    internet: false,
+  });
+  it('stays offline when it is continued and when the owner replies', async () => {
+    h.script(LIMIT, DONE, DONE);
+    const { id } = h.automations.create(h.body());
+    h.automations.startTask(offlineRun(id));
+    const taskId = h.task(id).id;
+    await h.ended(taskId);
+    expect(h.store.tasks.get(taskId)!.status).toBe('limit_reached');
+    h.sched.resume(taskId);
+    await h.ended(taskId);
+    h.sched.reply(taskId, 'Now look it up online');
+    await h.ended(taskId);
+    expect(h.calls.map((c) => c.offline)).toEqual([true, true, true]);
+  });
+  it('covers every step', async () => {
+    h.script(DONE, DONE);
+    const step = { projectId: h.projectId, instructions: 'x' };
+    const { id } = h.automations.create(h.body({ steps: [{ ...step, agentId: h.agents[0]! }, { ...step, agentId: h.agents[1]! }] }));
+    h.automations.startTask(offlineRun(id));
+    await h.until(() => h.calls.length === 2);
+    expect(h.calls.map((c) => c.offline)).toEqual([true, true]);
+  });
+  it('a scheduled run and a run started by hand may go online, as before', async () => {
+    h.script(DONE, DONE);
+    const { id } = h.automations.create(h.body());
+    due(id, local(29, 9));
+    await h.ended(h.task(id).id);
+    h.automations.runNow(id);
+    await h.ended(h.task(id).id);
+    expect(h.calls.map((c) => c.offline)).toEqual([undefined, undefined]);
+  });
 });

@@ -12,7 +12,7 @@ afterEach(async () => {
 });
 
 const twoSteps = (o: { check?: boolean } = {}): CreateAutomationBody => ({
-  name: 'Review and fix', schedule: { kind: 'daily', time: '09:00' }, enabled: true,
+  name: 'Review and fix', start: { kind: 'daily', time: '09:00' }, enabled: true,
   steps: [
     { agentId: h.agents[0]!, projectId: h.projectId, instructions: 'Review the project', checkAfter: o.check ?? false },
     { agentId: h.agents[1]!, projectId: h.projectId, instructions: 'Fix the top problem', checkAfter: false },

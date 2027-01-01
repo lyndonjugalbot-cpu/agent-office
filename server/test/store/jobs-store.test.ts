@@ -44,7 +44,7 @@ describe('jobs', () => {
     const a = s.jobs.insert(job());
     const b = s.jobs.insert(job({ projectId: 2, phase: 'approved' }));
     const auto = s.automations.insert({
-      name: 'A', enabled: true, scheduleJson: '{}', nextRunAt: null, offReason: null, createdAt: T0, updatedAt: T0, deletedAt: null,
+      name: 'A', enabled: true, startJson: '{}', nextRunAt: null, offReason: null, createdAt: T0, updatedAt: T0, deletedAt: null,
     });
     const run = s.automationRuns.insert({
       automationId: auto.id, trigger: 'manual', dueAt: T0, createdAt: T0, skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false,
@@ -89,7 +89,7 @@ it('008 upgrades a version 7 database and its tasks belong to no job', async () 
     expect(up.jobs.list()).toEqual([]);
     up.close();
     const db = new Database(file);
-    expect(db.pragma('user_version', { simple: true })).toBe(11);
+    expect(db.pragma('user_version', { simple: true })).toBe(12);
     db.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

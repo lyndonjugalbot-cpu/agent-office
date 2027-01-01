@@ -3,6 +3,7 @@ import type { Approvals } from '../approvals/approvals.js';
 import type { EnginePermissions, PermissionDecision } from '../runner/engine.js';
 import { classify } from './classify.js';
 import type { SpikeFindings } from './findings.js';
+import { offlineFileRefusal, OFFLINE_MESSAGE, offlineTools } from './offline.js';
 import type { GateContext } from './types.js';
 
 const CANT_APPROVE = "This action can't be approved safely yet, so it was blocked.";
@@ -31,15 +32,27 @@ export function createPermissionHandlers(a: {
   findings: SpikeFindings;
   /** A read-only run never asks the owner: whatever would be asked is refused (the CEO, CEO spec §4). */
   readOnly?: boolean;
+  /** A run with no internet access: what it was not given is refused, and the owner is not asked (file triggers spec §8.1). */
+  offline?: boolean;
+  /** The kind of computer; only tests name another one. */
+  platform?: string;
 }): EnginePermissions {
-  const { ctx, approvals, taskId, findings, readOnly } = a;
+  const { ctx, approvals, taskId, findings, readOnly, offline, platform } = a;
   assertPreToolUseTimeout(findings);
 
   const decide = (r: { approved: boolean; note: string | null }): PermissionDecision =>
     r.approved ? { behavior: 'allow' } : deny(r.note?.trim() || DENY_DEFAULT_MESSAGE);
 
+  // First of all, so a request for network access is refused whatever its name is, and no path is looked at before.
+  const refusedOffline = (toolName: string, input: Record<string, unknown>): string | null => {
+    if (!offline) return null;
+    return offlineTools(findings, platform).includes(toolName) ? offlineFileRefusal({ toolName, input }, ctx, findings, platform) : OFFLINE_MESSAGE;
+  };
+
   return {
     async canUseTool(toolName, input, o) {
+      const refused = refusedOffline(toolName, input);
+      if (refused) return deny(refused);
       const call = { toolName, input };
       const c = classify(call, ctx);
       if (c.decision === 'allow') return { behavior: 'allow' };
@@ -51,6 +64,8 @@ export function createPermissionHandlers(a: {
 
     async preToolUse(toolName, input, o) {
       try {
+        const refused = refusedOffline(toolName, input);
+        if (refused) return deny(refused);
         const call = { toolName, input };
         const c = classify(call, ctx);
         if (c.decision === 'block') return deny(c.reason);

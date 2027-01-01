@@ -1,4 +1,4 @@
-import { scheduleText, type Automation } from '@agent-office/shared';
+import { startText, type Automation } from '@agent-office/shared';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useOffice } from '../../state/store';
@@ -6,7 +6,7 @@ import { officeSync } from '../../state/sync';
 import { useNow } from '../../state/useNow';
 import { AutomationForm } from './AutomationForm';
 import { RunHistory } from './RunHistory';
-import { agentsText, dailyReportDraft, draftOf, emptyDraft, nextRunText, runLine, whenText, type AutomationDraft } from './view';
+import { agentsText, dailyReportDraft, draftOf, emptyDraft, runLine, startsText, summarizeFilesDraft, whenText, type AutomationDraft } from './view';
 
 const btn = 'rounded-full border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs hover:border-accent disabled:opacity-50';
 const danger = 'rounded-full border border-danger bg-surface text-danger outline-none focus-visible:ring-2 focus-visible:ring-accent px-2 py-1 text-xs disabled:opacity-50';
@@ -47,8 +47,8 @@ function AutomationRow({ automation: a, now, onOpen }: { automation: Automation;
       </div>
       <p data-testid={`automation-agents-${a.id}`} className="text-xs text-muted">{agentsText(a, team)} · {project?.name ?? 'A removed project'}</p>
       <p className="text-xs text-ink">
-        {scheduleText(a.schedule)}
-        <span className="text-muted"> · {nextRunText(a.nextRunAt, now)}</span>
+        {startText(a.start)}
+        <span className="text-muted"> · {startsText(a, now)}</span>
       </p>
       {a.lastRun && (
         <p data-testid={`automation-last-${a.id}`} className="text-xs text-muted">Last run: {runLine(a.lastRun).status} · {whenText(new Date(a.lastRun.createdAt), now)}</p>
@@ -115,14 +115,15 @@ export function AutomationsScreen() {
           </>
         ) : (
           <>
-            {empty && !adding && <p className="text-muted">An automation gives an agent the same task on a schedule, so the work gets done without you starting it.</p>}
-            {!schedulesRun && <p data-testid="automations-by-hand" className="text-xs text-warn">Schedules run only in the desktop app. Run now works here.</p>}
+            {empty && !adding && <p className="text-muted">An automation gives an agent the same task on a schedule, or when files arrive, so the work gets done without you starting it.</p>}
+            {!schedulesRun && <p data-testid="automations-by-hand" className="text-xs text-warn">Automations start by themselves only in the desktop app. Run now works here.</p>}
             <ul className="space-y-2">{automations.map((a) => <AutomationRow key={a.id} automation={a} now={now} onOpen={() => guard(() => setOpenId(a.id))} />)}</ul>
             {adding ? (
               <AutomationForm start={adding} onDone={() => setAdding(null)} />
             ) : (
               <div className="flex flex-wrap gap-2">
                 {empty && <button data-testid="automation-report" className={primary} onClick={() => setAdding(dailyReportDraft())}>Create a daily project report</button>}
+                {empty && <button data-testid="automation-files" className={plain} onClick={() => setAdding(summarizeFilesDraft())}>Summarize files I drop in</button>}
                 <button data-testid="automation-new" className={empty ? plain : primary} onClick={() => setAdding(emptyDraft())}>New automation</button>
               </div>
             )}

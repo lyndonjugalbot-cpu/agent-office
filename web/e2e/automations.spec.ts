@@ -1,3 +1,5 @@
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { StateSnapshot } from '@agent-office/shared';
 import { expect, test, type Page } from '@playwright/test';
 import { createProject, enterFloorOf, hire, setup, stopOwnTasks } from './helpers';
@@ -119,6 +121,77 @@ test('run now shows the result, and opening the run shows its activity', async (
   await expect(page.getByTestId(`automation-row-${id}`)).toBeVisible();
 });
 
+/** The folder on disk of a project this test made. */
+async function folderOf(page: Page, projectId: number): Promise<string> {
+  const state = (await (await page.request.get('/api/state')).json()) as StateSnapshot;
+  return state.projects.find((p) => p.id === projectId)!.folderPath;
+}
+
+test('the ready-made file automation runs for the files in its folder and lists them', async ({ page }) => {
+  const ids = await openAutomations(page);
+  await page.getByTestId('automation-files').click();
+  const form = page.getByTestId('automation-form');
+  await expect(form.getByTestId('automation-name')).toHaveValue('Summarize files I drop in');
+  await expect(form.getByTestId('automation-folder')).toHaveValue('Inbox');
+  await form.getByTestId('automation-agent').selectOption(String(ids.agentId));
+  await form.getByTestId('automation-project').selectOption(String(ids.projectId));
+  const words = form.getByTestId('automation-instructions');
+  await words.fill(`${await words.inputValue()} [e2e:quick]`);
+  await form.getByTestId('automation-save').click();
+
+  const row = page.locator('[data-testid^="automation-row-"]');
+  await expect(row).toContainText('When files arrive in Inbox · Watching');
+  const id = (await row.getAttribute('data-testid'))!.slice('automation-row-'.length);
+  const inbox = join(await folderOf(page, ids.projectId), 'Inbox');
+  expect(existsSync(inbox), 'saving it made the folder').toBe(true);
+
+  await page.getByTestId(`automation-run-${id}`).click();
+  await expect(row.getByRole('alert')).toHaveText('There are no files in Inbox.');
+
+  writeFileSync(join(inbox, 'invoice 12.txt'), 'Total: 40');
+  await page.getByTestId(`automation-run-${id}`).click();
+  await expect(page.getByTestId(`automation-last-${id}`)).toContainText('Done');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  await page.getByTestId(`automation-open-${id}`).click();
+  const run = page.locator('[data-testid^="run-row-"]');
+  await expect(run).toHaveCount(1);
+  await expect(run).toContainText('1 file');
+  await run.click();
+  await expect(page.getByTestId('run-files').getByRole('listitem')).toHaveText(['invoice 12.txt']);
+  await expect(page.getByTestId('run-details').getByTestId('task-status')).toHaveText('Done');
+});
+
+test('the form asks for a folder when files start it, and warns about the internet', async ({ page }) => {
+  const ids = await openAutomations(page);
+  await page.getByTestId('automation-new').click();
+  const form = page.getByTestId('automation-form');
+  await form.getByTestId('automation-name').fill('Sort my files');
+  await form.getByTestId('automation-agent').selectOption(String(ids.agentId));
+  await form.getByTestId('automation-project').selectOption(String(ids.projectId));
+  await form.getByTestId('automation-instructions').fill('Sort them');
+  const kind = form.getByTestId('automation-schedule-kind');
+  await kind.selectOption('files');
+  await expect(form.getByTestId('automation-time')).toHaveCount(0);
+  await expect(form.getByTestId('automation-next')).toHaveCount(0);
+  await expect(form).toContainText('New files in this folder start a run. Files already there are left alone.');
+  await expect(form.getByTestId('automation-save')).toBeEnabled();
+
+  await form.getByTestId('automation-folder').fill('../x');
+  await expect(form.getByTestId('automation-folder-problem')).toHaveText('Use a folder inside the project, such as Inbox.');
+  await expect(form.getByTestId('automation-save')).toBeDisabled();
+  await form.getByTestId('automation-folder').fill('Clients/Inbox');
+  await expect(form.getByTestId('automation-save')).toBeEnabled();
+
+  await expect(form.getByTestId('automation-internet')).not.toBeChecked();
+  await expect(form.getByTestId('automation-internet-warning')).toHaveCount(0);
+  await form.getByTestId('automation-internet').check();
+  await expect(form.getByTestId('automation-internet-warning')).toContainText('A file can contain hidden instructions.');
+
+  await kind.selectOption('daily');
+  await expect(form.getByTestId('automation-folder')).toHaveCount(0);
+  await expect(form.getByTestId('automation-time')).toHaveValue('09:00');
+});
+
 test('a failed run needs attention until a later one succeeds', async ({ page }) => {
   const ids = await openAutomations(page);
   const id = await create(page, 'Shaky check', 'Check the project E2E-FAIL', ids);
@@ -180,7 +253,7 @@ test('the days in the list move on overnight while the screen stays open', async
   const ids = await openAutomations(page);
   const id = await create(page, 'Morning check', 'Check the project', ids);
   // No clock starts automations here, and the screen says so instead of only promising a time.
-  await expect(page.getByTestId('automations-by-hand')).toHaveText('Schedules run only in the desktop app. Run now works here.');
+  await expect(page.getByTestId('automations-by-hand')).toHaveText('Automations start by themselves only in the desktop app. Run now works here.');
   const state = (await (await page.request.get('/api/state')).json()) as StateSnapshot;
   const next = new Date(state.automations.find((a) => a.id === Number(id))!.nextRunAt!).getTime();
   const row = page.getByTestId(`automation-row-${id}`);

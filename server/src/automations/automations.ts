@@ -1,5 +1,6 @@
+import { join } from 'node:path';
 import {
-  AUTOMATION_RUNS_PAGE, isCeo, nextRun, REPLYABLE_STATUSES, Schedule, type Automation, type AutomationRun, type AutomationStep,
+  AUTOMATION_RUNS_PAGE, FOLLOW_ONS_MAX, isCeo, nextRun, REPLYABLE_STATUSES, Start, type Automation, type AutomationRun, type AutomationStep,
   type CreateAutomationBody, type EditAutomationBody, type Job, type ServerEvent, type SkipReason, type TaskStatus,
 } from '@agent-office/shared';
 import type { UnattendedRun } from '../approvals/approvals.js';
@@ -8,12 +9,17 @@ import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
 import type { AutomationRow, AutomationRunRow, Store, TaskRow } from '../store/types.js';
 import { FIRED_MESSAGE, LIVE, type TaskScheduler } from '../tasks/scheduler.js';
+import { compare, isFollowOn, readyFiles, runFiles, runNowOrder, take, type RunFiles } from './files.js';
+import { canOpen, FolderGone, list, listNow, makeFolder, watchedPath, type FolderFile } from './watched-folder.js';
 
 /** Runs kept per automation. Older ones are deleted with their tasks and activity. */
 export const RUNS_KEPT = 200;
 export const RESULT_MAX_CHARS = 2_000;
 
 const AGENT_FIRED = 'agent_fired';
+const FILE_LOOP = 'file_loop';
+type OffReason = typeof AGENT_FIRED | typeof FILE_LOOP;
+const offReason = (r: string | null): OffReason | null => (r === AGENT_FIRED || r === FILE_LOOP ? r : null);
 const FIRED_PROBLEM = 'Turned off because its agent left the team. Choose another agent, then turn it on.';
 const SKIP_PROBLEMS: Partial<Record<SkipReason, string>> = {
   folder_missing: "The last run was skipped because the project folder wasn't found.",
@@ -25,6 +31,12 @@ const BEHIND_PROBLEMS: Partial<Record<TaskStatus, string>> = {
   waiting_for_you: 'Runs are being skipped because an earlier one is waiting for you.',
   waiting_for_plan: 'Runs are being skipped because an earlier one is waiting for your plan to reset.',
 };
+/** The same for files, which wait instead of being skipped (file triggers spec §9). */
+const FILES_BEHIND_PROBLEMS: Partial<Record<TaskStatus, string>> = {
+  queued: 'Files are waiting because an earlier run is still waiting to start.',
+  waiting_for_you: 'Files are waiting because an earlier run is waiting for you.',
+  waiting_for_plan: 'Files are waiting because an earlier run is waiting for your plan to reset.',
+};
 const ENDED_PROBLEMS: Partial<Record<TaskStatus, string>> = {
   failed: 'The last run failed.',
   limit_reached: 'The last run reached its step limit.',
@@ -32,9 +44,19 @@ const ENDED_PROBLEMS: Partial<Record<TaskStatus, string>> = {
 };
 
 const HELD_PROBLEM = 'The last run is waiting for you.';
+const PROJECT_GONE_PROBLEM = "The project folder wasn't found. Files will be picked up when it's back.";
+const folderGoneProblem = (folder: string): string =>
+  `The folder ${folder} wasn't found in the project. Turn this off and on to create it again, or choose another.`;
+const loopProblem = (folder: string): string =>
+  'Turned off: five runs in a row started from files that appeared while a run was working. '
+  + `Make sure results are saved outside ${folder}, then turn it on. Run now handles the files that are in the folder.`;
+
 
 /** A step with exactly what an automation shows and runs of it: the stored row's unused budget stays behind (no-budgets spec §7). */
 const plain = ({ agentId, projectId, instructions, checkAfter }: AutomationStep): AutomationStep => ({ agentId, projectId, instructions, checkAfter });
+
+/** Files never have a next time. */
+const firstRun = (s: Start, after: Date): string | null => (s.kind === 'files' ? null : nextRun(s, after).toISOString());
 
 const ended = (t: TaskRow | undefined): boolean => t === undefined || REPLYABLE_STATUSES.includes(t.status);
 
@@ -55,6 +77,13 @@ export class Automations {
   private readonly announced = new Map<number, TaskStatus>();
   /** Each pipeline job's status and hold as last announced. */
   private readonly announcedJobs = new Map<number, string>();
+  /** The folder checks going on now. `stale` once the owner changed something the check's listing doesn't know of. */
+  private readonly checks = new Map<number, { stale: boolean }>();
+  /** When each folder was last listed in full, in this session: what came since may be from a run that worked since. */
+  private readonly lookedAt = new Map<number, string>();
+  /** What the last check found wrong with an automation's folder. */
+  private readonly folderProblems = new Map<number, string>();
+  private disposed = false;
 
   constructor(
     private readonly d: {
@@ -79,12 +108,14 @@ export class Automations {
     const { store } = this.d;
     const steps = this.checkSteps(b.steps);
     const now = this.now();
+    const watched = b.start.kind === 'files' ? this.openFolder(steps[0]!.projectId, b.start.folder, b.enabled) : null;
     const row = store.transaction(() => {
       const a = store.automations.insert({
-        name: b.name, enabled: b.enabled, scheduleJson: JSON.stringify(b.schedule), nextRunAt: b.enabled ? nextRun(b.schedule, now).toISOString() : null,
-        offReason: null, createdAt: now.toISOString(), updatedAt: now.toISOString(), deletedAt: null,
+        name: b.name, enabled: b.enabled, startJson: JSON.stringify(b.start), nextRunAt: b.enabled ? firstRun(b.start, now) : null,
+        offReason: null, createdAt: now.toISOString(), updatedAt: now.toISOString(), deletedAt: null, filesPath: watched?.path ?? null,
       });
       store.automations.setSteps(a.id, steps);
+      if (watched?.found) this.leaveAlone(a.id, watched.path, watched.found);
       return a;
     });
     this.announce();
@@ -98,19 +129,32 @@ export class Automations {
     const enabled = b.enabled ?? before.enabled;
     const turnedOn = enabled && !before.enabled;
     if (turnedOn && !steps) this.checkSteps(store.automations.steps(id));
-    const schedule = b.schedule ?? this.schedule(before);
-    const rescheduled = JSON.stringify(schedule) !== JSON.stringify(this.schedule(before));
+    const was = this.start(before);
+    const start = b.start ?? was;
+    const rescheduled = JSON.stringify(start) !== JSON.stringify(was);
     const now = this.now();
+    const projectWas = this.steps(id)[0]!.projectId;
+    const projectId = steps?.[0]!.projectId ?? projectWas;
+    const moved = start.kind === 'files' && (was.kind !== 'files' || was.folder !== start.folder || projectId !== projectWas);
+    // Everything else leaves the folder and its records alone, so it also works while the folder can't be reached.
+    const watched = start.kind === 'files' && (moved || turnedOn) ? this.openFolder(projectId, start.folder, enabled) : null;
     const row = store.transaction(() => {
       if (steps) store.automations.setSteps(id, steps);
+      if (moved || (start.kind !== 'files' && was.kind === 'files')) {
+        store.automationFiles.remove(id);
+        store.automations.update(id, { filesPath: watched?.path ?? null, followOns: 0 });
+      }
+      if (turnedOn) store.automations.update(id, { followOns: 0 });
+      if (watched?.found) this.leaveAlone(id, watched.path, watched.found);
       return store.automations.update(id, {
         ...(b.name === undefined ? {} : { name: b.name }),
-        enabled, scheduleJson: JSON.stringify(schedule), updatedAt: now.toISOString(),
+        enabled, startJson: JSON.stringify(start), updatedAt: now.toISOString(),
         // Neither turning it on nor a new schedule causes a late run: both count from now.
-        ...(enabled ? (turnedOn || rescheduled ? { nextRunAt: nextRun(schedule, now).toISOString() } : {}) : { nextRunAt: null }),
-        ...(turnedOn ? { offReason: null } : {}),
+        ...(enabled ? (turnedOn || rescheduled ? { nextRunAt: firstRun(start, now) } : {}) : { nextRunAt: null }),
+        ...(turnedOn || (start.kind !== 'files' && before.offReason === FILE_LOOP) ? { offReason: null } : {}),
       });
     });
+    this.changed(id);
     if (before.enabled && !enabled) this.stopWaitingRun(id);
     this.announce();
     return this.view(row);
@@ -127,19 +171,26 @@ export class Automations {
     // A stopped or held run's job would stay open with nothing left to show it.
     this.d.pipelines?.().endStale(id);
     const at = this.now().toISOString();
-    store.automations.update(id, { enabled: false, nextRunAt: null, deletedAt: at, updatedAt: at });
+    store.transaction(() => {
+      store.automationFiles.remove(id);
+      store.automations.update(id, { enabled: false, nextRunAt: null, deletedAt: at, updatedAt: at });
+    });
+    this.changed(id);
     this.announce();
   }
 
   runNow(id: number): AutomationRun {
     const { store } = this.d;
-    this.live(id);
+    const a = this.live(id);
     const steps = this.steps(id);
     if (this.anyGone(steps)) throw new ConflictError(FIRED_MESSAGE);
     const blocked = this.blocked(id, steps);
     if (blocked === 'still_running') throw new ConflictError('This automation is still running');
     if (blocked === 'folder_missing') throw new ConflictError('Project folder not found');
-    const run = store.transaction(() => this.record(id, 'manual', this.now().toISOString()));
+    const start = this.start(a);
+    const run = start.kind === 'files'
+      ? this.recordFolder(a, start, steps[0]!.projectId)
+      : store.transaction(() => this.record(id, 'manual', this.now().toISOString()));
     try {
       this.createTask(run);
     } catch (e) {
@@ -187,6 +238,23 @@ export class Automations {
     }
   }
 
+  /**
+   * For the clock. Looks in the automation's folder, and starts a run when files that arrived are ready (file triggers
+   * spec §6). Never rejects, and does nothing while an earlier look is still going.
+   */
+  async checkFiles(id: number): Promise<void> {
+    if (this.disposed || this.checks.has(id)) return;
+    const check = { stale: false };
+    this.checks.set(id, check);
+    try {
+      await this.check(id, check);
+    } catch (e) {
+      console.error("Automations: checking an automation's folder failed:", e);
+    } finally {
+      this.checks.delete(id);
+    }
+  }
+
   /** Creates the task of a run that has none; never throws. */
   startTask(run: AutomationRunRow): void {
     try {
@@ -202,8 +270,9 @@ export class Automations {
     this.d.events.emit({ type: 'automation.updated', automations: this.list() });
   }
 
-  /** Stops listening for changes. */
+  /** Stops listening for changes, and has a folder check still going touch nothing more. */
   dispose(): void {
+    this.disposed = true;
     this.unsubscribe();
   }
 
@@ -221,11 +290,190 @@ export class Automations {
       this.turnOff(id);
       return null;
     }
-    store.automations.update(id, { nextRunAt: nextRun(this.schedule(a), now).toISOString() });
+    store.automations.update(id, { nextRunAt: firstRun(this.start(a), now) });
     const blocked = this.blocked(id, steps);
     if (blocked === null) return this.record(id, 'schedule', a.nextRunAt);
-    if (!this.addToLastSkip(id, blocked)) this.record(id, 'schedule', a.nextRunAt, blocked);
+    if (!this.addToLastSkip(id, blocked)) this.record(id, 'schedule', a.nextRunAt, { skipReason: blocked });
     return null;
+  }
+
+  /** An automation that watches a folder now, with what a check needs of it. */
+  private watching(id: number): { a: AutomationRow; start: Extract<Start, { kind: 'files' }>; projectId: number; root: string; there: boolean } | null {
+    const a = this.d.store.automations.get(id);
+    if (!a || a.deletedAt !== null || !a.enabled || a.filesPath === null) return null;
+    const start = this.start(a);
+    if (start.kind !== 'files') return null;
+    const { projectId } = this.steps(id)[0]!;
+    const project = this.d.projects.get(projectId);
+    return { a, start, projectId, root: project.folderPath, there: project.folderExists };
+  }
+
+  private async check(id: number, check: { stale: boolean }): Promise<void> {
+    const { store } = this.d;
+    const w = this.watching(id);
+    if (!w) return;
+    const shown = this.shown(id);
+    const at = this.now().toISOString();
+    const look = await this.look(w);
+    // What happened while the folder was being listed comes first. A listing from before it is dropped: the next check is soon.
+    if (this.disposed || check.stale) return;
+    const now = this.watching(id);
+    if (!now || now.a.startJson !== w.a.startJson || now.a.filesPath !== w.a.filesPath || now.root !== w.root) return;
+    if (typeof look === 'string') this.folderProblems.set(id, look);
+    else {
+      const run = store.transaction(() => this.decideFiles(now, look));
+      this.folderProblems.delete(id);
+      this.lookedAt.set(id, at);
+      if (run) this.startTask(run);
+    }
+    if (this.shown(id) !== shown) this.announce();
+  }
+
+  /** What is in the folder, with the waiting files that haven't changed and can be opened; or what is wrong with it. */
+  private async look(w: NonNullable<ReturnType<Automations['watching']>>): Promise<{ found: FolderFile[]; ready: Set<string> } | string> {
+    if (!w.there) return PROJECT_GONE_PROBLEM;
+    let found: FolderFile[];
+    try {
+      found = await list(w.root, w.start.folder);
+    } catch (e) {
+      if (e instanceof FolderGone) return folderGoneProblem(w.start.folder);
+      throw e;
+    }
+    const ready = new Set<string>();
+    if (this.disposed) return { found, ready };
+    // One at a time: a big drop would otherwise hold thousands of files open.
+    for (const { name } of compare(this.d.store.automationFiles.list(w.a.id), found).still) {
+      if (await canOpen(join(w.a.filesPath!, name))) ready.add(name);
+    }
+    return { found, ready };
+  }
+
+  /**
+   * What a look in the folder leads to, in one transaction, so a crash can't start a run for the same files twice. The
+   * records are read here, not before the folder was listed. Returns the run to start, or null.
+   */
+  private decideFiles(w: NonNullable<ReturnType<Automations['watching']>>, look: { found: FolderFile[]; ready: Set<string> }): AutomationRunRow | null {
+    const { automations, automationFiles, automationRuns } = this.d.store;
+    const { a: { id, filesPath, followOns }, start, projectId, root } = w;
+    // The project was given another folder: old files there must not look new.
+    const path = watchedPath(root, start.folder);
+    if (path !== filesPath) {
+      this.leaveAlone(id, path, look.found);
+      return null;
+    }
+    const now = this.now();
+    const at = now.toISOString();
+    const seen = automationFiles.list(id);
+    const c = compare(seen, look.found);
+    automationFiles.remove(id, c.gone);
+    if (c.added.length > 0) {
+      const since = this.lookedAt.get(id);
+      const duringRun = since !== undefined && automationRuns.workedSince(projectId, since);
+      for (const f of c.added) automationFiles.put(id, { ...f, firstSeenAt: at, handled: false, runId: null, duringRun });
+    }
+    const rows = new Map(seen.map((r) => [r.name, r]));
+    for (const f of c.changed) automationFiles.put(id, { ...rows.get(f.name)!, ...f });
+
+    const steps = this.steps(id);
+    if (this.anyGone(steps)) {
+      this.turnOff(id);
+      return null;
+    }
+    if (this.blocked(id, steps) !== null) return null; // the files wait, and no skip is recorded
+    const waiting = automationFiles.list(id).filter((r) => !r.handled);
+    const settled = new Set(c.still.map((r) => r.name).filter((n) => look.ready.has(n)));
+    const files = take(start.folder, readyFiles(waiting, settled, now));
+    if (files.length === 0) return null;
+    const followOn = isFollowOn(files);
+    if (followOn && followOns >= FOLLOW_ONS_MAX) {
+      this.turnOff(id, FILE_LOOP);
+      return null;
+    }
+    automations.update(id, { followOns: followOn ? followOns + 1 : 0 });
+    return this.recordFiles(id, 'files', start, files);
+  }
+
+  /** **Run now** on a folder: takes what is in it at this moment, whether or not a run has had it (file triggers spec §6). */
+  private recordFolder(a: AutomationRow, start: Extract<Start, { kind: 'files' }>, projectId: number): AutomationRunRow {
+    const { store, projects } = this.d;
+    const root = projects.get(projectId).folderPath;
+    let found: FolderFile[];
+    try {
+      found = listNow(root, start.folder);
+    } catch (e) {
+      if (e instanceof FolderGone) throw new ConflictError(`The folder ${start.folder} wasn't found in the project.`);
+      throw e;
+    }
+    if (found.length === 0) throw new ConflictError(`There are no files in ${start.folder}.`);
+    const seen = store.automationFiles.list(a.id);
+    const files = take(start.folder, runNowOrder(seen, found, a.enabled && a.filesPath === watchedPath(root, start.folder)));
+    if (files.length === 0) throw new ConflictError(`The files in ${start.folder} are still being copied. Try again in a moment.`);
+    const rows = new Map(seen.map((r) => [r.name, r]));
+    const at = this.now().toISOString();
+    const run = store.transaction(() => {
+      store.automations.update(a.id, { followOns: 0 });
+      return this.recordFiles(a.id, 'manual', start, files.map((f) => {
+        const row = rows.get(f.name);
+        return { ...f, firstSeenAt: row?.firstSeenAt ?? at, duringRun: row?.duringRun ?? false };
+      }));
+    });
+    this.changed(a.id);
+    return run;
+  }
+
+  /** Records a run for these files and marks them as handled by it. Call it in a transaction. */
+  private recordFiles(
+    id: number, trigger: 'files' | 'manual', start: Extract<Start, { kind: 'files' }>, files: (FolderFile & { firstSeenAt: string; duringRun: boolean })[],
+  ): AutomationRunRow {
+    const given: RunFiles = { folder: start.folder, names: files.map((f) => f.name) };
+    const run = this.record(id, trigger, this.now().toISOString(), { filesJson: JSON.stringify(given), internet: start.internet });
+    for (const { name, size, modifiedMs, firstSeenAt, duringRun } of files) {
+      this.d.store.automationFiles.put(id, { name, size, modifiedMs, firstSeenAt, duringRun, handled: true, runId: run.id });
+    }
+    return run;
+  }
+
+  /** The owner changed something: a check going on now knows too little, and what the last one found may be solved. */
+  private changed(id: number): void {
+    const check = this.checks.get(id);
+    if (check) check.stale = true;
+    this.folderProblems.delete(id);
+  }
+
+  /** What clients see that a check can change. */
+  private shown(id: number): string {
+    const a = this.view(this.d.store.automations.get(id)!);
+    return JSON.stringify([a.enabled, a.waitingFiles, a.problem]);
+  }
+
+  /**
+   * Makes the folder an automation watches if it isn't there and, when `look`, lists it: what is in it now is then left
+   * alone. A folder that can't be listed is refused, because later every old file in it would look new.
+   */
+  private openFolder(projectId: number, folder: string, look: boolean): { path: string; found: FolderFile[] | null } {
+    const project = this.d.projects.get(projectId);
+    if (!project.folderExists) throw new ConflictError('Project folder not found');
+    makeFolder(project.folderPath, folder);
+    try {
+      return { path: watchedPath(project.folderPath, folder), found: look ? listNow(project.folderPath, folder) : null };
+    } catch (e) {
+      if (e instanceof FolderGone) throw new ConflictError(`The folder ${folder} can't be read.`);
+      throw e;
+    }
+  }
+
+  /** Nothing in the folder starts a run from now on: the owner knows what was there. Which run had a file is kept. */
+  private leaveAlone(id: number, path: string, found: FolderFile[]): void {
+    const { store } = this.d;
+    const seen = new Map(store.automationFiles.list(id).map((r) => [r.name, r]));
+    const at = this.now().toISOString();
+    store.automationFiles.remove(id);
+    for (const f of found) {
+      const row = seen.get(f.name);
+      store.automationFiles.put(id, { ...f, firstSeenAt: row?.firstSeenAt ?? at, handled: true, runId: row?.runId ?? null, duringRun: false });
+    }
+    store.automations.update(id, { filesPath: path });
+    this.lookedAt.set(id, at);
   }
 
   /** Why a run can't start now, or null. A multi-step run is still running while its job is going (CEO spec §8). */
@@ -235,11 +483,15 @@ export class Automations {
     return this.d.projects.get(steps[0]!.projectId).folderExists ? null : 'folder_missing';
   }
 
-  private record(automationId: number, trigger: AutomationRunRow['trigger'], dueAt: string, skipReason: SkipReason | null = null): AutomationRunRow {
+  private record(
+    automationId: number, trigger: AutomationRunRow['trigger'], dueAt: string,
+    o: { skipReason?: SkipReason } & Partial<Pick<AutomationRunRow, 'filesJson' | 'internet'>> = {},
+  ): AutomationRunRow {
+    const { skipReason = null, ...files } = o;
     const { automationRuns } = this.d.store;
     const run = automationRuns.insert({
       automationId, trigger, dueAt, createdAt: this.now().toISOString(), skipReason, skipCount: skipReason === null ? 0 : 1,
-      resumed: false, unattended: true, asksClosed: false,
+      resumed: false, unattended: true, asksClosed: false, ...files,
     });
     automationRuns.prune(automationId, RUNS_KEPT);
     return run;
@@ -273,16 +525,16 @@ export class Automations {
   }
 
   /**
-   * Off means nothing more starts by itself: a scheduled run still waiting for its turn or for the plan never starts.
+   * Off means nothing more starts by itself: a run the owner didn't start, still waiting for its turn or the plan, never starts.
    * A multi-step run ends while its first step hasn't started; one that started goes on (CEO spec §8).
    */
   private stopWaitingRun(id: number): void {
     const started = this.d.store.automationRuns.list(id, { limit: 20 }).find((r) => r.skipReason === null);
-    if (started && started.trigger === 'schedule' && started.unattended && this.d.pipelines?.().endUnstarted(started.id)) return;
+    if (started && started.trigger !== 'manual' && started.unattended && this.d.pipelines?.().endUnstarted(started.id)) return;
     const task = this.d.store.automationRuns.latestTask(id);
     if (!task || task.startedAt !== null || !LIVE.includes(task.status)) return;
     const run = this.runOf(task.id);
-    if (run?.trigger === 'schedule' && run.unattended) this.d.scheduler.stop(task.id);
+    if (run && run.trigger !== 'manual' && run.unattended) this.d.scheduler.stop(task.id);
   }
 
   /** The run's task couldn't be created: the run becomes a skip. Never throws. */
@@ -292,7 +544,8 @@ export class Automations {
       store.transaction(() => {
         // The task or job may exist after all, when the error came after it was stored. Then the run did start.
         if (store.tasks.list({ automationRunId: run.id }).length > 0 || store.jobs.list({ automationRunId: run.id }).length > 0) return;
-        if (this.addToLastSkip(run.automationId, 'could_not_start', run.id)) store.automationRuns.remove(run.id);
+        // A run for files keeps its own line: it is the only thing that says which files weren't handled.
+        if (run.filesJson === null && this.addToLastSkip(run.automationId, 'could_not_start', run.id)) store.automationRuns.remove(run.id);
         else store.automationRuns.update(run.id, { skipReason: 'could_not_start', skipCount: 1 });
       });
       this.announce();
@@ -301,8 +554,8 @@ export class Automations {
     }
   }
 
-  private turnOff(id: number): void {
-    this.d.store.automations.update(id, { enabled: false, nextRunAt: null, offReason: AGENT_FIRED, updatedAt: this.now().toISOString() });
+  private turnOff(id: number, reason: OffReason = AGENT_FIRED): void {
+    this.d.store.automations.update(id, { enabled: false, nextRunAt: null, offReason: reason, updatedAt: this.now().toISOString() });
   }
 
   private onEvent(e: ServerEvent): void {
@@ -334,8 +587,8 @@ export class Automations {
     return steps.map(plain);
   }
 
-  private schedule(a: AutomationRow): Schedule {
-    return Schedule.parse(JSON.parse(a.scheduleJson));
+  private start(a: AutomationRow): Start {
+    return Start.parse(JSON.parse(a.startJson));
   }
 
   private agentGone(step: AutomationStep): boolean {
@@ -376,20 +629,30 @@ export class Automations {
     const last = automationRuns.latest(a.id);
     const lastTask = automationRuns.latestTask(a.id);
     return {
-      id: a.id, name: a.name, enabled: a.enabled, schedule: this.schedule(a), nextRunAt: a.nextRunAt,
+      id: a.id, name: a.name, enabled: a.enabled, start: this.start(a), nextRunAt: a.nextRunAt,
       steps: automations.steps(a.id).map(plain),
-      offReason: a.offReason === AGENT_FIRED ? AGENT_FIRED : null,
-      lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, problem: this.problem(a, last, lastTask),
+      offReason: offReason(a.offReason),
+      lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, waitingFiles: this.waitingFiles(a), problem: this.problem(a, last, lastTask),
     };
+  }
+
+  /** Files no run has had yet. Off, it watches nothing, so nothing waits. */
+  private waitingFiles(a: AutomationRow): number {
+    return a.enabled && a.filesPath !== null ? this.d.store.automationFiles.list(a.id).filter((f) => !f.handled).length : 0;
   }
 
   private problem(a: AutomationRow, last: AutomationRunRow | undefined, lastTask: TaskRow | undefined): string | null {
     if (a.offReason === AGENT_FIRED) return FIRED_PROBLEM;
+    const start = this.start(a);
+    if (a.offReason === FILE_LOOP) return loopProblem(start.kind === 'files' ? start.folder : 'the folder');
+    const folder = a.enabled ? this.folderProblems.get(a.id) : undefined;
+    if (folder) return folder;
     const skipped = last?.skipReason ? SKIP_PROBLEMS[last.skipReason] : undefined;
     if (skipped) return skipped;
     const job = last && last.skipReason === null ? this.d.pipelines?.().ofRun(last.id) : null;
     if (job?.status === 'held' || (last?.skipReason === 'still_running' && this.heldBehind(a.id))) return HELD_PROBLEM;
     if (!lastTask) return null;
+    if (this.waitingFiles(a) > 0 && FILES_BEHIND_PROBLEMS[lastTask.status]) return FILES_BEHIND_PROBLEMS[lastTask.status]!;
     return ENDED_PROBLEMS[lastTask.status] ?? (last?.skipReason === 'still_running' ? BEHIND_PROBLEMS[lastTask.status] : undefined) ?? null;
   }
 
@@ -405,6 +668,7 @@ export class Automations {
       costUsd: tasks.reduce((sum, t) => sum + t.costUsd, 0),
       declined: tasks.reduce((n, t) => n + store.approvals.list({ status: 'denied', taskId: t.id }).length, 0),
       result: said ? said.slice(0, RESULT_MAX_CHARS) : null,
+      files: runFiles(r)?.names ?? [],
       jobId: job?.id ?? null,
       jobStatus: job?.status ?? null,
       steps: job?.steps ?? [],

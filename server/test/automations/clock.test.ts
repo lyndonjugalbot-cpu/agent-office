@@ -2,7 +2,7 @@ import { rmSync } from 'node:fs';
 import { SHARE_ENV, Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutomationClock, CLOCK_MS, SLEEP_GAP_MS, WAKE_FAILURE_MS, WAKE_PAUSE_MS } from '../../src/automations/clock.js';
-import { DONE, FAIL, Harness, HOLD } from './harness.js';
+import { DONE, FAIL, FILES, Harness, HOLD } from './harness.js';
 
 let h: Harness;
 let clock: AutomationClock;
@@ -94,6 +94,43 @@ describe('starting on time', () => {
     expect(h.store.tasks.get(own.id)!.status).toBe('working');
     expect(runs(id)).toMatchObject([{ status: 'queued', skipReason: null }]);
   });
+  it('looks in watched folders last, never in the minute after a start or a wake', async () => {
+    const order: string[] = [];
+    vi.spyOn(h.automations, 'checkFiles').mockImplementation(async (id) => { order.push(`files ${id}`); });
+    vi.spyOn(h.automations, 'fireDue').mockImplementation((id) => { order.push(`due ${id}`); });
+    vi.spyOn(h.automations, 'startTask').mockImplementation((r) => { order.push(`broken ${r.automationId}`); });
+    const watching = h.automations.create(h.body({ start: FILES }));
+    const off = h.automations.create(h.body({ start: FILES, enabled: false }));
+    const timed = h.automations.create(h.body());
+    h.store.automationRuns.insert({
+      automationId: timed.id, trigger: 'schedule', dueAt: iso(29, 7), createdAt: iso(29, 7), skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false,
+    });
+    h.now = local(29, 9);
+    newClock();
+    pass(WAKE_PAUSE_MS - CLOCK_MS);
+    expect(order).toEqual([]);
+    pass(CLOCK_MS);
+    expect(order).toEqual([`broken ${timed.id}`, `due ${timed.id}`, `files ${watching.id}`]);
+    order.length = 0;
+    tickAt(local(29, 12)); // asleep for three hours
+    pass(WAKE_PAUSE_MS - CLOCK_MS);
+    expect(order).toEqual([]);
+    pass(CLOCK_MS);
+    expect(order).toContain(`files ${watching.id}`);
+    expect(order).not.toContain(`files ${off.id}`);
+  });
+  it('a run for files that was recorded without its task is started once, with its files', async () => {
+    const { id } = h.automations.create(h.body({ start: FILES }));
+    h.store.automationRuns.insert({
+      automationId: id, trigger: 'files', dueAt: iso(29, 8), createdAt: iso(29, 8), skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false,
+      filesJson: '{"folder":"Inbox","names":["a.pdf"]}', internet: false,
+    });
+    await restart();
+    pass(WAKE_PAUSE_MS * 2);
+    expect(runs(id)).toMatchObject([{ trigger: 'files', files: ['a.pdf'], status: 'working' }]);
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]!.offline).toBe(true);
+  });
   it('runs two automations for one agent one after the other', async () => {
     h.script(DONE, DONE);
     const ids = ['a', 'b'].map((name) => h.automations.create(h.body({ name })).id);
@@ -106,13 +143,13 @@ describe('starting on time', () => {
   it('one automation that breaks does not stop the others', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const ids = [0, 1].map((agent) => h.automations.create(h.body({ agent })).id);
-    h.store.automations.update(ids[0]!, { scheduleJson: '{"kind":"never"}' });
+    h.store.automations.update(ids[0]!, { startJson: '{"kind":"never"}' });
     h.now = local(29, 9);
     newClock();
     pass(WAKE_PAUSE_MS);
     expect(running().latest(ids[1]!)).toMatchObject({ skipReason: null });
     expect(logged).toHaveBeenCalled();
-    h.store.automations.update(ids[0]!, { scheduleJson: '{"kind":"daily","time":"09:00"}' });
+    h.store.automations.update(ids[0]!, { startJson: '{"kind":"daily","time":"09:00"}' });
   });
   it('the interval ticks by itself, and stop ends it', async () => {
     const { id } = h.automations.create(h.body());

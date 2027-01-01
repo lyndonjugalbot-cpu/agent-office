@@ -1,9 +1,12 @@
+import fs, { mkdirSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { AbortError } from '../../src/errors.js';
 import { EventBus } from '../../src/events/bus.js';
 import { SPIKE_FINDINGS, type SpikeFindings } from '../../src/gate/findings.js';
 import { createPermissionHandlers, PRE_TOOL_USE_TIMEOUT_MESSAGE, STOPPED_MESSAGE } from '../../src/gate/handlers.js';
+import { offlineFileRefusal, OFFLINE_MESSAGE, OFFLINE_SETTINGS_MESSAGE } from '../../src/gate/offline.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store } from '../../src/store/types.js';
 import { makeGateFixture } from './fixture.js';
@@ -169,3 +172,83 @@ describe('M8: the hook timeout floor', () => {
   });
 });
 
+describe('an offline run (file triggers spec §8.1)', () => {
+  const offline = (platforms: string[]) =>
+    createPermissionHandlers({ ctx, approvals, taskId: 1, findings: { ...SPIKE_FINDINGS, offlineCommandPlatforms: platforms }, offline: true });
+  const refused = { behavior: 'deny', message: OFFLINE_MESSAGE };
+
+  it('refuses the web tools and any tool it was not given, without asking', async () => {
+    const o = offline([process.platform]);
+    for (const [tool, input] of [
+      ['WebFetch', { url: 'https://example.com', prompt: 'x' }], ['WebSearch', { query: 'x' }],
+      ['SandboxNetworkAccess', { host: 'example.com' }], ['mcp__mail__send', { to: 'a' }],
+    ] as const) {
+      expect(await o.canUseTool(tool, input, { signal }), tool).toEqual(refused);
+      expect(await o.preToolUse(tool, input, { signal }), tool).toEqual(refused);
+    }
+    expect(approvals.pending()).toHaveLength(0);
+    expect(store.approvals.list({ taskId: 1 })).toHaveLength(0);
+  });
+  it('refuses commands where they are not proven offline, and only there', async () => {
+    expect(await offline([]).canUseTool('Bash', { command: 'ls' }, { signal })).toEqual(refused);
+    expect(await offline([]).preToolUse('Bash', { command: 'ls' }, { signal })).toEqual(refused);
+    expect(await offline([process.platform]).canUseTool('Bash', { command: 'ls' }, { signal })).toEqual({ behavior: 'allow' });
+  });
+  it('still works in the project, and still asks before writing outside it', async () => {
+    const o = offline([]);
+    expect(await o.canUseTool('Read', { file_path: 'a.txt' }, { signal })).toEqual({ behavior: 'allow' });
+    expect(await o.preToolUse('Read', { file_path: 'a.txt' }, { signal })).toBeNull();
+    const outside = o.canUseTool('Write', { file_path: '/somewhere/else.txt', content: 'x' }, { signal });
+    expect(approvals.pending()).toHaveLength(1);
+    approvals.resolve(approvals.pending()[0]!.id, 'deny');
+    expect(await outside).toMatchObject({ behavior: 'deny' });
+  });
+  it('leaves every other run as it was', async () =>
+    expect(await h.canUseTool('WebSearch', { query: 'x' }, { signal })).toEqual({ behavior: 'allow' }));
+  it("can't change the settings of git or Codex, which could hold a command that runs later", async () => {
+    const o = offline([]);
+    const git = { behavior: 'deny', message: OFFLINE_SETTINGS_MESSAGE };
+    mkdirSync(join(ctx.projectRoot, '.git'), { recursive: true });
+    symlinkSync(join(ctx.projectRoot, '.git'), join(ctx.projectRoot, 'looks-fine'));
+    for (const file of ['.git/config', '.git', 'sub/.git/hooks/pre-commit', '.GIT/config', 'looks-fine/config', 'a/../.git/config', '.codex/config.toml', join(ctx.projectRoot, '.git', 'config')]) {
+      for (const [tool, input] of [['Write', { file_path: file, content: 'x' }], ['Edit', { file_path: file, old_string: 'a', new_string: 'b' }], ['NotebookEdit', { notebook_path: file, new_source: 'x' }]] as const) {
+        expect(await o.canUseTool(tool, input, { signal }), `${tool} ${file}`).toEqual(git);
+        expect(await o.preToolUse(tool, input, { signal }), `${tool} ${file}`).toEqual(git);
+      }
+    }
+    expect(approvals.pending()).toHaveLength(0);
+    for (const file of ['.gitignore', 'notes.git.md', 'git/config']) expect(await o.canUseTool('Write', { file_path: file, content: 'x' }, { signal }), file).toEqual({ behavior: 'allow' });
+    expect(await o.canUseTool('Read', { file_path: '.git/config' }, { signal })).toEqual({ behavior: 'allow' });
+    expect(await h.canUseTool('Write', { file_path: '.git/config', content: 'x' }, { signal })).toEqual({ behavior: 'allow' });
+  });
+  it('on Windows, never looks at a path that names another computer: looking is already contacting it', async () => {
+    const o = createPermissionHandlers({ ctx, approvals, taskId: 1, findings: SPIKE_FINDINGS, offline: true, platform: 'win32' });
+    const looks = [vi.spyOn(fs, 'lstatSync'), vi.spyOn(fs.realpathSync, 'native')];
+    try {
+      for (const path of ['\\\\evil.example@SSL\\x\\secret', '//evil.example/x', '\\/evil.example/x', ' \\\\evil.example\\x', '\\\\?\\UNC\\evil.example\\x', '\\??\\UNC\\evil.example\\x']) {
+        for (const [tool, input] of [
+          ['Read', { file_path: path }], ['Write', { file_path: path, content: 'x' }], ['Edit', { file_path: path, old_string: 'a', new_string: 'b' }],
+          ['NotebookEdit', { notebook_path: path, new_source: 'x' }], ['Grep', { pattern: 'x', path }], ['Glob', { pattern: '*', path }], ['Glob', { pattern: path }],
+          ['Glob', { pattern: `{a,${path}}` }],
+        ] as const) {
+          expect(await o.canUseTool(tool, input, { signal }), `${tool} ${path}`).toEqual(refused);
+          expect(await o.preToolUse(tool, input, { signal }), `${tool} ${path}`).toEqual(refused);
+        }
+      }
+      for (const look of looks) expect(look).not.toHaveBeenCalled();
+    } finally {
+      for (const look of looks) look.mockRestore();
+    }
+    expect(approvals.pending()).toHaveLength(0);
+  });
+  it('on Windows, a project kept on another computer can still be read', () => {
+    const share = { ...ctx, projectRoot: '\\\\nas\\work\\project', cwd: '\\\\nas\\work\\project' };
+    const answer = (file_path: string) => offlineFileRefusal({ toolName: 'Read', input: { file_path } }, share, SPIKE_FINDINGS, 'win32');
+    expect(answer('\\\\NAS\\work\\project\\Inbox\\a.pdf')).toBeNull();
+    expect(answer('Inbox\\a.pdf')).toBeNull();
+    expect(answer('C:\\\\work\\\\a.pdf')).toBeNull();
+    expect(answer('\\\\nas\\work\\project\\..\\other\\a.pdf')).toBe(OFFLINE_MESSAGE);
+    expect(answer('\\\\other\\work\\a.pdf')).toBe(OFFLINE_MESSAGE);
+    expect(offlineFileRefusal({ toolName: 'Grep', input: { pattern: '\\\\\\\\host' } }, share, SPIKE_FINDINGS, 'win32')).toBeNull();
+  });
+});

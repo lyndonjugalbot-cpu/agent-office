@@ -13,11 +13,13 @@ import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
 import { Projects } from '../../src/projects/projects.js';
 import { FakeEngine, type FakeStep } from '../../src/runner/fake-engine.js';
 import { SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
+import { filesNote } from '../../src/automations/files-note.js';
 import { AUTOMATED_RUN_NOTE, buildFirstPrompt } from '../../src/runner/persona.js';
 import { Runner, type RunOutcome } from '../../src/runner/runner.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store, TaskRow } from '../../src/store/types.js';
 import { Team } from '../../src/team/team.js';
+import * as handoff from '../../src/tasks/handoff.js';
 import { TaskScheduler } from '../../src/tasks/scheduler.js';
 
 const T = '2026-12-01T10:00:00.000Z';
@@ -77,12 +79,16 @@ const row = (o: Partial<TaskRow> = {}): TaskRow =>
 const status = (id: number): TaskStatus => sched.view(id).status;
 const newAutomation = (deletedAt: string | null = null): number =>
   store.automations.insert({
-    name: 'Daily', enabled: true, scheduleJson: '{"kind":"daily","time":"09:00"}', nextRunAt: T, offReason: null, createdAt: T, updatedAt: T, deletedAt,
+    name: 'Daily', enabled: true, startJson: '{"kind":"daily","time":"09:00"}', nextRunAt: T, offReason: null, createdAt: T, updatedAt: T, deletedAt,
   }).id;
 const newRun = (automationId: number): number =>
   store.automationRuns.insert({
     automationId, trigger: 'schedule', dueAt: T, createdAt: T, skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false,
   }).id;
+
+const newFileRun = (): number => store.automationRuns.update(newRun(newAutomation()), {
+  trigger: 'files', filesJson: '{"folder":"Inbox","names":["a.pdf"]}', internet: false,
+}).id;
 
 /** Waits (macrotask turns, no fixed sleep) until no task is running. */
 async function settle(): Promise<void> {
@@ -439,6 +445,17 @@ describe('TaskScheduler', () => {
       const t = sched.create(body(), { automationRunId: runId });
       expect(engine.calls[0]!.prompt).toBe(buildFirstPrompt('the brief', `do it\n\n${AUTOMATED_RUN_NOTE}`));
       expect(sched.view(t.id)).toMatchObject({ instructions: 'do it', automationRunId: runId });
+    });
+
+    it('a run for files says which ones after that note, also when it starts over without a session', () => {
+      const runId = newFileRun();
+      const prompt = buildFirstPrompt('the brief', `do it\n\n${AUTOMATED_RUN_NOTE}\n\n${filesNote(store.automationRuns.get(runId)!, null)}`);
+      const t = sched.create(body(), { automationRunId: runId });
+      expect(engine.calls[0]!.prompt).toBe(prompt);
+      expect(prompt).toContain('- "Inbox/a.pdf"');
+      expect(sched.view(t.id).instructions).toBe('do it');
+      sched.resume(row({ status: 'interrupted', sessionId: null, automationRunId: runId, agentId: agents[1]! }).id);
+      expect(engine.calls[1]!.prompt).toBe(prompt);
     });
 
     it('does not add it to an ordinary task', () => {
@@ -1112,8 +1129,10 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       signedIn: (p) => (p === 'chatgpt' ? gptSignedIn : signedIn), onSignInFailed: (message) => onSignInFailed(message), now: () => nowDate, plan,
     });
   }
+  /** Waits by the clock: a move between providers runs git, which takes as long as the computer needs. */
   async function until(cond: () => boolean): Promise<void> {
-    for (let i = 0; i < 500; i++) {
+    const end = performance.now() + 4_000;
+    while (performance.now() < end) {
       if (cond()) return;
       await new Promise((r) => setImmediate(r));
     }
@@ -1261,6 +1280,31 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       expect(waits[1]!.summary).toContain('Waiting for your Claude plan');
     });
 
+    it('git is not run in the folder when the run was kept off the internet: its files may be hostile', async () => {
+      const git = vi.spyOn(handoff, 'gitChanges');
+      try {
+        wireBoth([], [COST(0), COST(0)]);
+        plan.limit(new Date(E * 1000));
+        const a = store.automations.insert({
+          name: 'Files', enabled: true, startJson: JSON.stringify({ kind: 'files', folder: 'Inbox', internet: false }), nextRunAt: null, offReason: null,
+          createdAt: nowDate.toISOString(), updatedAt: nowDate.toISOString(), deletedAt: null,
+        });
+        const run = (internet: boolean) => store.automationRuns.insert({
+          automationId: a.id, trigger: 'files', dueAt: nowDate.toISOString(), createdAt: nowDate.toISOString(), skipReason: null, skipCount: 0, resumed: false,
+          unattended: true, asksClosed: false, internet,
+        });
+        for (const [internet, calls] of [[false, 0], [true, 1]] as const) {
+          const t = row({ status: 'waiting_for_plan', finishedAt: null, nextPrompt: null, automationRunId: run(internet).id });
+          sched.kick();
+          await until(() => status(t.id) === 'done');
+          expect(git, `internet: ${internet}`).toHaveBeenCalledTimes(calls);
+        }
+        expect(gptEngine.calls[0]!.prompt).toContain('No git summary of the project folder is available.');
+      } finally {
+        git.mockRestore();
+      }
+    });
+
     it('a Claude limit moves the task to ChatGPT, from a handoff, and finishes there', async () => {
       wireBoth([[{ say: 'I edited the page' }, ...LIMIT_THEN()]], [COST(0)]);
       const a = sched.create(body(0));
@@ -1272,6 +1316,18 @@ describe('TaskScheduler: limits and sign-in per provider', () => {
       expect(gptEngine.calls[0]).toMatchObject({ model: 'default', resumeSessionId: undefined });
       expect(sched.view(a.id).runningOn).toBe('chatgpt');
       expect(store.agents.get(agents[0]!)!.provider).toBe('claude'); // the agent's own provider never changes
+    });
+
+    it('an automation run for files that moves still says which files, and stays offline (file triggers spec §7, §8.1)', async () => {
+      wireBoth([LIMIT_THEN()], [COST(0)]);
+      const runId = newFileRun();
+      const t = sched.create(body(0), { automationRunId: runId });
+      await until(() => status(t.id) === 'done');
+      const { prompt, offline } = gptEngine.calls[0]!;
+      expect(prompt).toContain('reached its plan limit');
+      expect(prompt).toContain(`${AUTOMATED_RUN_NOTE}\n\n${filesNote(store.automationRuns.get(runId)!, null)}`);
+      expect(offline).toBe(true);
+      expect(store.tasks.get(t.id)!.instructions).toBe('do it');
     });
 
     it('resumes a stopped, queued fallback with the original handoff exactly once', async () => {
