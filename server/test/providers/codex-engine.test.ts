@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ThreadOptions } from '@openai/codex-sdk';
-import { CODEX_SANDBOX_CONFIG, CodexEngine as Engine, codexThreadOptions, type CodexClient } from '../../src/providers/codex-engine.js';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CODEX_SANDBOX_CONFIG, CodexEngine as Engine, codexThreadOptions, ignoreProjectSettings, type CodexClient } from '../../src/providers/codex-engine.js';
 import type { EngineMessage, EngineRunParams } from '../../src/runner/engine.js';
 
 const never = { canUseTool: async () => { throw new Error('not consulted'); }, preToolUse: async () => { throw new Error('not consulted'); } };
@@ -59,6 +62,20 @@ describe('CODEX_SANDBOX_CONFIG', () => {
   });
 });
 
+describe('ignoreProjectSettings', () => {
+  it('trusts neither the folder nor any folder above it, so no Codex settings in them are loaded', () => {
+    const off = (f: string) => `${JSON.stringify(f)} = {trust_level = "untrusted"}`;
+    expect(ignoreProjectSettings('/work/my "x"')).toBe(`projects={${off('/work/my "x"')}, ${off('/work')}, ${off('/')}}`);
+  });
+  it('names the real folder too when the path goes through a link', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'ao-codex-')));
+    mkdirSync(join(base, 'real'));
+    symlinkSync(join(base, 'real'), join(base, 'link'));
+    const settings = ignoreProjectSettings(join(base, 'link'));
+    for (const f of ['link', 'real']) expect(settings).toContain(`${JSON.stringify(join(base, f))} = {trust_level = "untrusted"}`);
+  });
+});
+
 describe('codexThreadOptions', () => {
   it('fences every run into the project folder with no network and no approvals', () => {
     expect(codexThreadOptions('/work/project', 'default')).toEqual({
@@ -79,12 +96,13 @@ describe('codexThreadOptions', () => {
     const f = fakeClient([started, { type: 'turn.completed' }]);
     const given: unknown[] = [];
     const engine = new CodexEngine({
-      client: (settings) => { given.push(settings); return f.client; }, credential: () => 'none', toolsOff: async (cwd) => [`off in ${cwd}`],
+      client: (settings) => { given.push(settings); return f.client; }, credential: () => 'none', toolsOff: async (cwd, settings) => [...settings, `off in ${cwd}`],
     });
     await collect(engine.run(params({ offline: true })));
     await collect(engine.run(params({ offline: true, resumeSessionId: 'th_1' })));
     await collect(engine.run(params()));
-    expect(given).toEqual([['off in /work/project'], ['off in /work/project'], []]);
+    const always = ignoreProjectSettings('/work/project');
+    expect(given).toEqual([[always, 'off in /work/project'], [always, 'off in /work/project'], [always]]);
     expect(f.calls[0]).toMatchObject({ options: { networkAccessEnabled: false, webSearchMode: 'disabled', sandboxMode: 'workspace-write' } });
   });
   it("an offline run doesn't start when those tools can't be turned off", async () => {

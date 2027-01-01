@@ -170,7 +170,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     : new ProviderAuthRunner({ claudeConfigDir: paths.claudeConfigDir, claudeBin: resolveClaudeBinary, codexBin: resolveCodexBinary }));
   const chatgptEngine = isFake(o) ? claudeEngine : new CodexEngine({
     client: (settings) => realCodexClient(codexBin, settings),
-    toolsOff: (cwd) => codexToolsOff(codexMcpList(codexBin, cwd)),
+    toolsOff: (cwd, settings) => codexToolsOff(codexMcpList(codexBin, cwd), settings),
     credential: () => (providerStatuses.signedIn('chatgpt') ? 'none' : `chatgpt-${providerStatuses.state('chatgpt')}`),
   });
   const engineFor = (p: Provider): AgentEngine => {

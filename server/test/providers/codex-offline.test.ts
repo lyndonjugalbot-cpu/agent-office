@@ -18,14 +18,15 @@ function codex(names: string[], obeys = true) {
 describe('codexToolsOff (file triggers spec §8.1)', () => {
   it('turns off connected apps, browsers and plugins, and needs nothing more without servers', async () => {
     const c = codex([]);
-    const settings = await codexToolsOff(c.list);
+    const settings = await codexToolsOff(c.list, ['first=1']);
+    expect(settings[0]).toBe('first=1');
     for (const f of ['apps', 'plugins', 'browser_use', 'computer_use']) expect(settings).toContain(`features.${f}=false`);
     expect(settings.some((s) => s.startsWith('mcp_servers'))).toBe(false);
     expect(c.asked).toEqual([settings]);
   });
   it('turns off every server by name, whatever the name, and checks that they are off', async () => {
     const c = codex(['mail', 'odd.name "x"']);
-    const settings = await codexToolsOff(c.list);
+    const settings = await codexToolsOff(c.list, ['first=1']);
     expect(settings.at(-1)).toBe('mcp_servers={"mail" = {enabled = false}, "odd.name \\"x\\"" = {enabled = false}}');
     expect(c.asked).toHaveLength(2);
     expect(c.asked[1]).toEqual(settings);
@@ -37,7 +38,7 @@ describe('codexToolsOff (file triggers spec §8.1)', () => {
     ['the answer is not JSON', async () => 'No MCP servers'],
     ['a server has no name', async () => '[{"enabled":false}]'],
   ])('refuses when %s', async (_why, list) => {
-    await expect(codexToolsOff(list)).rejects.toThrow(CODEX_TOOLS_ON_MESSAGE);
+    await expect(codexToolsOff(list, [])).rejects.toThrow(CODEX_TOOLS_ON_MESSAGE);
   });
 });
 

@@ -19,7 +19,6 @@ export type McpList = (settings: string[]) => Promise<string>;
 export const codexMcpList = (bin: string | null, cwd: string): McpList => (settings) =>
   new Promise((resolve, reject) => {
     if (!bin) return reject(new Error('Codex was not found.'));
-    // In the project folder, whose own Codex settings can add servers too.
     execFile(bin, ['mcp', 'list', '--json', ...settings.flatMap((s) => ['-c', s])], { cwd, env: cleanEnv(), timeout: 20_000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 },
       (err, stdout) => (err ? reject(err) : resolve(stdout)));
   });
@@ -33,9 +32,12 @@ function servers(json: string): { name: string; on: boolean }[] {
   });
 }
 
-/** The settings that leave a run none of those tools. Throws unless Codex confirms that every server is off. */
-export async function codexToolsOff(list: McpList): Promise<string[]> {
-  const settings = FEATURES.map((f) => `features.${f}=false`);
+/**
+ * `given`, and those that leave a run none of these tools. Throws unless Codex confirms that every server is off. It has
+ * no such answer for its own switches.
+ */
+export async function codexToolsOff(list: McpList, given: string[]): Promise<string[]> {
+  const settings = [...given, ...FEATURES.map((f) => `features.${f}=false`)];
   try {
     const found = servers(await list(settings));
     if (found.length === 0) return settings;
