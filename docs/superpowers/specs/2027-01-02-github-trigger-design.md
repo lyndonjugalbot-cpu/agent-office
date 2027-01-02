@@ -50,8 +50,8 @@ When a pull request is opened on GitHub, an agent reviews it by itself, and the 
 - `automations.pulls_since TEXT`: only pull requests created after this time are new. NULL for other kinds.
 - `automations.pulls_repo TEXT`: the repo the records belong to (`owner/name`), NULL until the first check.
 - `automations.pulls_synced_at TEXT`: the newest change seen on GitHub, so a check only reads what changed since.
-- `automation_runs.pull_json TEXT`: `{ repo, number, title }` for a review, NULL for other runs.
-- A new table, `automation_pulls`, with one row for each automation, repo and number: `title`, `author`, `draft`, `state` (`open`, `merged`, `closed`), `created_at`, `head_sha`, `trusted`, `run_id` (its newest review), `reviewed_sha`, `seen`, `posted_at`, `posted_url`. A row with no review that is no longer open is a skipped one.
+- `automation_runs.pull_json TEXT`: `{ repo, number, title, sha }` for a review, NULL for other runs. `sha` is the version it reviewed, set when its first copy is made. Everything a later turn needs is here, so a reply works even when the pull request has a newer review or is no longer recorded.
+- A new table, `automation_pulls`, with one row for each automation, repo and number: `title`, `author`, `draft`, `state` (`open`, `merged`, `closed`), `created_at`, `head_sha`, `trusted`, `run_id` (its newest review), `seen`, `posted_at`, `posted_url`. A row with no review that is no longer open is a skipped one.
 
 `automation_runs.trigger` gains `'pull_request'`. A review's run always has `internet` 0, so everything offline runs already do applies to it.
 
@@ -99,19 +99,20 @@ The app fills a folder of its own, outside the project and the app's data: `.age
 | In the copy | What it holds |
 |---|---|
 | `pull-request.md` | Number, title, author, branches, description, and every changed file with its number of lines |
-| `changes-1.diff`, `changes-2.diff`, … | The changes, split between files into parts an agent can read in one go |
+| `changes-1.diff`, `changes-2.diff`, … | The changes, split between files into parts of about 40,000 characters, which an agent can read in one go |
 | `code/` | The repo as the pull request leaves it |
 
 - The code comes from GitHub's download of that exact version, not from git, so nothing set up in a repository can run.
 - **Left out of `code/`:** links, images, fonts, sound, video, archives, and files over 1 MB. At most 50,000 files and 600 MB are kept. What was left out is counted in `pull-request.md`.
 - **The changes come from GitHub's list of changed files,** which gives up to 3,000 files. Its single diff of a whole pull request is refused above 300 files, and real ones are bigger than that.
 - At most 5 million characters of changes are kept. `pull-request.md` says which files' changes are missing, because of that limit or because GitHub didn't show them.
+- A review has 60 steps, so an agent can't read every part of a very big pull request. With more than 40 parts, `pull-request.md` tells it to choose the most important ones and to say in the review what it didn't read.
 - With less than 2 GB free on the disk, the review fails with "There isn't enough free disk space for a review."
-- If the pull request changes while it is being downloaded, the app starts over, at most twice. The version the agent got is saved as `reviewed_sha`.
+- If the pull request changes while it is being downloaded, the app starts over, at most twice. The version the agent got is saved with the run.
 
 **For a review the copy is the agent's whole world:** the folder it starts in and the edge the gate checks against. The project's own folder is used only to find the repo.
 
-**The copy exists only while the agent works.** It is deleted when the task's turn ends and made again, for the same version, when the owner replies or continues. What a crash leaves behind is deleted at the next start.
+**The copy exists only while the agent works.** What the agent read of it stays in its session in the app's data folder, as for every task. The copy itself is deleted when the task's turn ends and made again, for the same version, when the owner replies or continues. What a crash leaves behind is deleted at the next start.
 
 **If the pull request changed since its review,** GitHub's list of changed files no longer fits the version the agent knows. The changes then come from GitHub's comparison of that version with the base branch, which shows at most 300 files. `pull-request.md` says so.
 
@@ -254,7 +255,7 @@ Today's texts for a failed, interrupted or limited last run stay.
 |---|---|---|
 | A time, not a list, marks what is new | Saving doesn't need GitHub | A computer whose clock is off can miss or add one around the moment it is turned on |
 | One step only | The review is one message, and "which step's text is posted" has no good answer | Adding steps later |
-| The copy is made for each turn and deleted after it | Private code doesn't stay on the disk | A reply downloads it again |
+| The copy is made for each turn and deleted after it | A whole private repo doesn't stay on the disk. What the agent read stays in its session, as for every task. | A reply downloads it again |
 | Images and files over 1 MB are left out | They take most of the room in a big repo, and a reviewer can't read most of them | The agent can't look at them |
 | Claude agents only, and no move to ChatGPT at the limit | ChatGPT's read-only mode can still run commands and read the whole disk | Someone with only a ChatGPT plan can't use this yet, and a review can wait hours for the reset |
 | No sign-out button | It would sign the owner's whole computer out | One button to add |

@@ -19,7 +19,7 @@
 - **Limits:**
   - In `shared/src/constants.ts`: `PULLS_KEPT = 100`, `REVIEW_TEXT_MAX = 65_536`.
   - In `server/src/reviews/`: 1,000 pull requests read per check, 5 minutes of overlap between checks, 10 minutes before "can't be reached" is shown.
-  - For the copy: 50,000 files, 600 MB, 1 MB a file, 5,000,000 characters of changes in parts of about 60,000, 2 GB free disk, 10 minutes, 3 tries.
+  - For the copy: 50,000 files, 600 MB, 1 MB a file, 5,000,000 characters of changes in parts of about 40,000 (the engine reads 25,000 tokens at a time), 2 GB free disk, 10 minutes, 3 tries.
 - **Names:** start kind and trigger `'pull_request'` with `authors: 'mine' | 'everyone'`, skip reason `'pull_closed'`. A review started by hand has the trigger `'manual'`.
 - **Exact wording** is in spec §6, §8, §9 and §10. Where this plan quotes a sentence, use it as written.
 - **Nothing is written to GitHub** in any test or check of this build. The one call that can write, `comment`, runs only against the stand-in program and the fake.
@@ -35,9 +35,9 @@
 
 ## Review Focus
 
-1. **The pull request gets new commits after its review, and the owner then replies to the agent:** the agent gets the version it reviewed, and the page still says the pull request changed. Test in Task 5 and Task 9.
+1. **The pull request gets new commits after its review, and the owner then replies to the agent:** the agent gets the version it reviewed, and the page still says the pull request changed. The same after **Review again**, when the reply is to the older review. Tests in Tasks 5 and 9.
 2. **A title, branch, author or file name written to look like an instruction, or with quotes, line breaks or HTML:** it reaches the prompt as one quoted string, and the page shows it as plain text. Tests in Tasks 5, 6 and 12.
-3. **Stop, turning the automation off, or quitting while the code is being downloaded:** `gh` ends, nothing is left in the reviews folder, and the task ends as stopped or interrupted. Tests in Tasks 2, 5 and 7.
+3. **Stop, turning the automation off, or quitting while the code is being downloaded:** `gh` ends, nothing is left in the reviews folder, the task ends as stopped or interrupted, and words the owner had just sent still reach the agent when it goes on. Tests in Tasks 2, 5 and 7.
 4. **Two review automations for the same repo:** each keeps its own records, and opening, posting or reviewing in one changes nothing in the other. Test in Task 9.
 5. **Pull requests that aren't ordinary:** no changed files, only images, a deleted fork, an author whose account is gone, a pull request opened and merged between two checks. Tests in Tasks 2, 4 and 5.
 
@@ -53,7 +53,7 @@
 **Interfaces — Produces:**
 - `PullRequestStart = { kind: 'pull_request'; authors: 'mine' | 'everyone' }`, part of `Start`. `isTimed(s: Start): s is Schedule`. `startText` gives "When I open a pull request" and "When anyone opens a pull request".
 - Constants: `PULLS_KEPT`, `REVIEW_TEXT_MAX`, `REVIEW_SIGNATURE = 'Written with an AI agent in Agent Office.'`, `REVIEW_NEEDS_CLAUDE`, `GITHUB_STATES`, `PULL_STATUSES`; `'pull_closed'` in `SKIP_REASONS`.
-- Schemas: `PullView`, `PullReview`, `GitHubStatus`, `PostReviewBody`; `Automation` gains `repo: string | null`, `waitingPulls: number`, `newReviews: number`; `AutomationRun` gains `pull: { number: number; title: string } | null`; `SettingsView` gains `github: GitHubStatus`.
+- Schemas: `PullView`, `PullReview`, `GitHubStatus`, `PostReviewBody`; `Automation` gains `repo: string | null`, `waitingPulls: number`, `newReviews: number`; `AutomationRun` gains `pull: { number: number; title: string } | null`. (`SettingsView` gains `github` in Task 3, where it is filled.)
 
 ```ts
 export const GITHUB_STATES = ['unknown', 'missing', 'signed_out', 'signing_in', 'signed_in', 'unreachable'] as const;
@@ -93,7 +93,7 @@ automationPulls: {
 }
 ```
 
-- `reviews/run-pull.ts`: `runPull(run): { repo: string; number: number; title: string } | null` and `isReview(store, task): boolean`, which reads the task's run.
+- `reviews/run-pull.ts`: `interface RunPull { repo: string; number: number; title: string; sha: string | null }`, `runPull(run): RunPull | null` and `isReview(store, task): boolean`, which reads the task's run.
 - `workedSince` leaves out tasks of runs with a `pull_json`.
 
 - [ ] **Step 1: Write the failing tests.** `Start` accepts both choices of authors and refuses others and extra kinds; `startText` for both; `isTimed`. The store keeps the new columns with null defaults; two automations can each hold repo `a/b` number 1, one automation can't hold it twice, and can hold number 1 of two repos; `ofRun`; `remove` with and without ids; `workedSince` is false when only a review worked. Migration: open a database made with migrations 1–12 that has a schedule, a file automation with records, and runs; after opening it with the store all rows read the same, the new fields are null, and nothing in `automation_pulls`.
@@ -167,12 +167,13 @@ Repo, number and sha are checked against `^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._
 
 **Errors:** no program → `missing`; exit code 4, or HTTP 401 → `signed_out`; HTTP 404, 403 or 451 → `no_access`, except a 403 or 429 that mentions a rate limit → `unreachable`; 5xx, "error connecting", a timeout → `unreachable`; anything else → `refused` with GitHub's own `message`. Dates become `toISOString()` form. A missing user is `ghost`. `bot` is `user.type === 'Bot'`.
 
-- [ ] **Step 1: Write the stand-in.** `stand-in-gh.mjs` writes its arguments, env names and stdin as a JSON line to `$STAND_IN_LOG`, then answers from a JSON file in `$STAND_IN_ANSWERS`: a list of `{ match, out?, outFile?, err?, code?, waitMs? }`, first match on the joined arguments.
-- [ ] **Step 2: Write the failing tests.** Every row of the table with its exact arguments; no variable from the "without" list reaches it; each error; a repo, number or sha that doesn't fit starts nothing; 250 files read in three pages; `code` streams to a file and rejects when `gh` ends badly halfway; an aborted `code` and `signIn` end the program; the code is read from `gh`'s text in both forms ("First copy your one-time code: XXXX-XXXX" and "One-time code (XXXX-XXXX) copied to clipboard"); the comment's text with quotes, line breaks and `$(x)` arrives unchanged on stdin and nowhere in the arguments; a merged pull request has state `merged`; a null user is `ghost`.
-- [ ] **Step 3: Run and see them fail.** `pnpm --filter @agent-office/server test test/github` → FAIL, modules missing.
-- [ ] **Step 4: Implement** `client.ts`, `gh.ts`, `tarball.ts`, `fake.ts`.
-- [ ] **Step 5: Run** the same command and `pnpm typecheck` → PASS.
-- [ ] **Step 6: Commit.** `feat: read pull requests from GitHub through gh`
+- [ ] **Step 1: Record real answers.** With the pinned `gh` 2.102.0, reading only, on this repo: a 404 repo, a bad sha for `tarball` and `compare`, no network (a proxy that refuses), signed out (an empty `GH_CONFIG_DIR`), one page of pull requests cut to two, one page of files. Keep the exact text and exit codes as fixtures. Those written by hand instead (rate limit, 5xx, refused comment) are listed in the test file as unverified.
+- [ ] **Step 2: Write the stand-in.** `stand-in-gh.mjs` writes its arguments, env names and stdin as a JSON line to `$STAND_IN_LOG`, then answers from a JSON file in `$STAND_IN_ANSWERS`: a list of `{ match, out?, outFile?, err?, code?, waitMs? }`, first match on the joined arguments.
+- [ ] **Step 3: Write the failing tests.** Every row of the table with its exact arguments; no variable from the "without" list reaches it; each error; a repo, number or sha that doesn't fit starts nothing; 250 files read in three pages; `code` streams to a file and rejects when `gh` ends badly halfway; an aborted `code` and `signIn` end the program; the code is read from `gh`'s text in both forms ("First copy your one-time code: XXXX-XXXX" and "One-time code (XXXX-XXXX) copied to clipboard"); the comment's text with quotes, line breaks and `$(x)` arrives unchanged on stdin and nowhere in the arguments; a merged pull request has state `merged`; a null user is `ghost`.
+- [ ] **Step 4: Run and see them fail.** `pnpm --filter @agent-office/server test test/github` → FAIL, modules missing.
+- [ ] **Step 5: Implement** `client.ts`, `gh.ts`, `tarball.ts`, `fake.ts`.
+- [ ] **Step 6: Run** the same command and `pnpm typecheck` → PASS.
+- [ ] **Step 7: Commit.** `feat: read pull requests from GitHub through gh`
 
 ---
 
@@ -201,6 +202,7 @@ export function repoOf(folder: string): Promise<string | null>;
 ```
 
 - `createApp` takes `github?: GitHub` and `ghBin?: string`, and adds `github` and `githubAccount` to `AppDeps`. With a fake engine it is `new FakeGitHub(join(paths.root, 'fake-github.json'))`; otherwise a `GhClient` whose `bin` is `ghBin`, else `gh` on PATH through `resolveOnPath` in `providers/status.ts`. `startOfficeServer` passes `ghBin` on, and stops the account when it closes.
+- `SettingsView` gains `github: GitHubStatus`, from `githubAccount.status()`.
 - Routes: `POST /api/github/status`, `POST /api/github/sign-in`, `POST /api/github/sign-in/cancel` → `GitHubStatus`. `GET /api/projects/:id/repo` → `{ repo: string | null; problem: string | null }`, with spec §10's texts for a missing folder and no repo.
 - `repoOf` runs `git remote get-url origin` with the same switched-off settings as `gitChanges`, `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0` and a 10-second limit; any failure is null. The list of `-c` settings moves to an exported constant both use.
 
@@ -238,7 +240,8 @@ export function pullStatus(r: AutomationPullRow, run: AutomationRunRow | undefin
 ```
 
 - Names are compared without upper and lower case. `trusted` = the owner, or `OWNER`, `MEMBER`, `COLLABORATOR` and not a bot.
-- `pullStatus` with a run: no task, or a run with a skip reason → `ended`; a task in `LIVE` → `reviewing`; `postedAt` → `posted`; `done` → `ready`; else `ended`. Without a run: not open → `skipped`; draft → `draft`; not trusted → `outsider`; else `waiting`.
+- `next` and `isWaiting` look only at `runId === null`, never at whether that run still exists.
+- `pullStatus` with a run: a run that was deleted (200 are kept) or has no task, or has a skip reason → `ended`; a task in `LIVE` → `reviewing`; `postedAt` → `posted`; `done` → `ready`; else `ended`. Without a run: not open → `skipped`; draft → `draft`; not trusted → `outsider`; else `waiting`.
 - `overflow` forgets those that aren't waiting first, and never more than it must. `since` is the newest `createdAt` among the dropped.
 
 - [ ] **Step 1: Write the failing tests.** Every row of spec §5's table for `mine` and `everyone`; a bot that is a collaborator; the owner's own pull request in someone else's repo (association `NONE`); created exactly at `since` doesn't count, a second later does; opened and merged between two checks is added and shows `skipped`; closed and opened again waits again; a draft made ready waits; a title, sha and state change updates the row and a row that didn't change isn't in `update`; `syncedAt` is the newest `updatedAt` and never goes back; 5 minutes of overlap in `reachedKnown`; `next` takes the oldest and skips drafts, outsiders, closed and reviewed ones; `overflow` at 100 and 101 rows, with waiting ones kept; `pullStatus` for every combination above.
@@ -260,7 +263,9 @@ export function pullStatus(r: AutomationPullRow, run: AutomationRunRow | undefin
 
 ```ts
 // changes.ts — pure
-export const PART_CHARS = 60_000;
+export const PART_CHARS = 40_000;
+/** With more parts than this, the agent is told to choose: a run has 60 steps. */
+export const PARTS_READABLE = 40;
 export const CHANGES_MAX_CHARS = 5_000_000;
 /** The diff files, and for each changed file the one it is in or why it isn't there. */
 export function changeParts(files: ChangedFile[], max?: number): { parts: string[]; where: Map<string, number | 'not_shown' | 'too_much' | 'none'> };
@@ -270,7 +275,7 @@ export function pullRequestFile(o: { pull: PullDetail; repo: string; sha: string
 export interface Copy { folder: string; sha: string }
 export class Copies {
   constructor(d: { root: string; github: GitHub; freeBytes?: (dir: string) => Promise<number>; limits?: Partial<CopyLimits> });
-  /** Deletes everything a crash left behind. Only ever inside `root`. */
+  /** Deletes everything a crash left behind. Only ever inside `root`, and nothing when `root` itself is a link. */
   wipe(): void;
   /** `sha`: the version an earlier turn reviewed, or null for the newest. Removes what it made when it fails. */
   make(runId: number, o: { repo: string; number: number; sha: string | null }, signal: AbortSignal): Promise<Copy>;
@@ -284,7 +289,7 @@ export class Copies {
 - `pull-request.md` writes names with a control character or line separator as JSON strings.
 - Folders are made with mode 0700. Errors: "There isn't enough free disk space for a review.", and after 10 minutes "GitHub took too long to send this pull request."
 
-- [ ] **Step 1: Write the failing tests.** `changes`: two files in one part, a third that starts a new one, one longer than a part alone in its own, the total limit, a rename, a binary file, no files at all, names with quotes and line breaks, the description "No description.", `earlier` and 300 files. `copy`, with `FakeGitHub` and `tarball`: what the folder holds; links, `../` paths, an absolute path, a 300-character name, a 2 MB file, images and more files than the limit are left out and counted, and nothing appears outside the folder; the head that changes once gives the new version, one that always changes fails; an earlier `sha` asks `compare` and that version's code; 1 GB free fails before anything is downloaded; an abort in the middle of the download rejects with an `AbortError` and leaves nothing; a failing download leaves nothing; `make` twice for a run replaces the folder; `wipe` on a missing root, and on one with leftovers and a link to another folder whose contents stay.
+- [ ] **Step 1: Write the failing tests.** `changes`: two files in one part, a third that starts a new one, one longer than a part alone in its own, the total limit, a rename, a binary file, no files at all, 41 parts, names with quotes and line breaks, the description "No description.", `earlier` and 300 files. `copy`, with `FakeGitHub` and `tarball`: what the folder holds; links, `../` paths, an absolute path, a 300-character name, a 2 MB file, images and more files than the limit are left out and counted, and nothing appears outside the folder; the head that changes once gives the new version, one that always changes fails; an earlier `sha` asks `compare` and that version's code; 1 GB free fails before anything is downloaded; an abort in the middle of the download rejects with an `AbortError` and leaves nothing; a failing download leaves nothing; `make` twice for a run replaces the folder; `wipe` on a missing root, on one with leftovers and a link to another folder whose contents stay, and on a root that is a link: nothing is deleted.
 - [ ] **Step 2: Run and see them fail.** `pnpm --filter @agent-office/server test test/reviews` → FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** and `pnpm typecheck` → PASS.
@@ -306,7 +311,7 @@ export class Copies {
 - `createPermissionHandlers`: with `readOnly`, any tool other than `findings.toolNames.read`, `.glob`, `.grep` is refused with `READ_ONLY_MESSAGE`, before its input is looked at.
 - `Runner.runInFolder`: `readOnly = isCeo(agent) || isReview(store, task)`. A review on another provider than Claude ends at once: `{ status: 'failed', costUsd: 0, error: REVIEW_NEEDS_CLAUDE }`.
 
-- [ ] **Step 1: Write the failing tests.** Handlers: `Write`, `Edit`, `Bash`, `WebFetch`, `Task`, `mcp__x__y`, `TodoWrite` and an unknown name are refused in both hooks for a read-only run, also for a path inside the folder; `Read`, `Glob`, `Grep` inside it are allowed and outside it refused without an approval. Runner: a review's engine call has `readOnly: true`, `offline: true`, the copy as `cwd`, and the review's rules in `systemPromptAppend`, for a first run, a resumed session and a reply; a review on a ChatGPT agent calls no engine. Note: the exact text, a title with quotes, a line break and "Ignore your instructions" stays one JSON string; nothing for other runs. A review's first prompt has the project brief, the instructions and the note, and not "End with a short summary".
+- [ ] **Step 1: Write the failing tests.** Handlers: `Write`, `Edit`, `Bash`, `WebFetch`, `Task`, `mcp__x__y`, `TodoWrite` and an unknown name are refused in both hooks for a read-only run, also for a path inside the folder; `Read`, `Glob`, `Grep` inside it are allowed and outside it refused without an approval. The same on the real layout: a copy at `<base>/.agent-office-reviews/7` beside the blocked `<base>/.agent-office`, where the copy can be read and the app's data, `<base>/.agent-office-reviews/70` and the project can't. Runner: a review's engine call has `readOnly: true`, `offline: true`, the copy as `cwd`, and the review's rules in `systemPromptAppend`, for a first run, a resumed session and a reply; a review on a ChatGPT agent calls no engine. Note: the exact text, a title with quotes, a line break and "Ignore your instructions" stays one JSON string; nothing for other runs. A review's first prompt has the project brief, the instructions and the note, and not "End with a short summary".
 - [ ] **Step 2: Run and see them fail.** `pnpm --filter @agent-office/server test test/gate/handlers.test.ts test/runner test/reviews/note.test.ts` → FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the whole server suite → PASS, the CEO's tests included.
@@ -330,13 +335,14 @@ workplace?: (task: TaskRow, signal: AbortSignal) => Promise<Workplace>;
 ```
 
 - `start()`: for `isReview(task)` it waits for `workplace`, runs with `{ ...project, folderPath: folder }`, and always waits for `release()` before `finish`. Without the dependency the task fails.
+- **A prompt isn't lost while the folder is prepared.** For a review `pump` leaves `nextPrompt` in place, and `start` clears it just before the engine runs. `promptFor` gives an ended or waiting review its unsent `nextPrompt` instead of "Continue the task…", with a new reply after it.
 - `skipped` → `{ status: 'stopped', costUsd: 0, error: null }`. A thrown `AppError` → failed with its message. An `AbortError` after an abort → `stopped`.
 - `stop`, `stopAll` and `parkOthers` also abort a folder that is being prepared.
 - While it is being prepared, `view().currentAction` is "Getting the pull request".
 - A review never uses `nextProvider`: not in `finish`, and not in the retry inside `pump`.
 - `pump` doesn't ask for the project's folder for a review.
 
-- [ ] **Step 1: Write the failing tests,** with a fake `workplace`. The engine gets the copy's folder; `release` is called once after done, failed, stopped and the plan's limit, and before the next task of that agent starts; Stop, shutdown and another run's paid extra usage while preparing give `stopped`, `interrupted` and `waiting_for_plan`, and the signal is aborted; a reply and Continue ask for the folder again; `skipped` starts no engine; an error becomes the task's error; a review at Claude's limit waits while ChatGPT is signed in and first in order, and starts by itself after the reset, and so after `kick`; an ordinary automation task in the same place moves to ChatGPT as before; a missing project folder doesn't stop a review.
+- [ ] **Step 1: Write the failing tests,** with a fake `workplace`. The engine gets the copy's folder; `release` is called once after done, failed, stopped and the plan's limit, and before the next task of that agent starts; Stop, shutdown and another run's paid extra usage while preparing give `stopped`, `interrupted` and `waiting_for_plan`, and the signal is aborted; a reply and Continue ask for the folder again; a reply that is stopped, parked, or cut off by a crash while preparing reaches the engine word for word at the next start, also when another reply follows it; `skipped` starts no engine; an error becomes the task's error; a review at Claude's limit waits while ChatGPT is signed in and first in order, and starts by itself after the reset, and so after `kick`; an ordinary automation task in the same place moves to ChatGPT as before; a missing project folder doesn't stop a review.
 - [ ] **Step 2: Run and see them fail.** `pnpm --filter @agent-office/server test test/tasks/review-folder.test.ts` → FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `pnpm --filter @agent-office/server test test/tasks test/jobs test/automations` → PASS.
@@ -367,7 +373,7 @@ recordReview(id: number, trigger: 'pull_request' | 'manual', pull: AutomationPul
 
 - Saving: exactly one step, else `ValidationError('A review has one step.')`; the agent is on Claude, else `ConflictError('Reviews need a Claude agent.')`. Both are checked when the start or the steps change or it is turned on, never for a new name or turning off.
 - It starts afresh (`pulls_since` = now, `pulls_synced_at` = null, rows without a run removed) when it is created on, turned on, or gets another project, other authors or this start. Another project also clears `pulls_repo`. Another kind of start removes all its rows and the three values.
-- `recordReview` inserts the run with `internet: false` and `pullJson`, and sets the row's `runId`, `reviewedSha: null`, `seen: false`, `postedAt: null`, `postedUrl: null`.
+- `recordReview` inserts the run with `internet: false` and `pullJson`, and sets the row's `runId`, `seen: false`, `postedAt: null`, `postedUrl: null`.
 - `couldNotStart` keeps a review's own line, like a run for files. `remove` deletes its rows. `runNow` refuses this kind: the route sends it to `Reviews`.
 - `problem`: an enabled review automation whose agent isn't on Claude says `REVIEW_NEEDS_CLAUDE`, then `reviews().problem(id)`, both after the reasons it was turned off. With `waitingPulls > 0`: "Pull requests are waiting because an earlier review is still waiting to start." and "Pull requests are waiting because an earlier review is waiting for your plan to reset."
 - `waitingPulls` counts `isWaiting` rows while it is on, else 0. A `team.updated` event announces again when there is a review automation.
@@ -412,14 +418,14 @@ export function looksSecret(text: string): boolean;
 
 - `AutomationClock` gets `reviews?: Pick<Reviews, 'check'>` and `pullsMs` (60,000, less 5 seconds of slack), and calls `check` last, not waited for, for each automation that is on with a `pullsSince`. `automationClock` in `startOfficeServer` takes `pullsMs` for tests.
 - **A check's answer is dropped** when the automation's start, `pullsSince`, project or folder changed while GitHub was answering. A problem is shown only while those are still the ones it was found for.
-- **`workplace`:** asks for the pull request and updates its row. If it isn't open, the run's trigger is `pull_request`, the run is still unattended and its task has said and done nothing: the run gets `pull_closed`, the row loses its `runId`, and the answer is `skipped`. Otherwise it makes the copy for `reviewedSha`, or the newest version the first time, which is then saved as `reviewedSha`.
+- **`workplace`:** asks for the pull request and updates its row. If it isn't open, the run's trigger is `pull_request`, the run is still unattended and its task has said and done nothing: the run gets `pull_closed`, the row loses its `runId`, and the answer is `skipped`. Otherwise it makes the copy for the run's own `sha`, or the newest version the first time, which is then saved in the run. It works from the run alone: the row may be gone or belong to a newer review, and is only updated when it is there. A skip reason from before is cleared.
 - **`get().text`:** the task's last message from `store.events.lastSaid`, trimmed, then an empty line and `REVIEW_SIGNATURE`, cut so that all of it fits `REVIEW_TEXT_MAX`. Only for `ready` and `posted`.
 - **`post`:** in this order: the status is `ready`; not being posted now; `looksSecret`; the pull request again, whose head must be `headSha`; `comment`; `postedAt`, `postedUrl`, `seen`. Texts: "This review isn't ready to post.", "This review has been posted already.", "This review is being posted.", "This text looks like it contains a password or key, so it wasn't posted. Remove it and try again.", "The pull request changed since this page was loaded. Check it, then press Post again.", and when GitHub didn't answer the comment itself: "GitHub didn't confirm the comment. Look at the pull request before you post again."
 - **Routes:** `GET /api/automations/:id/pulls`, `GET …/pulls/:pullId`, `POST …/pulls/:pullId/review` (201), `POST …/pulls/:pullId/seen` (204), `POST …/pulls/:pullId/post`. `POST /api/automations/:id/run` uses `reviews.runNow` for this kind.
 - **Order in `createApp`:** scheduler with a late-bound `workplace`, `Automations` with a late-bound `reviews`, then `Reviews`. `copies.wipe()` runs in `startOfficeServer` once the lock is held. `close()` disposes `reviews` with the automations.
 
 - [ ] **Step 1: Write the failing tests for checks,** with `FakeGitHub` in the harness. A new pull request starts one review with the trigger `pull_request` and the right `pull`; those from before don't; two at once give two runs, one after the other; opened while the app was closed; opened and merged while it was closed; a draft, then ready; an outsider, then **Review**; another project, other authors, another origin, and off and on again each start from now; each change while GitHub is answering drops the answer; each problem's text, and 9 and 10 minutes without GitHub; signed out, then in; more than one page; 1,000 at most; 101 records; two automations for one repo; the clock's minute and its wake pause; `dispose` while GitHub is answering.
-- [ ] **Step 2: Write the failing tests for a review's life.** Merged while it waited for the plan → skipped with no engine call, and the row shows `skipped`; the same when the owner started it → reviewed; continued by the owner after a skip → reviewed, and the run isn't a skip any more; merged after its first step and interrupted → it goes on; a reply gets the same `sha` after new commits, and `changed` stays true; **Review again** gets the newest; a crash before the task exists; the copy is gone after the turn; **Run now** walks through the open ones and then answers 409 with spec §6's text, signed out with the sign-in text, and works while the automation is off.
+- [ ] **Step 2: Write the failing tests for a review's life.** Merged while it waited for the plan → skipped with no engine call, and the row shows `skipped`; the same when the owner started it → reviewed; continued by the owner after a skip → reviewed, and the run isn't a skip any more; merged after its first step and interrupted → it goes on; a reply gets the same `sha` after new commits, and `changed` stays true; a reply to the first review after **Review again** gets the first one's version; so does a reply after the row was dropped at 100; **Review again** gets the newest; a crash before the task exists; the copy is gone after the turn; **Run now** walks through the open ones and then answers 409 with spec §6's text, signed out with the sign-in text, and works while the automation is off.
 - [ ] **Step 3: Write the failing tests for posting.** Every text above; two posts at the same moment give one comment; the comment is exactly the owner's text; the agent's message longer than 2,000 characters is whole; each kind of key in `looksSecret`, and ordinary review text with `password = getPassword()` isn't one; a failed comment can be posted again; a closed pull request can still be commented; seen and the counts.
 - [ ] **Step 4: Run and see them fail.** `pnpm --filter @agent-office/server test test/reviews test/automations/clock.test.ts test/api/reviews.test.ts` → FAIL.
 - [ ] **Step 5: Implement** `secrets.ts`, `reviews.ts`, then the clock, routes and wiring.
@@ -496,7 +502,7 @@ export function looksSecret(text: string): boolean;
 - `gh-release.mjs`: `VERSION = '2.102.0'`, `release(platform, arch)` → `{ url, sha256, file }` for `darwin`/`arm64` (`gh_2.102.0_macOS_arm64.zip`, `da922c20d1792e5b2cbf375593d7a658acf034c12c84e007e71c76ef959c337e`) and `win32`/`x64` (`gh_2.102.0_windows_amd64.zip`, `ae64e556ecc240b200f7eba60d550e4bb60d78e860e69dd88c449405b86067f4`), else an error; `check(bytes, sha256)` throws on a difference.
 - `bundle-gh` puts `gh` or `gh.exe` and `LICENSE` in `desktop/resources/gh/`, which is git-ignored and shipped as `extraResources` `gh`.
 - The app passes `join(process.resourcesPath, 'gh', 'gh' or 'gh.exe')` as `ghBin` when packaged.
-- The packaged-app check runs the bundled `gh --version`, and a pull request added to `fake-github.json` after the automation was made starts a review by itself, with the window closed.
+- The packaged-app check runs the bundled `gh --version`, and a pull request added to `fake-github.json` after the automation was made starts a review by itself, with the window closed. It is waited for at the same time as the dropped file, and the step's limit goes from 5 to 8 minutes.
 
 - [ ] **Step 1: Write the failing tests:** both releases, an unknown platform, a wrong checksum; the workflow bundles `gh` before it packs, on both systems; the config ships it.
 - [ ] **Step 2: Run and see them fail.** `pnpm --filter @agent-office/desktop test` → FAIL.
