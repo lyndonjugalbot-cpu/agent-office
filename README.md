@@ -139,9 +139,9 @@ to the agent, and then press **Post to GitHub**, or leave it. Nothing is posted 
   for this; when you run from source, the one on your computer is used. Only the app uses the sign-in, never an agent.
 - **Yours, or everyone's.** With everyone's, a pull request from someone outside the repo's team waits for you to press
   **Review**.
-- **The app looks about once a minute**, and catches up after it was closed. Pull requests that were open before you made the automation are left alone;
-  **Run now** takes those too. Drafts wait until they are ready. One that was merged or closed before its review
-  started is skipped, and you can still have it reviewed.
+- **The app looks about once a minute**, and catches up after it was closed. Pull requests that were open before you
+  made the automation are left alone; **Run now** takes those too. Drafts wait until they are ready. One that was merged
+  or closed before its review started is skipped, and you can still have it reviewed.
 - **The agent can only read.** It gets the changes and a temporary copy of the code. It can't change files, run
   commands, go online or reach your GitHub account, because a pull request can contain hidden instructions. ChatGPT
   agents can't be limited that way yet, so only Claude agents can review.
