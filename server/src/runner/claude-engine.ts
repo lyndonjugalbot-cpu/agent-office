@@ -186,6 +186,9 @@ export function buildQueryOptions(p: EngineRunParams, d: QueryOptionDeps): Optio
     systemPrompt: { type: 'preset', preset: 'claude_code', append: p.systemPromptAppend },
     settingSources: [],
     strictMcpConfig: true,
+    // Prompts hold text the owner didn't type, such as a pull request's title. Without this, `@/some/file` in one attaches
+    // that file before any check of the gate sees it, and `/name` runs a command.
+    verbatimPrompts: true,
     permissionMode: 'default',
     env: agentEnv(d.claudeConfigDir),
     tools: p.readOnly ? [t.read, t.glob, t.grep] : p.offline ? offlineTools(findings) : agentTools(t),

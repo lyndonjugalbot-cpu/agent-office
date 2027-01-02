@@ -110,6 +110,11 @@ describe('buildQueryOptions', () => {
     expect(o.env!.PATH).toBe(process.env.PATH);
     expect(o.disallowedTools).toEqual([findings.toolNames.subagent]);
   });
+  it('never lets text in a prompt attach a file: that would skip every check', () => {
+    for (const run of [params, { ...params, offline: true }, { ...params, readOnly: true, offline: true }]) {
+      expect(buildQueryOptions(run, deps).verbatimPrompts).toBe(true);
+    }
+  });
 
   it('passes the step limit, model, cwd and resume, and no dollar cap', () => {
     const o = buildQueryOptions({ ...params, resumeSessionId: 's1' }, deps);
