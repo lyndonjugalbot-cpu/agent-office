@@ -87,6 +87,8 @@ The pull request is marked as reviewed by the run in the same database step that
 
 **Just before a review's first step** the app asks GitHub once more. A review that waited hours for its turn or for the plan is skipped if the pull request has been merged or closed by then, unless the owner started it.
 
+**Turning the automation off** ends a review that started by itself and is still waiting or getting its pull request. One whose agent is already at work goes on.
+
 **By hand**
 - **Run now** reviews the newest open pull request of the chosen authors that has no review yet. Pressing it again goes on with the next. With none it answers 409: "Every open pull request already has a review." It says so too when those that are left are drafts, or when none is open.
 - **Review**, **Review anyway** and **Review again** start one for that pull request, whatever its state.
@@ -141,7 +143,7 @@ The title is written as a quoted JSON string. It is read from the run each time 
 | Internet, web search | None. The run is offline, as in the file triggers spec §8.1. |
 | Commands | None, on macOS and Windows. The pull request's code is never run. |
 | Changing files | None. The agent gets the three reading tools the CEO has. Any other tool is refused, whatever it is called. |
-| Files outside the copy | A Claude agent can't read them. The gate refuses without asking the owner. |
+| Files outside the copy | A Claude agent can't read them. The gate refuses without asking the owner. Claude itself would attach a file that a prompt names as `@path`, before the gate sees anything, so that is turned off for every run of every agent, and an `@` in the title is escaped as well. |
 | GitHub | Only the app uses `gh`. It never reads the sign-in token itself, and nothing about it reaches the agent. |
 
 **So the way out is the review itself,** and the owner reads it first:
@@ -159,7 +161,7 @@ The title is written as a quoted JSON string. It is read from the run each time 
 
 **`gh` itself**
 - The app runs it without a shell, with fixed arguments, outside the project folder. The review goes in through its input, never as an argument.
-- Agents can change a project's git settings, so reading `origin` runs git with every command that a repository can set up turned off, as the app's git summary does.
+- Agents can change a project's git settings, so reading `origin` runs git with every command that a repository can set up turned off, as the app's git summary does. Both start git by its full path: Windows looks in the folder first, and a pull request can bring a `git.exe`.
 - Its sign-in can write to the owner's repos, and that can't be narrowed. The app only uses it to read pull requests and code, and to add the comment.
 - Its telemetry and update notices are off.
 
