@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { execGit } from '../src/git.js';
 import { repoOf } from '../src/github/repo.js';
 import { gitChanges } from '../src/tasks/handoff.js';
 
@@ -22,7 +23,8 @@ afterEach(() => rmSync(folder, { recursive: true, force: true }));
 it("git in a project's folder is the computer's own, by its full path", async () => {
   await repoOf(folder);
   await gitChanges(folder);
+  await execGit(['init'], folder); // as the app sets up git in a project
   const programs = vi.mocked(execFile).mock.calls.map(([file]) => file);
-  expect(programs.length).toBeGreaterThan(2);
+  expect(programs.length).toBeGreaterThan(3);
   for (const file of programs) expect([file, isAbsolute(file), basename(file).startsWith('git')]).toEqual([file, true, true]);
 });

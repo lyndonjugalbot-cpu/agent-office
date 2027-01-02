@@ -30,9 +30,11 @@ export const execGit: GitRunner = (args, cwd) => {
       return Promise.reject(new Error('git clone URL must start with https:// or file://'));
     }
   }
+  const program = gitProgram();
+  if (!program) return Promise.reject(new Error(`git ${args[0] ?? ''} failed: git wasn't found on this computer`));
   return new Promise((resolve, reject) => {
     execFile(
-      'git',
+      program,
       args,
       { cwd, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
       (err, _stdout, stderr) => {
