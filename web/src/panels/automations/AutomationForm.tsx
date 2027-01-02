@@ -6,11 +6,12 @@ import { api } from '../../api';
 import { useOffice } from '../../state/store';
 import { useNow } from '../../state/useNow';
 import { StepsEditor } from '../ceo/StepsEditor';
+import { PullStart } from './PullStart';
 import { draftBody, draftOf, editBody, whenText, planNote, withKind, type AutomationDraft } from './view';
 
 const field = 'mt-1 w-full rounded-lg border border-line bg-surface outline-none focus-visible:ring-2 focus-visible:ring-accent [color-scheme:dark] [&>option]:bg-night px-2 py-1';
 const link = 'text-ink underline hover:text-muted';
-const KINDS: Array<[Start['kind'], string]> = [['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['hours', 'Every few hours'], ['files', 'When files arrive']];
+const KINDS: Array<[Start['kind'], string]> = [['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['hours', 'Every few hours'], ['files', 'When files arrive'], ['pull_request', 'When a pull request is opened']];
 const EVERY = [1, 2, 3, 4, 6, 8, 12] as const;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -28,8 +29,11 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<AutomationDraft>): void => setDraft((d) => ({ ...d, ...patch }));
 
+  const starts = draft.start;
+  // Only Claude agents can be kept from running commands, so only they review (GitHub trigger spec §9).
+  const review = starts.kind === 'pull_request';
   // The CEO only takes jobs.
-  const agents = team.filter((a) => a.firedAt === null && !isCeo(a));
+  const agents = team.filter((a) => a.firedAt === null && !isCeo(a) && (!review || a.provider === 'claude'));
   // The project it already works in stays on offer while its folder is missing, so other details can still be changed.
   const keep = automation?.steps[0]?.projectId;
   const projects = allProjects.filter((p) => p.folderExists || p.id === keep);
@@ -54,7 +58,6 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
     return () => formUnsaved(-1);
   }, [dirty, formUnsaved]);
   const complete = draftBody(ready) !== null;
-  const starts = draft.start;
   const note = planNote(starts);
   const now = useNow();
   const schedule = Schedule.safeParse(starts);
@@ -91,7 +94,7 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
           {agents.map((a) => <option key={a.id} value={a.id}>{a.nickname}</option>)}
         </select>
       </label>
-      {agents.length === 0 && <p className="text-xs text-warn">You have no agents yet. <button type="button" className={link} onClick={() => setScreen('hiring')}>Hire one</button></p>}
+      {agents.length === 0 && <p data-testid="automation-no-agents" className="text-xs text-warn">{review ? 'Reviews need a Claude agent.' : 'You have no agents yet.'} <button type="button" className={link} onClick={() => setScreen('hiring')}>Hire one</button></p>}
       {sandboxed && <p data-testid="automation-sandboxed" className="text-xs text-muted">This agent works only inside the project folder and can't go online.</p>}
       <label className="block">Project
         <select data-testid="automation-project" required value={project?.id ?? ''} onChange={(e) => set({ projectId: Number(e.target.value) })} className={field}>
@@ -149,9 +152,10 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
           {!starts.internet && !offlineCommands && <p data-testid="automation-no-commands" className="text-xs text-muted">Without internet, Claude agents in these runs can't use commands.</p>}
         </div>
       )}
+      {review && <PullStart start={starts} projectId={project?.id ?? null} className={field} onChange={(start) => set({ start })} />}
       {note && <p className="text-xs text-warn">{note}</p>}
       {next && <p data-testid="automation-next" className="text-xs text-muted">{automation && !automation.enabled ? 'Once switched on, it runs next' : 'Next run'}: {next}</p>}
-      <div className="space-y-2">
+      {!review && <div className="space-y-2">
         {(draft.more?.length ?? 0) > 0 && (
           <label className="flex items-center gap-2">
             <input data-testid="automation-check" type="checkbox" checked={draft.checkAfter ?? false} onChange={(e) => set({ checkAfter: e.target.checked })} />
@@ -160,8 +164,8 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
         )}
         <StepsEditor steps={draft.more ?? []} onChange={(more) => set({ more })} first={2} min={0} max={JOB_STEPS_MAX - 1} testId="automation-steps" />
         {(draft.more?.length ?? 0) > 0 && <p className="text-xs text-muted">Each step starts when the one before it is done, in the same project, with its results.</p>}
-      </div>
-      <p className="text-xs text-muted">Risky steps wait 15 minutes for your answer, then they're declined and the agent carries on without them.</p>
+      </div>}
+      {!review && <p className="text-xs text-muted">Risky steps wait 15 minutes for your answer, then they're declined and the agent carries on without them.</p>}
       {error && <p role="alert" className="text-danger">{error}</p>}
       <div className="flex gap-2">
         <button data-testid="automation-save" type="submit" disabled={busy || !complete}

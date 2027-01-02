@@ -1,7 +1,7 @@
 import type { Automation, AutomationRun, Start } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import {
-  agentsText, dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, nextRunText, planNote, runLine, startsText, summarizeFilesDraft,
+  agentsText, dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, nextRunText, planNote, reviewPullsDraft, runLine, startsText, summarizeFilesDraft,
   whenText, withKind, type AutomationDraft,
 } from '../src/panels/automations/view';
 
@@ -15,6 +15,7 @@ const run = (over: Partial<AutomationRun> = {}): AutomationRun => ({
   skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', files: [], pull: null, jobId: null, jobStatus: null, steps: [], ...over,
 });
 const FILES: Start = { kind: 'files', folder: 'Inbox', internet: false };
+const MINE: Start = { kind: 'pull_request', authors: 'mine' };
 const full: AutomationDraft = { ...emptyDraft(), name: 'Tidy up', agentId: 2, projectId: 3, instructions: 'Tidy the notes' };
 
 describe('drafts', () => {
@@ -35,6 +36,13 @@ describe('drafts', () => {
       name: 'Summarize files I drop in', agentId: null, projectId: null, start: FILES,
       instructions:
         "Read each new file and write a short summary of it in Summaries/, in a Markdown file named after it (for example Summaries/invoice 12.pdf.md). Skip a file that already has a summary there. Don't change the files themselves.",
+    }));
+
+  it('so does the one for pull requests', () =>
+    expect(reviewPullsDraft()).toEqual({
+      name: 'Review my pull requests', agentId: null, projectId: null, start: MINE,
+      instructions:
+        "Review this pull request. Start with one sentence that says whether it's ready to merge. Then list the problems you found, the most important first, each with its file and line and how to fix it. If you found none, say so plainly.",
     }));
 
   it('a complete draft becomes the request, trimmed', () =>
@@ -100,6 +108,11 @@ describe('pipeline drafts', () => {
     expect(draftBody({ ...full, checkAfter: true, more: [] })!.steps).toEqual([{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', checkAfter: false }]));
   it('the last card is never checked', () =>
     expect(draftBody({ ...full, more: [{ agentId: 4, instructions: 'Fix', checkAfter: true }] })!.steps.map((s) => s.checkAfter)).toEqual([false, false]));
+  it('a review has one step, whatever the cards hold', () => {
+    const d = { ...full, start: MINE, checkAfter: true, more: [{ agentId: 4, instructions: 'Fix', checkAfter: false }, { agentId: null, instructions: '', checkAfter: false }] };
+    expect(draftBody(d)).toEqual({ name: 'Tidy up', enabled: true, start: MINE, steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', checkAfter: false }] });
+    expect(editBody(d)!.steps).toHaveLength(1);
+  });
   it.each<[string, Partial<AutomationDraft>]>([
     ['a card with no agent', { more: [{ agentId: null, instructions: 'Fix', checkAfter: false }] }],
     ['a card with no words', { more: [{ agentId: 4, instructions: ' ', checkAfter: false }] }],
@@ -132,6 +145,14 @@ describe('schedules', () => {
     expect(withKind(FILES, 'weekdays')).toEqual({ kind: 'weekdays', time: '09:00' });
     expect(withKind(FILES, 'weekly')).toEqual({ kind: 'weekly', day: 1, time: '09:00' });
     expect(withKind(FILES, 'hours')).toEqual({ kind: 'hours', every: 6 });
+  });
+
+  it("pull requests start with the owner's own, and a time after them is 9:00", () => {
+    expect(withKind({ kind: 'daily', time: '07:15' }, 'pull_request')).toEqual(MINE);
+    expect(withKind({ kind: 'pull_request', authors: 'everyone' }, 'pull_request')).toEqual({ kind: 'pull_request', authors: 'everyone' });
+    expect(withKind(MINE, 'daily')).toEqual({ kind: 'daily', time: '09:00' });
+    expect(withKind(MINE, 'files')).toEqual(FILES);
+    expect(withKind(FILES, 'pull_request')).toEqual(MINE);
   });
 
   it('notes how much an hourly schedule uses the plan', () => {
@@ -169,6 +190,18 @@ it('says what an automation that starts from files is doing', () => {
   expect(text({ start: FILES, enabled: false })).toBe('Off');
   expect(text({ nextRunAt: new Date(2026, 11, 29, 9, 0).toISOString() })).toBe('Next run: Today at 9:00 AM');
   expect(text({ enabled: false })).toBe('Off');
+});
+
+it('says what an automation that reviews pull requests is doing, new reviews first', () => {
+  const text = (over: Partial<Automation>): string => startsText(automation({ start: MINE, repo: 'acme/shop', ...over }), new Date());
+  expect(text({ repo: null })).toBe('Watching');
+  expect(text({})).toBe('Watching acme/shop');
+  expect(text({ waitingPulls: 1 })).toBe('1 pull request waiting');
+  expect(text({ waitingPulls: 2 })).toBe('2 pull requests waiting');
+  expect(text({ waitingPulls: 2, newReviews: 1 })).toBe('1 new review');
+  expect(text({ newReviews: 2 })).toBe('2 new reviews');
+  expect(text({ enabled: false })).toBe('Off');
+  expect(text({ enabled: false, newReviews: 1 })).toBe('1 new review');
 });
 
 it('hasProblem is true when any automation needs attention', () => {

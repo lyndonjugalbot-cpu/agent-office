@@ -44,6 +44,15 @@ export const summarizeFilesDraft = (): AutomationDraft => ({
     "Read each new file and write a short summary of it in Summaries/, in a Markdown file named after it (for example Summaries/invoice 12.pdf.md). Skip a file that already has a summary there. Don't change the files themselves.",
 });
 
+/** The ready-made one for pull requests. */
+export const reviewPullsDraft = (): AutomationDraft => ({
+  ...emptyDraft(),
+  name: 'Review my pull requests',
+  start: MY_PULLS,
+  instructions:
+    "Review this pull request. Start with one sentence that says whether it's ready to merge. Then list the problems you found, the most important first, each with its file and line and how to fix it. If you found none, say so plainly.",
+});
+
 export function draftOf(a: Automation): AutomationDraft {
   const step = a.steps[0];
   return {
@@ -66,7 +75,7 @@ export function draftBody(d: AutomationDraft): CreateAutomationBody | null {
   // The checked start, with the folder written the way the server keeps it.
   const start = Start.safeParse(d.start);
   if (!start.success) return null;
-  const more = d.more ?? [];
+  const more = start.data.kind === 'pull_request' ? [] : d.more ?? []; // a review has one step
   const rest: CreateAutomationBody['steps'] = [];
   for (const [i, m] of more.entries()) {
     const words = m.instructions.trim();
@@ -122,12 +131,15 @@ export function nextRunText(nextRunAt: string | null, now: Date, locale?: string
   return `Due since ${text.replace(/^(Today|Yesterday)/, (day) => day.toLowerCase())}`;
 }
 
-const filesText = (n: number): string => `${n} ${n === 1 ? 'file' : 'files'}`;
+const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+const filesText = (n: number): string => count(n, 'file');
 
-/** What an automation is doing until its next run: when that is, or what its folder holds. */
+/** What an automation is doing until its next run: when that is, or what waits for it. A review to read comes first. */
 export function startsText(a: Automation, now: Date, locale?: string): string {
-  if (a.start.kind !== 'files') return nextRunText(a.nextRunAt, now, locale);
+  if (a.newReviews > 0) return count(a.newReviews, 'new review');
+  if (isTimed(a.start)) return nextRunText(a.nextRunAt, now, locale);
   if (!a.enabled) return 'Off';
+  if (a.start.kind === 'pull_request') return a.waitingPulls > 0 ? `${count(a.waitingPulls, 'pull request')} waiting` : a.repo ? `Watching ${a.repo}` : 'Watching';
   return a.waitingFiles > 0 ? `${filesText(a.waitingFiles)} waiting` : 'Watching';
 }
 

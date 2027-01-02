@@ -1,5 +1,5 @@
 import type {
-  Approval, ApprovalDecisionBody, Automation, AutomationRun, ClaudeStatus, CreateAutomationBody, CreateDepartmentBody, CreateProjectBody, CreateTaskBody, Department, EditAgentBody, EditAutomationBody, EditDepartmentBody, EditProjectBody, HireBody, HiredAgent,
+  Approval, ApprovalDecisionBody, Automation, AutomationRun, ClaudeStatus, GitHubStatus, PostReviewBody, PullReview, PullView, CreateAutomationBody, CreateDepartmentBody, CreateProjectBody, CreateTaskBody, Department, EditAgentBody, EditAutomationBody, EditDepartmentBody, EditProjectBody, HireBody, HiredAgent,
   CreateJobBody, Job, JobStep, Project, Provider, ProviderStatus, RosterAgent, RosterCard, RosterStatus, SettingsPutBody, SettingsView, StateSnapshot, Task, TaskEvent,
 } from '@agent-office/shared';
 
@@ -75,6 +75,17 @@ export const api = {
   runAutomation: (id: number) => post<AutomationRun>(`/api/automations/${id}/run`),
   /** Newest first; older ones with `beforeId`. */
   automationRuns: (id: number, beforeId?: number) => get<AutomationRun[]>(`/api/automations/${id}/runs${qs({ beforeId })}`),
+  /** The pull requests a review automation knows, newest first. */
+  pulls: (id: number) => get<PullView[]>(`/api/automations/${id}/pulls`),
+  pullReview: (id: number, pullId: number) => get<PullReview>(`/api/automations/${id}/pulls/${pullId}`),
+  /** Starts a review of it, whatever its state is. */
+  reviewPull: (id: number, pullId: number) => post<AutomationRun>(`/api/automations/${id}/pulls/${pullId}/review`),
+  pullSeen: (id: number, pullId: number) => post<void>(`/api/automations/${id}/pulls/${pullId}/seen`),
+  postReview: (id: number, pullId: number, b: PostReviewBody) => post<PullReview>(`/api/automations/${id}/pulls/${pullId}/post`, b),
+  githubStatus: () => post<GitHubStatus>('/api/github/status'),
+  githubSignIn: () => post<GitHubStatus>('/api/github/sign-in'),
+  githubCancel: () => post<GitHubStatus>('/api/github/sign-in/cancel'),
+  projectRepo: (id: number) => get<{ repo: string | null; problem: string | null }>(`/api/projects/${id}/repo`),
   /** The CEO's jobs, newest first; older ones with `beforeId`. */
   jobs: (beforeId?: number) => get<Job[]>(`/api/jobs${qs({ beforeId })}`),
   job: (id: number) => get<Job>(`/api/jobs/${id}`),
