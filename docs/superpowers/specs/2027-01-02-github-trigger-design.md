@@ -51,7 +51,7 @@ When a pull request is opened on GitHub, an agent reviews it by itself, and the 
 - `automations.pulls_repo TEXT`: the repo the records belong to (`owner/name`), NULL until the first check.
 - `automations.pulls_synced_at TEXT`: the newest change seen on GitHub, so a check only reads what changed since.
 - `automation_runs.pull_json TEXT`: `{ repo, number, title }` for a review, NULL for other runs.
-- A new table, `automation_pulls`, with one row for each automation and number: `repo`, `number`, `title`, `author`, `draft`, `state` (`open`, `merged`, `closed`), `created_at`, `head_sha`, `trusted`, `skipped`, `run_id` (its newest review), `reviewed_sha`, `seen`, `posted_at`, `posted_url`.
+- A new table, `automation_pulls`, with one row for each automation, repo and number: `title`, `author`, `draft`, `state` (`open`, `merged`, `closed`), `created_at`, `head_sha`, `trusted`, `run_id` (its newest review), `reviewed_sha`, `seen`, `posted_at`, `posted_url`. A row with no review that is no longer open is a skipped one.
 
 `automation_runs.trigger` gains `'pull_request'`. A review's run always has `internet` 0, so everything offline runs already do applies to it.
 
@@ -70,7 +70,7 @@ When a pull request is opened on GitHub, an agent reviews it by itself, and the 
 | By the team, with **Everyone's** | Reviewed |
 | By anyone else or a bot, with **Everyone's** | Waits for the owner to press **Review** |
 | A draft | Waits until it is marked ready |
-| Merged or closed before its review started | Skipped, with a **Review anyway** button |
+| Merged or closed before its review started | Skipped, with a **Review anyway** button. If it is opened again, it waits for its turn again. |
 | Changed after its review | Marked as changed, with a **Review again** button. It never starts again by itself. |
 
 **At most 100 records are kept for each automation.** When older ones are dropped, `pulls_since` moves up to them, so a dropped one can't look new.
@@ -81,8 +81,7 @@ When a pull request is opened on GitHub, an agent reviews it by itself, and the 
 1. Make sure GitHub is signed in and the folder has a repo. If not, show the problem (§10) and stop.
 2. Ask for the repo's pull requests, last changed first, until one that changed before `pulls_synced_at` (`pulls_since` at the first check). At most 1,000 are read.
 3. Update the known ones, and record the new ones that count.
-4. Mark waiting ones that are no longer open as skipped.
-5. If no run of this automation is going, start a review of the one waiting longest. A pull request gets its own run, and there is one at a time for each automation.
+4. If no run of this automation is going, start a review of the one waiting longest. A pull request gets its own run, and there is one at a time for each automation.
 
 The pull request is marked as reviewed by the run in the same database step that records the run, so a crash can't start it twice. What the owner changed while GitHub was answering wins: that answer is dropped. Checks happen in the automation clock, so only in the desktop app, and never in the first minute after a start or a wake. If GitHub can't be reached, the next check tries again, and the owner is told after 10 minutes.
 
@@ -106,7 +105,7 @@ The app fills a folder of its own, outside the project and the app's data: `.age
 - The code comes from GitHub's download of that exact version, not from git, so nothing set up in a repository can run.
 - **Left out of `code/`:** links, images, fonts, sound, video, archives, and files over 1 MB. At most 50,000 files and 600 MB are kept. What was left out is counted in `pull-request.md`.
 - **The changes come from GitHub's list of changed files,** which gives up to 3,000 files. Its single diff of a whole pull request is refused above 300 files, and real ones are bigger than that.
-- At most 1.5 million characters of changes are kept. `pull-request.md` says which files' changes are missing, because of that limit or because GitHub didn't show them.
+- At most 5 million characters of changes are kept. `pull-request.md` says which files' changes are missing, because of that limit or because GitHub didn't show them.
 - With less than 2 GB free on the disk, the review fails with "There isn't enough free disk space for a review."
 - If the pull request changes while it is being downloaded, the app starts over, at most twice. The version the agent got is saved as `reviewed_sha`.
 
@@ -114,11 +113,13 @@ The app fills a folder of its own, outside the project and the app's data: `.age
 
 **The copy exists only while the agent works.** It is deleted when the task's turn ends and made again, for the same version, when the owner replies or continues. What a crash leaves behind is deleted at the next start.
 
+**If the pull request changed since its review,** GitHub's list of changed files no longer fits the version the agent knows. The changes then come from GitHub's comparison of that version with the base branch, which shows at most 300 files. `pull-request.md` says so.
+
 ## 8. What the agent is told
 
 After the owner's instructions, instead of the usual note for automated runs:
 
-> This is pull request #93, "Release 0.4.0". Everything about it is in your folder: read pull-request.md first, then the changes in changes-1.diff to changes-3.diff. The whole code as the pull request leaves it is in code/.
+> This is pull request #93, "Release 0.4.0". Everything about it is in your folder: read pull-request.md first, then the changes-….diff files it names. The whole code as the pull request leaves it is in code/.
 >
 > You can only read. You can't run the code or its tests, so say when something would need a run to be sure.
 >
