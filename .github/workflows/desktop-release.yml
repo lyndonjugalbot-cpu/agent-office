@@ -39,6 +39,9 @@ jobs:
       - name: Bundle offline roster snapshot
         run: pnpm --filter @agent-office/desktop bundle-roster
 
+      - name: Bundle GitHub's tool
+        run: pnpm --filter @agent-office/desktop bundle-gh
+
       - name: Build web & desktop shell
         run: pnpm desktop:build
 
@@ -57,7 +60,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
       - name: Open the packaged app and check that it works
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: node desktop/scripts/smoke.mjs "desktop/release/mac-arm64/Agent Office.app/Contents/MacOS/Agent Office"
 
       - name: Upload macOS artifact
@@ -93,6 +96,9 @@ jobs:
       - name: Bundle offline roster snapshot
         run: pnpm --filter @agent-office/desktop bundle-roster
 
+      - name: Bundle GitHub's tool
+        run: pnpm --filter @agent-office/desktop bundle-gh
+
       - name: Build web & desktop shell
         run: pnpm desktop:build
 
@@ -109,7 +115,7 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
 
       - name: Open the packaged app and check that it works
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: node desktop/scripts/smoke.mjs "desktop/release/win-unpacked/Agent Office.exe"
 
       - name: Upload Windows artifact

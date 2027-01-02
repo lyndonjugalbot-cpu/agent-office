@@ -8,6 +8,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "bundle-roster": "node scripts/bundle-roster.mjs",
+    "bundle-gh": "node scripts/bundle-gh.mjs",
     "start": "electron .",
     "pack:dir": "electron-builder --config electron-builder.yml --dir",
     "pack": "electron-builder --config electron-builder.yml",

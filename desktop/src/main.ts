@@ -9,6 +9,7 @@ import {
   BACKGROUND_ARG, closeAction, crashAction, loginOn, loginOptions, loginProblem, needsAttention, parseBackgroundPatch, quitsWithLastWindow,
   shouldStayAwake, startsHidden,
 } from './background.js';
+import { bundledGh } from './gh.js';
 import { isExternalHttpUrl, isLocalAppUrl } from './navigation.js';
 import { createTray, type OfficeTray } from './tray.js';
 
@@ -190,6 +191,7 @@ if (!app.requestSingleInstanceLock()) {
     try {
       const webDist = resolveWebDist();
       const bundledRosterDir = resolveBundledRoster();
+      const ghBin = bundledGh({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, platform: process.platform });
       const accessKey = newAccessKey();
       server = await startOfficeServer({
         port: 0,
@@ -198,6 +200,7 @@ if (!app.requestSingleInstanceLock()) {
         accessKey,
         automationClock: true,
         ...(bundledRosterDir ? { bundledRosterDir } : {}),
+        ...(ghBin ? { ghBin } : {}),
       });
       // Before the first page load, so the window's first request already carries the key.
       giveKeyToWindow(session.defaultSession, server.url, accessKey);

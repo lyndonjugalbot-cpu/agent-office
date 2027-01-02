@@ -98,10 +98,10 @@ An automation can have up to six steps in one project too. They run the same way
 
 ## Automations
 
-An automation gives an agent the same task on a schedule (every few hours, every day, on weekdays or once a week), or
-when files arrive in a folder.
+An automation gives an agent the same task on a schedule (every few hours, every day, on weekdays or once a week),
+when files arrive in a folder, or when a pull request is opened on GitHub.
 Create one on the **Automations** screen, where you also see every run and its result. The ready-made **daily project
-report** and **Summarize files I drop in** are good first ones.
+report**, **Summarize files I drop in** and **Review my pull requests** are good first ones.
 
 - **They run on your computer**, so it has to be on and awake, with Agent Office open. In the desktop app, closing the
   window leaves it running in the menu bar or tray. **Settings → Background** has that switch and one to start the app
@@ -129,13 +129,31 @@ there, looks at it every 30 seconds, and starts a run once the new files have st
   get no commands at all, because the block hasn't been tested there. For ChatGPT agents, the app turns off the
   tools you added to Codex, such as MCP servers and connected apps.
 
+### When a pull request is opened
+
+Choose **When a pull request is opened**, for a project whose folder is a clone of a repo on github.com. A Claude agent
+reviews each new pull request, and the review waits for you under **See pull requests**. You can change its text, reply
+to the agent, and then press **Post to GitHub**, or leave it. Nothing is posted without you.
+
+- **You need a GitHub account.** **Settings → GitHub** has the sign-in. The desktop app brings GitHub's own tool, `gh`,
+  for this; when you run from source, the one on your computer is used. Only the app uses the sign-in, never an agent.
+- **Yours, or everyone's.** With everyone's, a pull request from someone outside the repo's team waits for you to press
+  **Review**.
+- **The app looks about once a minute**, and catches up after it was closed. Pull requests that were open before you made the automation are left alone;
+  **Run now** takes those too. Drafts wait until they are ready. One that was merged or closed before its review
+  started is skipped, and you can still have it reviewed.
+- **The agent can only read.** It gets the changes and a temporary copy of the code. It can't change files, run
+  commands, go online or reach your GitHub account, because a pull request can contain hidden instructions. ChatGPT
+  agents can't be limited that way yet, so only Claude agents can review.
+- **New commits after a review** are marked, and **Review again** covers the newest version.
+
 Automations start by themselves only in the desktop app. `pnpm start` and `pnpm dev` leave that off, so development
 doesn't use your plan; start the server with `AGENT_OFFICE_AUTOMATIONS=1` to turn it on. **Run now** works everywhere.
 
 ## Stages
 
 1. **Engine + basic office** (built): hire agents, create projects, give one agent a task, watch it live in an isometric 3D office, approve risky steps in the browser.
-2. **Automations and collaboration**: automations that start on a schedule or when files arrive (built), the CEO and jobs that hand work between departments (built), then starting from other events such as a GitHub issue.
+2. **Automations and collaboration**: automations that start on a schedule, when files arrive or when a pull request is opened (built), the CEO and jobs that hand work between departments (built), then starting from other events such as an issue or an email.
 3. **Phone**: private access over Tailscale, passcode, installable app, push notifications for approvals.
 4. **Polish**: art, animation, usage per task, saved pipeline templates.
 

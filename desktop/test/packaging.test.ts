@@ -43,3 +43,16 @@ test('opens each packaged app before its installer is uploaded', () => {
     expect(check).toBeLessThan(job.indexOf('uses: actions/upload-artifact'));
   }
 });
+
+test("ships GitHub's tool: each system bundles it before it packs", () => {
+  const workflow = read('../../.github/workflows/desktop-release.yml');
+  const [mac = '', windows = ''] = workflow.split('  build-windows:');
+  for (const job of [mac, windows]) {
+    const bundle = job.indexOf('run: pnpm --filter @agent-office/desktop bundle-gh');
+    expect(bundle).toBeGreaterThan(0);
+    expect(bundle).toBeLessThan(job.indexOf('--publish never'));
+  }
+  expect(read('../electron-builder.yml')).toContain('  - from: resources/gh\n    to: gh\n');
+  expect(JSON.parse(read('../package.json')).scripts['bundle-gh']).toBe('node scripts/bundle-gh.mjs');
+  expect(JSON.parse(read('../../package.json')).scripts['desktop:pack'].split(' && ')).toContain('pnpm --filter @agent-office/desktop bundle-gh');
+});

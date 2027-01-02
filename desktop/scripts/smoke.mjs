@@ -1,12 +1,15 @@
 // Opens a packaged app with a throwaway data folder and the fake engine (no plan is used), and checks what only a real
 // build can get wrong: the window reaches the server with its key, the database works, an automation runs, the
-// CEO plans a job that then runs, closing the window keeps the app going, a file dropped in then starts a run by itself,
-// and quitting ends it. Usage: node desktop/scripts/smoke.mjs <executable>
+// CEO plans a job that then runs, GitHub's tool is in the app and starts, closing the window keeps the app going, a file
+// dropped in and a new pull request then each start a run by themselves, and quitting ends it. GitHub itself is a file
+// here, so nothing is asked of the real one. Usage: node desktop/scripts/smoke.mjs <executable>
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { VERSION } from './gh-release.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { _electron } = createRequire(join(REPO, 'web', 'package.json'))('@playwright/test');
@@ -14,10 +17,18 @@ const executablePath = resolve(process.argv[2] ?? '');
 const WAIT_MS = 60_000;
 /** The app looks at a folder every 30 seconds, and a file has to look the same twice. */
 const FILES_WAIT_MS = 150_000;
+/** It asks about pull requests about once a minute. */
+const PULLS_WAIT_MS = 180_000;
+const REPO_NAME = 'smoke/demo';
 
 const home = mkdtempSync(join(realpathSync.native(tmpdir()), 'agent-office-smoke-'));
 const project = join(home, 'project');
 mkdirSync(project);
+execFileSync('git', ['init', '-q'], { cwd: project });
+execFileSync('git', ['remote', 'add', 'origin', `https://github.com/${REPO_NAME}.git`], { cwd: project });
+/** What the app's stand-in for GitHub holds from now on. */
+const github = (pulls) =>
+  writeFileSync(join(home, '.agent-office', 'fake-github.json'), JSON.stringify({ login: 'smokey', repos: { [REPO_NAME]: { pulls } } }));
 
 /** Polls until `check` gives something truthy, and fails the build when it never does. */
 async function until(what, check, waitMs = WAIT_MS) {
@@ -84,6 +95,16 @@ try {
   await call('POST', `/api/jobs/${job.id}/approve`, { steps: proposed.plan.steps });
   await until('the job runs to the end', async () => (await call('GET', `/api/jobs/${job.id}`)).status === 'done');
 
+  const gh = await app.evaluate(({ app: a }) => ({ packaged: a.isPackaged, resources: process.resourcesPath }));
+  if (!gh.packaged) throw new Error('This is not a packaged app');
+  const ghVersion = execFileSync(join(gh.resources, 'gh', process.platform === 'win32' ? 'gh.exe' : 'gh'), ['--version'], { encoding: 'utf8' });
+  if (!ghVersion.startsWith(`gh version ${VERSION} `)) throw new Error(`The app ships another gh: ${ghVersion}`);
+  console.log(`ok   GitHub's tool is in the app and starts (${VERSION})`);
+
+  github([]);
+  const { id: pullsId } = await call('POST', '/api/automations', {
+    name: 'Smoke reviews', start: { kind: 'pull_request', authors: 'mine' }, steps: [{ agentId, projectId, instructions: 'Review it [e2e:review]' }],
+  });
   const { id: filesId } = await call('POST', '/api/automations', {
     name: 'Smoke files', start: { kind: 'files', folder: 'Inbox', internet: false },
     steps: [{ agentId, projectId, instructions: 'Check the files [e2e:quick]' }],
@@ -92,14 +113,24 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await until('closing the window only hides it', () =>
     app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length === 1 && !BrowserWindow.getAllWindows()[0].isVisible()));
-  if ((await call('GET', '/api/automations')).length !== 2) throw new Error('The server stopped answering after the window closed');
+  if ((await call('GET', '/api/automations')).length !== 3) throw new Error('The server stopped answering after the window closed');
   console.log('ok   the app keeps going without its window');
 
+  // Opened after the automation was made: an older one is left alone.
+  github([{ number: 7, title: 'Add a cart', createdAt: new Date().toISOString(), code: { 'src/cart.ts': 'export const cart = [];\n' } }]);
   writeFileSync(join(project, 'Inbox', 'invoice 12.txt'), 'Total: 40');
-  await until('a file dropped in starts a run by itself', async () => {
-    const [run] = await call('GET', `/api/automations/${filesId}/runs`);
-    return run?.trigger === 'files' && run.files.join() === 'invoice 12.txt' && run.status === 'done';
-  }, FILES_WAIT_MS);
+  await Promise.all([
+    until('a file dropped in starts a run by itself', async () => {
+      const [run] = await call('GET', `/api/automations/${filesId}/runs`);
+      return run?.trigger === 'files' && run.files.join() === 'invoice 12.txt' && run.status === 'done';
+    }, FILES_WAIT_MS),
+    until('a new pull request starts a review by itself', async () => {
+      const [pull] = await call('GET', `/api/automations/${pullsId}/pulls`);
+      if (pull?.status !== 'ready') return false;
+      const { text } = await call('GET', `/api/automations/${pullsId}/pulls/${pull.id}`);
+      return text?.includes('the cart is never emptied');
+    }, PULLS_WAIT_MS),
+  ]);
 
   await app.evaluate(({ app: a }) => a.quit()).catch(() => {}); // the app goes away while it answers
   await until('it quits', () => Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 100))]));
