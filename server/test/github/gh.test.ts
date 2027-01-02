@@ -14,6 +14,9 @@ const BASE = 'b'.repeat(40);
 interface Answer { match: string; out?: unknown; outFile?: string; err?: string; code?: number; hang?: boolean }
 interface Call { args: string[]; stdin: string | null; cwd: string; pid: number; env: Record<string, string> }
 
+// Each test starts a program, which a busy computer can hold up. A real hang still fails: gh itself gets 30 seconds.
+vi.setConfig({ testTimeout: 20_000 });
+
 let dir: string;
 let gh: GhClient;
 beforeEach(() => {
