@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CreateAutomationBody, Schedule, ServerEvent, Start } from '@agent-office/shared';
 import { Approvals } from '../../src/approvals/approvals.js';
-import { Automations } from '../../src/automations/automations.js';
+import { Automations, type ReviewInfo } from '../../src/automations/automations.js';
 import { PlanUsageStore } from '../../src/claude/plan-usage.js';
 import { appPaths } from '../../src/config/paths.js';
 import { EventBus } from '../../src/events/bus.js';
@@ -15,7 +15,7 @@ import { FakeEngine, type FakeStep } from '../../src/runner/fake-engine.js';
 import { Runner } from '../../src/runner/runner.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store, TaskRow } from '../../src/store/types.js';
-import { TaskScheduler } from '../../src/tasks/scheduler.js';
+import { TaskScheduler, type Workplace } from '../../src/tasks/scheduler.js';
 import { Team } from '../../src/team/team.js';
 
 export const HOLD: FakeStep[] = [{ waitForAbort: true }];
@@ -25,6 +25,8 @@ export const FAIL: FakeStep[] = [{ throw: 'boom' }];
 export const LIMIT: FakeStep[] = [{ say: 'Still going.' }, { result: { costUsd: 0.01, subtype: 'error_max_turns' } }];
 export const DAILY: Schedule = { kind: 'daily', time: '09:00' };
 export const FILES: Start = { kind: 'files', folder: 'Inbox', internet: false };
+export const MINE: Start = { kind: 'pull_request', authors: 'mine' };
+export const EVERYONE: Start = { kind: 'pull_request', authors: 'everyone' };
 
 const T = '2026-12-01T10:00:00.000Z';
 const roster = { get: () => undefined, divisions: () => [{ slug: 'engineering', label: 'Engineering', color: '#fff', order: 0 }] };
@@ -47,6 +49,9 @@ export class Harness {
   team!: Team;
   automations!: Automations;
   jobs!: Jobs;
+  /** What the reviews say about an automation, and where a review works. A test may replace both. */
+  reviewInfo: ReviewInfo = { problem: () => null, newReviews: () => 0 };
+  place: (task: TaskRow, signal: AbortSignal) => Promise<Workplace> = async () => ({ folder: this.folder, release: async () => {} });
   /** The next runs' scripts, in order. Until some are given, every run holds until it is stopped. */
   private engine: AgentEngine = new FakeEngine([{ match: '', steps: HOLD }]);
 
@@ -85,10 +90,10 @@ export class Harness {
     this.sched = new TaskScheduler({
       store, runner, approvals: this.approvals, events: bus, team: this.team, projects, plan, now, signedIn: () => this.signedIn,
       settings: () => ({ concurrency: this.concurrency, providerOrder: [] }),
-      beforeRequeue: (row) => this.jobs.beforeRequeue(row),
+      beforeRequeue: (row) => this.jobs.beforeRequeue(row), workplace: (t, signal) => this.place(t, signal),
     });
     this.automations = new Automations({
-      store, scheduler: this.sched, projects, events: bus, now, pipelines: () => this.jobs,
+      store, scheduler: this.sched, projects, events: bus, now, pipelines: () => this.jobs, reviews: () => this.reviewInfo,
     });
     this.jobs = new Jobs({ store, scheduler: this.sched, team: this.team, projects, events: bus, roster, now });
   }

@@ -1,15 +1,17 @@
 import { join } from 'node:path';
 import {
-  AUTOMATION_RUNS_PAGE, FOLLOW_ONS_MAX, isCeo, isTimed, nextRun, REPLYABLE_STATUSES, Start, type Automation, type AutomationRun, type AutomationStep,
-  type CreateAutomationBody, type EditAutomationBody, type Job, type ServerEvent, type SkipReason, type TaskStatus,
+  AUTOMATION_RUNS_PAGE, FOLLOW_ONS_MAX, isCeo, isTimed, nextRun, REPLYABLE_STATUSES, REVIEW_NEEDS_CLAUDE, Start, type Automation, type AutomationRun, type AutomationStep,
+  type CreateAutomationBody, type EditAutomationBody, type Job, type PullRequestStart, type ServerEvent, type SkipReason, type TaskStatus,
 } from '@agent-office/shared';
 import type { UnattendedRun } from '../approvals/approvals.js';
 import { ConflictError, NotFoundError, ValidationError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
-import { runPull } from '../reviews/run-pull.js';
-import type { AutomationRow, AutomationRunRow, Store, TaskRow } from '../store/types.js';
+import { isWaiting } from '../reviews/pulls.js';
+import { runPull, type RunPull } from '../reviews/run-pull.js';
+import type { AutomationPullRow, AutomationRow, AutomationRunRow, Store, TaskRow } from '../store/types.js';
 import { FIRED_MESSAGE, LIVE, type TaskScheduler } from '../tasks/scheduler.js';
+import { asProvider } from '../team/team.js';
 import { compare, isFollowOn, readyFiles, runFiles, runNowOrder, take, type RunFiles } from './files.js';
 import { canOpen, FolderGone, list, listNow, makeFolder, watchedPath, type FolderFile } from './watched-folder.js';
 
@@ -37,6 +39,11 @@ const FILES_BEHIND_PROBLEMS: Partial<Record<TaskStatus, string>> = {
   queued: 'Files are waiting because an earlier run is still waiting to start.',
   waiting_for_you: 'Files are waiting because an earlier run is waiting for you.',
   waiting_for_plan: 'Files are waiting because an earlier run is waiting for your plan to reset.',
+};
+/** And for pull requests (GitHub trigger spec §10). */
+const PULLS_BEHIND_PROBLEMS: Partial<Record<TaskStatus, string>> = {
+  queued: 'Pull requests are waiting because an earlier review is still waiting to start.',
+  waiting_for_plan: 'Pull requests are waiting because an earlier review is waiting for your plan to reset.',
 };
 const ENDED_PROBLEMS: Partial<Record<TaskStatus, string>> = {
   failed: 'The last run failed.',
@@ -70,6 +77,14 @@ export interface Pipelines {
   ofRun(runId: number): Job | null;
 }
 
+/** What the reviews know about an automation that reviews pull requests. */
+export interface ReviewInfo {
+  /** What the last check found wrong. */
+  problem(automationId: number): string | null;
+  /** Finished reviews the owner hasn't opened. */
+  newReviews(automationId: number): number;
+}
+
 /** Work that starts by itself: what to run and when, and the record of every run (automations spec §4–§6). */
 export class Automations {
   private readonly now: () => Date;
@@ -95,6 +110,8 @@ export class Automations {
       now?: () => Date;
       /** The jobs, which run a multi-step automation's runs. Asked for when needed: they are made after this. */
       pipelines?: () => Pipelines;
+      /** The reviews. Asked for when needed, like the jobs. */
+      reviews?: () => ReviewInfo;
     },
   ) {
     this.now = d.now ?? (() => new Date());
@@ -108,12 +125,14 @@ export class Automations {
   create(b: CreateAutomationBody): Automation {
     const { store } = this.d;
     const steps = this.checkSteps(b.steps);
+    if (b.start.kind === 'pull_request') this.checkReview(steps);
     const now = this.now();
     const watched = b.start.kind === 'files' ? this.openFolder(steps[0]!.projectId, b.start.folder, b.enabled) : null;
     const row = store.transaction(() => {
       const a = store.automations.insert({
         name: b.name, enabled: b.enabled, startJson: JSON.stringify(b.start), nextRunAt: b.enabled ? firstRun(b.start, now) : null,
         offReason: null, createdAt: now.toISOString(), updatedAt: now.toISOString(), deletedAt: null, filesPath: watched?.path ?? null,
+        pullsSince: b.start.kind === 'pull_request' && b.enabled ? now.toISOString() : null,
       });
       store.automations.setSteps(a.id, steps);
       if (watched?.found) this.leaveAlone(a.id, watched.path, watched.found);
@@ -136,6 +155,9 @@ export class Automations {
     const now = this.now();
     const projectWas = this.steps(id)[0]!.projectId;
     const projectId = steps?.[0]!.projectId ?? projectWas;
+    if (start.kind === 'pull_request' && (turnedOn || rescheduled || (steps && JSON.stringify(steps) !== JSON.stringify(this.steps(id))))) {
+      this.checkReview(steps ?? this.steps(id));
+    }
     const moved = start.kind === 'files' && (was.kind !== 'files' || was.folder !== start.folder || projectId !== projectWas);
     // Everything else leaves the folder and its records alone, so it also works while the folder can't be reached.
     const watched = start.kind === 'files' && (moved || turnedOn) ? this.openFolder(projectId, start.folder, enabled) : null;
@@ -146,6 +168,12 @@ export class Automations {
         store.automations.update(id, { filesPath: watched?.path ?? null, followOns: 0 });
       }
       if (turnedOn) store.automations.update(id, { followOns: 0 });
+      if (start.kind === 'pull_request') {
+        if (turnedOn || rescheduled || projectId !== projectWas) this.lookFromNow(id, enabled, projectId !== projectWas || was.kind !== 'pull_request');
+      } else if (was.kind === 'pull_request') {
+        store.automationPulls.remove(id);
+        store.automations.update(id, { pullsSince: null, pullsRepo: null, pullsSyncedAt: null });
+      }
       if (watched?.found) this.leaveAlone(id, watched.path, watched.found);
       return store.automations.update(id, {
         ...(b.name === undefined ? {} : { name: b.name }),
@@ -174,6 +202,7 @@ export class Automations {
     const at = this.now().toISOString();
     store.transaction(() => {
       store.automationFiles.remove(id);
+      store.automationPulls.remove(id);
       store.automations.update(id, { enabled: false, nextRunAt: null, deletedAt: at, updatedAt: at });
     });
     this.changed(id);
@@ -184,11 +213,10 @@ export class Automations {
     const { store } = this.d;
     const a = this.live(id);
     const steps = this.steps(id);
-    if (this.anyGone(steps)) throw new ConflictError(FIRED_MESSAGE);
-    const blocked = this.blocked(id, steps);
-    if (blocked === 'still_running') throw new ConflictError('This automation is still running');
-    if (blocked === 'folder_missing') throw new ConflictError('Project folder not found');
     const start = this.start(a);
+    if (start.kind === 'pull_request') throw new Error('A review is started for a pull request');
+    const blocked = this.whyBlocked(id, steps);
+    if (blocked !== null) throw new ConflictError(blocked);
     const run = start.kind === 'files'
       ? this.recordFolder(a, start, steps[0]!.projectId)
       : store.transaction(() => this.record(id, 'manual', this.now().toISOString()));
@@ -199,6 +227,29 @@ export class Automations {
       throw e;
     }
     return this.runView(run);
+  }
+
+  /** A review automation as it is now, or null for any other or a deleted one. */
+  reviewing(id: number): { row: AutomationRow; authors: PullRequestStart['authors']; projectId: number } | null {
+    const row = this.d.store.automations.get(id);
+    if (!row || row.deletedAt !== null) return null;
+    const start = this.start(row);
+    return start.kind === 'pull_request' ? { row, authors: start.authors, projectId: this.steps(id)[0]!.projectId } : null;
+  }
+
+  /** Why no review can start now, in words for the owner; null when one can. */
+  reviewBlocked(id: number): string | null {
+    const steps = this.steps(id);
+    return this.whyBlocked(id, steps) ?? (this.onClaude(steps[0]!) ? null : REVIEW_NEEDS_CLAUDE);
+  }
+
+  /** Records a review and gives the pull request to it, so a crash can't start it twice. Call it in a transaction. */
+  recordReview(id: number, trigger: 'pull_request' | 'manual', pull: AutomationPullRow): AutomationRunRow {
+    const { repo, number, title } = pull;
+    const about: RunPull = { repo, number, title, sha: null };
+    const run = this.record(id, trigger, this.now().toISOString(), { pullJson: JSON.stringify(about), internet: false });
+    this.d.store.automationPulls.update(pull.id, { runId: run.id, seen: false, postedAt: null, postedUrl: null });
+    return run;
   }
 
   /** Newest first, a page at a time. */
@@ -477,6 +528,23 @@ export class Automations {
     this.lookedAt.set(id, at);
   }
 
+  /**
+   * From now on only pull requests opened after this moment are new (GitHub trigger spec §5). Those without a review are
+   * forgotten; reviews stay. `elsewhere`: it may be another repo's now.
+   */
+  private lookFromNow(id: number, on: boolean, elsewhere: boolean): void {
+    const { automations, automationPulls } = this.d.store;
+    const waiting = automationPulls.list(id).filter((p) => p.runId === null).map((p) => p.id);
+    if (waiting.length > 0) automationPulls.remove(id, waiting);
+    automations.update(id, { pullsSince: on ? this.now().toISOString() : null, pullsSyncedAt: null, ...(elsewhere ? { pullsRepo: null } : {}) });
+  }
+
+  private whyBlocked(id: number, steps: AutomationStep[]): string | null {
+    if (this.anyGone(steps)) return FIRED_MESSAGE;
+    const blocked = this.blocked(id, steps);
+    return blocked === 'still_running' ? 'This automation is still running' : blocked === 'folder_missing' ? 'Project folder not found' : null;
+  }
+
   /** Why a run can't start now, or null. A multi-step run is still running while its job is going (CEO spec §8). */
   private blocked(id: number, steps: AutomationStep[]): SkipReason | null {
     if (!ended(this.d.store.automationRuns.latestTask(id))) return 'still_running';
@@ -486,13 +554,13 @@ export class Automations {
 
   private record(
     automationId: number, trigger: AutomationRunRow['trigger'], dueAt: string,
-    o: { skipReason?: SkipReason } & Partial<Pick<AutomationRunRow, 'filesJson' | 'internet'>> = {},
+    o: { skipReason?: SkipReason } & Partial<Pick<AutomationRunRow, 'filesJson' | 'pullJson' | 'internet'>> = {},
   ): AutomationRunRow {
-    const { skipReason = null, ...files } = o;
+    const { skipReason = null, ...about } = o;
     const { automationRuns } = this.d.store;
     const run = automationRuns.insert({
       automationId, trigger, dueAt, createdAt: this.now().toISOString(), skipReason, skipCount: skipReason === null ? 0 : 1,
-      resumed: false, unattended: true, asksClosed: false, ...files,
+      resumed: false, unattended: true, asksClosed: false, ...about,
     });
     automationRuns.prune(automationId, RUNS_KEPT);
     return run;
@@ -545,8 +613,8 @@ export class Automations {
       store.transaction(() => {
         // The task or job may exist after all, when the error came after it was stored. Then the run did start.
         if (store.tasks.list({ automationRunId: run.id }).length > 0 || store.jobs.list({ automationRunId: run.id }).length > 0) return;
-        // A run for files keeps its own line: it is the only thing that says which files weren't handled.
-        if (run.filesJson === null && this.addToLastSkip(run.automationId, 'could_not_start', run.id)) store.automationRuns.remove(run.id);
+        // A run for files or a pull request keeps its own line: it is the only thing that says what wasn't handled.
+        if (run.filesJson === null && run.pullJson === null && this.addToLastSkip(run.automationId, 'could_not_start', run.id)) store.automationRuns.remove(run.id);
         else store.automationRuns.update(run.id, { skipReason: 'could_not_start', skipCount: 1 });
       });
       this.announce();
@@ -563,7 +631,8 @@ export class Automations {
     if (e.type === 'team.updated') {
       const orphaned = this.d.store.automations.list().filter((a) => a.enabled && this.anyGone(this.steps(a.id)));
       for (const a of orphaned) this.turnOff(a.id);
-      if (orphaned.length > 0) this.announce();
+      // An agent may have been switched to or from Claude, which a review's problem tells.
+      if (orphaned.length > 0 || this.d.store.automations.list().some((a) => a.pullsSince !== null)) this.announce();
     } else if (e.type === 'task.updated' && e.task.automationRunId != null && this.announced.get(e.task.id) !== e.task.status) {
       this.announced.set(e.task.id, e.task.status);
       this.announce();
@@ -620,6 +689,17 @@ export class Automations {
     });
   }
 
+  /** What a review needs (GitHub trigger spec §9): one step, by an agent on Claude. */
+  private checkReview(steps: AutomationStep[]): void {
+    if (steps.length !== 1) throw new ValidationError('A review has one step.');
+    if (!this.onClaude(steps[0]!)) throw new ConflictError('Reviews need a Claude agent.');
+  }
+
+  private onClaude(step: AutomationStep): boolean {
+    const agent = this.d.store.agents.get(step.agentId);
+    return agent !== undefined && asProvider(agent.provider) === 'claude';
+  }
+
   private runOf(taskId: number): AutomationRunRow | undefined {
     const runId = this.d.store.tasks.get(taskId)?.automationRunId ?? null;
     return runId === null ? undefined : this.d.store.automationRuns.get(runId);
@@ -634,7 +714,7 @@ export class Automations {
       steps: automations.steps(a.id).map(plain),
       offReason: offReason(a.offReason),
       lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, waitingFiles: this.waitingFiles(a),
-      repo: a.pullsRepo, waitingPulls: 0, newReviews: 0, problem: this.problem(a, last, lastTask),
+      repo: a.pullsRepo, waitingPulls: this.waitingPulls(a), newReviews: this.start(a).kind === 'pull_request' ? this.d.reviews?.().newReviews(a.id) ?? 0 : 0, problem: this.problem(a, last, lastTask),
     };
   }
 
@@ -643,18 +723,28 @@ export class Automations {
     return a.enabled && a.filesPath !== null ? this.d.store.automationFiles.list(a.id).filter((f) => !f.handled).length : 0;
   }
 
+  /** Pull requests that get a review when their turn comes. */
+  private waitingPulls(a: AutomationRow): number {
+    return a.enabled && a.pullsSince !== null ? this.d.store.automationPulls.list(a.id).filter(isWaiting).length : 0;
+  }
+
   private problem(a: AutomationRow, last: AutomationRunRow | undefined, lastTask: TaskRow | undefined): string | null {
     if (a.offReason === AGENT_FIRED) return FIRED_PROBLEM;
     const start = this.start(a);
     if (a.offReason === FILE_LOOP) return loopProblem(start.kind === 'files' ? start.folder : 'the folder');
     const folder = a.enabled ? this.folderProblems.get(a.id) : undefined;
     if (folder) return folder;
+    if (a.enabled && start.kind === 'pull_request') {
+      const wrong = this.onClaude(this.steps(a.id)[0]!) ? this.d.reviews?.().problem(a.id) : REVIEW_NEEDS_CLAUDE;
+      if (wrong) return wrong;
+    }
     const skipped = last?.skipReason ? SKIP_PROBLEMS[last.skipReason] : undefined;
     if (skipped) return skipped;
     const job = last && last.skipReason === null ? this.d.pipelines?.().ofRun(last.id) : null;
     if (job?.status === 'held' || (last?.skipReason === 'still_running' && this.heldBehind(a.id))) return HELD_PROBLEM;
     if (!lastTask) return null;
     if (this.waitingFiles(a) > 0 && FILES_BEHIND_PROBLEMS[lastTask.status]) return FILES_BEHIND_PROBLEMS[lastTask.status]!;
+    if (this.waitingPulls(a) > 0 && PULLS_BEHIND_PROBLEMS[lastTask.status]) return PULLS_BEHIND_PROBLEMS[lastTask.status]!;
     return ENDED_PROBLEMS[lastTask.status] ?? (last?.skipReason === 'still_running' ? BEHIND_PROBLEMS[lastTask.status] : undefined) ?? null;
   }
 
