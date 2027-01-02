@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { onPath } from './providers/status.js';
 
 export type GitRunner = (args: string[], cwd?: string) => Promise<void>;
 
@@ -7,6 +8,13 @@ export type GitRunner = (args: string[], cwd?: string) => Promise<void>;
  * itself laid out as a repository isn't taken for one.
  */
 export const NO_REPO_COMMANDS: readonly string[] = ['-c', 'core.fsmonitor=', '-c', 'core.untrackedCache=false', '-c', 'core.hooksPath=/dev/null', '-c', 'safe.bareRepository=explicit'];
+
+let found: string | null = null;
+/**
+ * The computer's own git by its full path, or null without one. Windows looks for a program in the folder it is started
+ * in before anywhere else, and a project's folder can hold a git.exe from a pull request or an agent.
+ */
+export const gitProgram = (): string | null => (found ??= onPath('git'));
 
 /** Clone URL schemes git may fetch from (R29). Everything else (ssh, scp-style, ext::, options) is refused. */
 const CLONE_URL = /^(https|file):\/\//;

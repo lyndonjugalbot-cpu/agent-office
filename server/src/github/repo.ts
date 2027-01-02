@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { NO_REPO_COMMANDS } from '../git.js';
+import { gitProgram, NO_REPO_COMMANDS } from '../git.js';
 import { isRepo } from './gh.js';
 
 const TIMEOUT_MS = 10_000;
@@ -40,9 +40,11 @@ export function parseOrigin(url: string): string | null {
  * runs with every command they can set up turned off (GitHub trigger spec §9).
  */
 export function repoOf(folder: string): Promise<string | null> {
+  const git = gitProgram();
+  if (!git) return Promise.resolve(null);
   return new Promise((resolve) => {
     const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
-    execFile('git', [...NO_REPO_COMMANDS, 'remote', 'get-url', 'origin'], { cwd: folder, env, timeout: TIMEOUT_MS, windowsHide: true },
+    execFile(git, [...NO_REPO_COMMANDS, 'remote', 'get-url', 'origin'], { cwd: folder, env, timeout: TIMEOUT_MS, windowsHide: true },
       (err, stdout) => resolve(err ? null : parseOrigin(stdout)));
   });
 }
