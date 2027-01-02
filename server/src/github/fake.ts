@@ -101,7 +101,7 @@ export class FakeGitHub implements GitHub {
 
   async code(repo: string, sha: string, into: Writable, signal?: AbortSignal): Promise<void> {
     const code = this.list(repo, signal).find((p) => p.pull.headSha === sha)?.raw.code ?? {};
-    await pipeline(Readable.from([tarball(Object.entries(code).map(([path, data]) => ({ path, data })))]), into, { ...(signal ? { signal } : {}) });
+    await pipeline(Readable.from([tarball([{ path: '', type: 'Directory' }, ...Object.entries(code).map(([path, data]) => ({ path, data }))])]), into, { ...(signal ? { signal } : {}) });
   }
 
   async comment(repo: string, number: number, text: string): Promise<string> {

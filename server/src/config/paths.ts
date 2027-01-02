@@ -8,6 +8,8 @@ export interface AppPaths {
   config: string;
   rosterDir: string;
   claudeConfigDir: string;
+  /** Pull requests while an agent reviews them: outside `root`, which no agent may read. */
+  reviewsDir: string;
 }
 
 export function appPaths(home?: string): AppPaths {
@@ -19,6 +21,7 @@ export function appPaths(home?: string): AppPaths {
     config: join(root, 'config.json'),
     rosterDir: join(root, 'roster', 'agency-agents'),
     claudeConfigDir: join(root, 'claude'),
+    reviewsDir: join(base, '.agent-office-reviews'),
   };
 }
 

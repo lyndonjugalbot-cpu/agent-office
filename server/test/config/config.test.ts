@@ -29,6 +29,7 @@ describe('paths', () => {
       config: join(root, 'config.json'),
       rosterDir: join(root, 'roster', 'agency-agents'),
       claudeConfigDir: join(root, 'claude'),
+      reviewsDir: join(tmp, '.agent-office-reviews'), // not inside root, which no agent may read
     });
   });
   it('ensureAppDirs creates 0700 dirs and is idempotent', () => {
