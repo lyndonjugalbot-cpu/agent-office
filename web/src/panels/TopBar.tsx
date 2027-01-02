@@ -1,7 +1,7 @@
 import { ACTIVE_STATUSES, isCeo } from '@agent-office/shared';
 import { Briefcase, Building2, CalendarClock, Flag, Folder, LayoutGrid, Layers, Settings, UserPlus, Users } from 'lucide-react';
 import { useOffice } from '../state/store';
-import { hasProblem } from './automations/view';
+import { hasProblem, needsYou } from './automations/view';
 import { jobNeedsOwner } from './ceo/view';
 import { planPill } from './planPill';
 
@@ -22,6 +22,7 @@ export function TopBar() {
   // In a narrow window the navigation shows only its icons, so Settings stays on screen; the names stay for hovering and screen readers.
   const label = 'max-[1200px]:sr-only';
   const automationProblem = hasProblem(snapshot.automations);
+  const automationsNeedYou = needsYou(snapshot.automations);
   const ceo = snapshot.team.find((a) => isCeo(a) && a.firedAt === null);
   const ceoNeedsYou = snapshot.jobs.some((j) => j.automationRunId === null && jobNeedsOwner(j));
   const icon = { size: 16, 'aria-hidden': true } as const;
@@ -81,9 +82,9 @@ export function TopBar() {
       <button data-testid="open-departments" title="Departments" className={btn} onClick={() => setScreen('departments')}><Building2 {...icon} /><span className={label}>Departments</span></button>
       <button data-testid="open-projects" title="Projects" className={btn} onClick={() => setScreen('projects')}><Folder {...icon} /><span className={label}>Projects</span></button>
       <button data-testid="open-automations" className={`${btn} relative`} onClick={() => setScreen('automations')}
-        title="Automations" aria-label={automationProblem ? 'Automations, one needs attention' : 'Automations'}>
+        title="Automations" aria-label={automationProblem ? 'Automations, one needs attention' : automationsNeedYou ? 'Automations, a review is ready' : 'Automations'}>
         <CalendarClock {...icon} /><span className={label}>Automations</span>
-        {automationProblem && <span data-testid="automations-dot" aria-hidden className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-danger" />}
+        {automationsNeedYou && <span data-testid="automations-dot" aria-hidden className={`absolute -right-0.5 -top-0.5 size-2.5 rounded-full ${automationProblem ? 'bg-danger' : 'bg-warn'}`} />}
       </button>
       <button data-testid="open-hiring" title="Hire" className={btn} onClick={() => setScreen('hiring')}><UserPlus {...icon} /><span className={label}>Hire</span></button>
       <button data-testid="open-settings" title="Settings" className={btn} onClick={() => setScreen('settings')}><Settings {...icon} /><span className={label}>Settings</span></button>

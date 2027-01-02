@@ -5,6 +5,7 @@ import { useOffice } from '../../state/store';
 import { officeSync } from '../../state/sync';
 import { useNow } from '../../state/useNow';
 import { AutomationForm } from './AutomationForm';
+import { PullList } from './PullList';
 import { RunHistory } from './RunHistory';
 import { agentsText, dailyReportDraft, draftOf, emptyDraft, reviewPullsDraft, runLine, startsText, summarizeFilesDraft, whenText, type AutomationDraft } from './view';
 
@@ -33,11 +34,12 @@ function AutomationRow({ automation: a, now, onOpen }: { automation: Automation;
 
   if (editing) return <li><AutomationForm automation={a} start={draftOf(a)} onDone={() => setEditing(false)} /></li>;
   const step = a.steps[0];
+  const review = a.start.kind === 'pull_request';
   const project = projects.find((p) => p.id === step?.projectId);
   return (
     <li data-testid={`automation-row-${a.id}`} className="space-y-1 rounded-xl border border-line bg-night-2 p-3 backdrop-blur-md">
       <div className="flex items-center gap-2">
-        <button data-testid={`automation-open-${a.id}`} title="See its runs" onClick={onOpen}
+        <button data-testid={`automation-open-${a.id}`} title={review ? 'See its pull requests' : 'See its runs'} onClick={onOpen}
           className="min-w-0 flex-1 truncate rounded text-left font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent">{a.name}</button>
         <button data-testid={`automation-toggle-${a.id}`} role="switch" aria-checked={a.enabled} aria-label={`${a.name} is ${a.enabled ? 'on' : 'off'}`} disabled={busy}
           className={`relative h-5 w-9 shrink-0 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 ${a.enabled ? 'border-accent bg-accent-strong' : 'border-line bg-surface'}`}
@@ -57,7 +59,7 @@ function AutomationRow({ automation: a, now, onOpen }: { automation: Automation;
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <button data-testid={`automation-run-${a.id}`} disabled={busy} className={btn} onClick={() => void run(() => api.runAutomation(a.id), 'Could not start the automation')}>Run now</button>
         <button data-testid={`automation-edit-${a.id}`} disabled={busy} className={btn} onClick={() => setEditing(true)}>Edit</button>
-        <button className={btn} onClick={onOpen}>See runs</button>
+        <button className={btn} onClick={onOpen}>{review ? 'See pull requests' : 'See runs'}</button>
         {confirming ? (
           <>
             <span className="text-xs text-danger">Delete it for good?</span>
@@ -108,10 +110,10 @@ export function AutomationsScreen() {
         )}
         {open ? (
           <>
-            <button className="text-xs text-ink underline outline-none hover:text-muted focus-visible:ring-2 focus-visible:ring-accent" onClick={() => setOpenId(null)}>All automations</button>
+            <button className="text-xs text-ink underline outline-none hover:text-muted focus-visible:ring-2 focus-visible:ring-accent" onClick={() => guard(() => setOpenId(null))}>All automations</button>
             <h2 className="font-semibold">{open.name}</h2>
             {open.problem && <p className="text-xs text-danger">{open.problem}</p>}
-            <RunHistory key={open.id} automation={open} />
+            {open.start.kind === 'pull_request' ? <PullList key={open.id} automation={open} /> : <RunHistory key={open.id} automation={open} />}
           </>
         ) : (
           <>

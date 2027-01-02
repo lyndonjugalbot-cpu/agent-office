@@ -145,6 +145,9 @@ export function startsText(a: Automation, now: Date, locale?: string): string {
 
 export const hasProblem = (list: Automation[]): boolean => list.some((a) => a.problem !== null);
 
+/** Something in the automations waits for the owner: a problem, or a review they haven't opened. The tray icon uses the same rule. */
+export const needsYou = (list: Automation[]): boolean => hasProblem(list) || list.some((a) => a.newReviews > 0);
+
 const LATE_MS = 5 * 60_000;
 
 const times = (n: number): string => (n > 1 ? ` ${n} times` : '');
@@ -167,14 +170,14 @@ const JOB_RUN: Partial<Record<JobStatus, (at: number, total: number) => string>>
 };
 
 export function runLine(r: AutomationRun): { status: string; late: boolean; notes: string[]; result: string } {
-  const files = r.files.length > 0 ? [filesText(r.files.length)] : [];
-  if (r.skipReason) return { status: SKIPPED[r.skipReason](r.skipCount), late: false, notes: files, result: '' };
+  const about = [...(r.files.length > 0 ? [filesText(r.files.length)] : []), ...(r.pull ? [`#${r.pull.number} ${r.pull.title}`] : [])];
+  if (r.skipReason) return { status: SKIPPED[r.skipReason](r.skipCount), late: false, notes: about, result: '' };
   const ended = r.status !== null && REPLYABLE_STATUSES.includes(r.status);
   const jobText = r.jobStatus ? JOB_RUN[r.jobStatus]?.(Math.max(1, r.steps.filter((s) => s.taskId !== null).length), r.steps.length) : undefined;
   return {
     status: jobText ?? (r.status === null ? 'Starting' : statusLabel(r.status)),
     late: Date.parse(r.createdAt) - Date.parse(r.dueAt) > LATE_MS,
-    notes: [...files, ...(r.declined > 0 ? [`${r.declined} risky ${r.declined === 1 ? 'step' : 'steps'} declined`] : [])],
+    notes: [...about, ...(r.declined > 0 ? [`${r.declined} risky ${r.declined === 1 ? 'step' : 'steps'} declined`] : [])],
     result: r.result ?? (ended ? 'No message' : ''),
   };
 }

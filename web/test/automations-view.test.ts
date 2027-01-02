@@ -1,7 +1,7 @@
 import type { Automation, AutomationRun, Start } from '@agent-office/shared';
 import { describe, expect, it } from 'vitest';
 import {
-  agentsText, dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, nextRunText, planNote, reviewPullsDraft, runLine, startsText, summarizeFilesDraft,
+  agentsText, dailyReportDraft, draftBody, draftOf, editBody, emptyDraft, hasProblem, mergeRuns, needsYou, nextRunText, planNote, reviewPullsDraft, runLine, startsText, summarizeFilesDraft,
   whenText, withKind, type AutomationDraft,
 } from '../src/panels/automations/view';
 
@@ -210,7 +210,21 @@ it('hasProblem is true when any automation needs attention', () => {
   expect(hasProblem([automation()])).toBe(false);
 });
 
+it('needsYou is true for a problem, and for a review the owner has not opened', () => {
+  expect(needsYou([])).toBe(false);
+  expect(needsYou([automation()])).toBe(false);
+  expect(needsYou([automation(), automation({ problem: 'The last run failed.' })])).toBe(true);
+  expect(needsYou([automation({ start: MINE, newReviews: 1 })])).toBe(true);
+});
+
 describe('runLine', () => {
+  it('names the pull request it was for, also when it was skipped', () => {
+    const review = { trigger: 'pull_request', pull: { number: 7, title: 'Add a cart' } } as const;
+    expect(runLine(run(review)).notes).toEqual(['#7 Add a cart']);
+    expect(runLine(run({ ...review, skipReason: 'pull_closed', skipCount: 1, status: 'stopped' })))
+      .toEqual({ status: 'Skipped: the pull request was merged or closed first', late: false, notes: ['#7 Add a cart'], result: '' });
+  });
+
   it("a multi-step run shows its job's status, not its newest step's", () => {
     const step = (taskId: number | null) => ({ agentId: 2, instructions: 'x', checkAfter: false, taskId, status: null, result: null, costUsd: 0 });
     const two = [step(7), step(null)];

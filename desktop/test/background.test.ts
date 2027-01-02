@@ -48,11 +48,13 @@ describe('needsAttention', () => {
   it('is true for a waiting approval or an automation with a problem', () => {
     expect(needsAttention({ pendingApprovals: 0, automations: [], jobs: [] })).toBe(false);
     // A scheduled pipeline's job shows through its automation's problem, which clears when a later run does well.
-    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }], jobs: [{ status: 'stopped', automationRunId: 3 }] })).toBe(false);
-    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }], jobs: [] })).toBe(false);
+    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null, newReviews: 0 }], jobs: [{ status: 'stopped', automationRunId: 3 }] })).toBe(false);
+    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null, newReviews: 0 }], jobs: [] })).toBe(false);
     expect(needsAttention({ pendingApprovals: 1, automations: [], jobs: [] })).toBe(true);
-    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null }, { problem: 'The last run failed.' }], jobs: [] })).toBe(true);
+    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null, newReviews: 0 }, { problem: 'The last run failed.', newReviews: 0 }], jobs: [] })).toBe(true);
   });
+  it('is true for a review the owner has not opened', () =>
+    expect(needsAttention({ pendingApprovals: 0, automations: [{ problem: null, newReviews: 1 }], jobs: [] })).toBe(true));
   it.each<JobStatus>(['question', 'proposed', 'plan_failed', 'held', 'stopped'])('is true while a job waits for the owner (%s)', (status) =>
     expect(needsAttention({ pendingApprovals: 0, automations: [], jobs: [{ status }] })).toBe(true));
   it.each<JobStatus>(['planning', 'queued', 'running', 'done', 'ended'])('is false while a job is %s', (status) =>

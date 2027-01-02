@@ -35,9 +35,9 @@ const OWNER_JOB: ReadonlySet<JobStatus> = new Set(['question', 'proposed', 'plan
  * problem instead, which clears when a later run does well.
  */
 export function needsAttention(o: {
-  pendingApprovals: number; automations: Pick<Automation, 'problem'>[]; jobs: (Pick<Job, 'status'> & { automationRunId?: number | null })[];
+  pendingApprovals: number; automations: Pick<Automation, 'problem' | 'newReviews'>[]; jobs: (Pick<Job, 'status'> & { automationRunId?: number | null })[];
 }): boolean {
-  return o.pendingApprovals > 0 || o.automations.some((a) => a.problem !== null)
+  return o.pendingApprovals > 0 || o.automations.some((a) => a.problem !== null || a.newReviews > 0)
     || o.jobs.some((j) => j.automationRunId == null && OWNER_JOB.has(j.status));
 }
 
