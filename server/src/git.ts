@@ -2,6 +2,12 @@ import { execFile } from 'node:child_process';
 
 export type GitRunner = (args: string[], cwd?: string) => Promise<void>;
 
+/**
+ * For git in a folder that agents can write to: every command its settings can set up is off, and a folder that is
+ * itself laid out as a repository isn't taken for one.
+ */
+export const NO_REPO_COMMANDS: readonly string[] = ['-c', 'core.fsmonitor=', '-c', 'core.untrackedCache=false', '-c', 'core.hooksPath=/dev/null', '-c', 'safe.bareRepository=explicit'];
+
 /** Clone URL schemes git may fetch from (R29). Everything else (ssh, scp-style, ext::, options) is refused. */
 const CLONE_URL = /^(https|file):\/\//;
 

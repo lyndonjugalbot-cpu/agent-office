@@ -13,11 +13,15 @@ import { createSettings, type SettingsService } from './config/settings.js';
 import { CodexEngine, realCodexClient } from './providers/codex-engine.js';
 import { codexMcpList, codexToolsOff } from './providers/codex-offline.js';
 import { ProviderAuthRunner, fakeProviderAuthRunner, type ProviderAuth } from './providers/auth.js';
-import { ProviderStatuses, fakeProviderProbes, realProviderProbes, resolveCodexBinary, type ProviderProbes } from './providers/status.js';
+import { ProviderStatuses, fakeProviderProbes, onPath, realProviderProbes, resolveCodexBinary, type ProviderProbes } from './providers/status.js';
 import { EventBus } from './events/bus.js';
 import { SPIKE_FINDINGS, type SpikeFindings } from './gate/findings.js';
 import { keepsCommands } from './gate/offline.js';
 import { execGit } from './git.js';
+import { GitHubAccount } from './github/account.js';
+import type { GitHub } from './github/client.js';
+import { FakeGitHub } from './github/fake.js';
+import { GhClient } from './github/gh.js';
 import { Jobs } from './jobs/jobs.js';
 import { Projects } from './projects/projects.js';
 import { Roster } from './roster/roster.js';
@@ -61,6 +65,8 @@ export interface AppDeps {
   providerAuth: ProviderAuth;
   /** Holds the queue after a sign-in failure; only the owner's Check again opens a latched one (R13, R22). */
   signInHold: SignInHold;
+  github: GitHub;
+  githubAccount: GitHubAccount;
 }
 
 const isFake = (o: { engine?: AgentEngine }): boolean => o.engine !== undefined || process.env.AGENT_OFFICE_ENGINE === 'fake';
@@ -88,12 +94,20 @@ function pickEngine(o: { engine?: AgentEngine }, paths: AppPaths, realHome: stri
   });
 }
 
+/** GitHub through gh: the one the app ships, else the computer's own. A JSON file stands in whenever the engine is fake. */
+function pickGitHub(o: { engine?: AgentEngine; github?: GitHub; ghBin?: string }, paths: AppPaths): GitHub {
+  if (o.github) return o.github;
+  if (isFake(o)) return new FakeGitHub(join(paths.root, 'fake-github.json'));
+  let found: string | null = null;
+  return new GhClient({ bin: () => o.ghBin ?? (found ??= onPath('gh')), cwd: paths.root });
+}
+
 /**
  * The composition root: builds every server service and wires them together.
  * `home` is the app-data base (its `.agent-office` folder; AGENT_OFFICE_HOME, else the home folder).
  * `realHome` is the owner's real home, used by the gate, Projects and the folder browser (R31).
  */
-export function createApp(o: { home?: string; realHome?: string; bundledRosterDir?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth; schedulesRun?: boolean; findings?: SpikeFindings } = {}): AppDeps {
+export function createApp(o: { home?: string; realHome?: string; bundledRosterDir?: string; engine?: AgentEngine; authProbe?: AuthProbe; providerProbes?: ProviderProbes; providerAuth?: ProviderAuth; schedulesRun?: boolean; findings?: SpikeFindings; github?: GitHub; ghBin?: string } = {}): AppDeps {
   const findings = o.findings ?? SPIKE_FINDINGS;
   const paths = appPaths(o.home);
   const realHome = o.realHome ?? homedir();
@@ -152,11 +166,14 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     },
   });
   const signInHold = new SignInHold({ claude, announce: () => settingsRef?.announce(), kick: () => sched().kick() });
+  const github = pickGitHub(o, paths);
+  const githubAccount = new GitHubAccount({ github, onChange: () => settingsRef?.announce() });
   const settings = createSettings({
     store,
     events,
     claude: () => ({ ...claude.status(), held: signInHold.held() }),
     providers: () => providerStatuses.statuses({ ...claude.status(), held: signInHold.held() }),
+    github: () => githubAccount.status(),
     onLimitsChanged: () => sched().kick(),
   });
   settingsRef = settings;
@@ -215,7 +232,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
   });
   jobs = new Jobs({ store, scheduler, team, projects, events, roster });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, jobs, schedulesRun: o.schedulesRun ?? false, offlineCommands: keepsCommands(findings), settings, plan, claude, providerStatuses, providerAuth, signInHold };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, jobs, schedulesRun: o.schedulesRun ?? false, offlineCommands: keepsCommands(findings), settings, plan, claude, providerStatuses, providerAuth, signInHold, github, githubAccount };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */

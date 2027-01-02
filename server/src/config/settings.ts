@@ -1,6 +1,6 @@
 import {
   CONCURRENCY_MAX, CONCURRENCY_MIN, DEFAULT_CONCURRENCY, DEFAULT_PROVIDER_ORDER, isProviderOrder,
-  type ClaudeView, type Provider, type ProviderStatus, type SettingsPutBody, type SettingsView,
+  type ClaudeView, type GitHubStatus, type Provider, type ProviderStatus, type SettingsPutBody, type SettingsView,
 } from '@agent-office/shared';
 import type { EventBus } from '../events/bus.js';
 import type { Store } from '../store/types.js';
@@ -23,6 +23,7 @@ export function createSettings(d: {
   claude: () => ClaudeView;
   /** Every provider's card, in PROVIDERS order. */
   providers: () => ProviderStatus[];
+  github: () => GitHubStatus;
   /** Concurrency changed. */
   onLimitsChanged: () => void;
 }): SettingsService {
@@ -51,6 +52,7 @@ export function createSettings(d: {
       claude: d.claude(),
       providers: d.providers(),
       providerOrder: s.providerOrder(),
+      github: d.github(),
     }),
     update(b) {
       if (b.concurrency !== undefined) store.settings.set('concurrency', String(b.concurrency));

@@ -231,7 +231,7 @@ describe('REST', () => {
   });
 
   it('settings view has the limits and the sign-in status; an apiKey field is a 400', async () => {
-    expect((await get('/api/settings')).json()).toEqual({ concurrency: 3, claude: { ...auth, checkedAt: expect.any(String), held: null }, providers: expect.any(Array), providerOrder: ['claude', 'chatgpt', 'gemini'] });
+    expect((await get('/api/settings')).json()).toEqual({ concurrency: 3, claude: { ...auth, checkedAt: expect.any(String), held: null }, providers: expect.any(Array), providerOrder: ['claude', 'chatgpt', 'gemini'], github: { state: 'unknown', login: null, code: null, url: null, error: null } });
     expect((await put('/api/settings', { apiKey: 'sk-ant-api03-' + 'x'.repeat(20) })).statusCode).toBe(400);
   });
 

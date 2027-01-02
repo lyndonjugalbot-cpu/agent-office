@@ -151,11 +151,24 @@ export const ProviderStatus = z.object({
 });
 export type ProviderStatus = z.infer<typeof ProviderStatus>;
 
+/** The app's GitHub sign-in. */
+export const GitHubStatus = z.object({
+  state: z.enum(GITHUB_STATES),
+  login: z.string().nullable(),
+  /** While signing in: the one-time code, and the page to type it on. */
+  code: z.string().nullable(),
+  url: z.string().nullable(),
+  /** Why the last sign-in didn't work. */
+  error: z.string().nullable(),
+});
+export type GitHubStatus = z.infer<typeof GitHubStatus>;
+
 export const SettingsView = z.object({
   concurrency: z.number(),
   claude: ClaudeView,
   providers: z.array(ProviderStatus),
   providerOrder: z.array(ProviderSchema),
+  github: GitHubStatus,
 });
 export type SettingsView = z.infer<typeof SettingsView>;
 
@@ -277,18 +290,6 @@ export type PullView = z.infer<typeof PullView>;
 /** `text`: the review as Post would send it; null until there is one. */
 export const PullReview = PullView.extend({ text: z.string().nullable() });
 export type PullReview = z.infer<typeof PullReview>;
-
-/** The app's GitHub sign-in. */
-export const GitHubStatus = z.object({
-  state: z.enum(GITHUB_STATES),
-  login: z.string().nullable(),
-  /** While signing in: the one-time code, and the page to type it on. */
-  code: z.string().nullable(),
-  url: z.string().nullable(),
-  /** Why the last sign-in didn't work. */
-  error: z.string().nullable(),
-});
-export type GitHubStatus = z.infer<typeof GitHubStatus>;
 
 export const Job = z.object({
   id: z.number(),

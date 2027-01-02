@@ -27,6 +27,8 @@ export interface StartServerOptions {
    * development server shares the owner's data folder. An object sets shorter times, for tests.
    */
   automationClock?: boolean | { tickMs: number; pauseMs: number };
+  /** The gh the app ships. Without it, the one on PATH. */
+  ghBin?: string;
   /** Test-only engine override (fake mode). */
   engine?: AgentEngine;
   /** Test-only: other recorded facts about the agent engine than the built-in ones. */
@@ -66,6 +68,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
       ...(o.bundledRosterDir !== undefined ? { bundledRosterDir: o.bundledRosterDir } : {}),
       ...(o.engine !== undefined ? { engine: o.engine } : {}),
       ...(o.findings !== undefined ? { findings: o.findings } : {}),
+      ...(o.ghBin !== undefined ? { ghBin: o.ghBin } : {}),
       schedulesRun: Boolean(o.automationClock),
     });
     deps.scheduler.recoverOnStartup();
@@ -102,6 +105,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
       deps.automations.dispose(); // a folder still being listed then touches nothing
       deps.claude.stop();
       deps.providerStatuses.stop();
+      deps.githubAccount.stop();
       await shutdown(deps, () => app.close(), { release: lock.release });
     };
 

@@ -16,7 +16,7 @@ const ev = (taskId: number, seq: number): { type: 'task.event'; event: TaskEvent
 });
 const snapshot: StateSnapshot = {
   team: [], departments: [], divisions: [], projects: [], tasks: [task(1, 'working')], approvals: [], automations: [], jobs: [], schedulesRun: true, offlineCommands: true,
-  settings: { concurrency: 3, claude: { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: null, held: null }, providers: [], providerOrder: ['claude', 'chatgpt', 'gemini'] }, todaySpendUsd: 0,
+  settings: { concurrency: 3, claude: { state: 'signed_in', email: null, plan: null, expiresAt: null, checkedAt: null, held: null }, providers: [], providerOrder: ['claude', 'chatgpt', 'gemini'], github: { state: 'unknown', login: null, code: null, url: null, error: null } }, todaySpendUsd: 0,
   roster: { available: true, error: null, updatedAt: null },
   planUsage: { windows: {}, limitedUntil: null, updatedAt: null },
 };
@@ -78,7 +78,7 @@ describe('reduce', () => {
   it('replaces the project, roster and settings slices', () => {
     expect(reduce(s, { type: 'project.updated', projects: [{ id: 1 } as never] }).snapshot!.projects).toHaveLength(1);
     expect(reduce(s, { type: 'roster.updated', roster: { available: false, error: 'x', updatedAt: null } }).snapshot!.roster.error).toBe('x');
-    expect(reduce(s, { type: 'settings.updated', settings: { concurrency: 1, claude: { state: 'signed_out', email: null, plan: null, expiresAt: null, checkedAt: null, held: null }, providers: [], providerOrder: ['claude', 'chatgpt', 'gemini'] } }).snapshot!.settings.claude.state).toBe('signed_out');
+    expect(reduce(s, { type: 'settings.updated', settings: { concurrency: 1, claude: { state: 'signed_out', email: null, plan: null, expiresAt: null, checkedAt: null, held: null }, providers: [], providerOrder: ['claude', 'chatgpt', 'gemini'], github: { state: 'unknown', login: null, code: null, url: null, error: null } } }).snapshot!.settings.claude.state).toBe('signed_out');
   });
   it('ignores snapshot events before the first snapshot arrives', () => {
     expect(reduce(initialState, { type: 'task.updated', task: task(1, 'done') }).snapshot).toBeNull();

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { PROVIDER_LABELS, type Provider, type TaskEvent } from '@agent-office/shared';
+import { NO_REPO_COMMANDS } from '../git.js';
 import { buildFirstPrompt } from '../runner/persona.js';
 
 /** The longest handoff prompt the next provider gets (spec §6). */
@@ -87,10 +88,9 @@ function filtersOff(keys: string[]): NodeJS.ProcessEnv {
  * of their own and are left out, and so is a folder that is itself laid out as a repository.
  */
 export function gitChanges(folder: string): Promise<string | null> {
-  const safe = ['-c', 'core.fsmonitor=', '-c', 'core.untrackedCache=false', '-c', 'core.hooksPath=/dev/null', '-c', 'safe.bareRepository=explicit'];
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
   const git = (args: string[], settings: NodeJS.ProcessEnv = {}) => new Promise<{ code: unknown; out: string }>((resolve) => {
-    execFile('git', [...safe, ...args], { cwd: folder, env: { ...env, ...settings }, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+    execFile('git', [...NO_REPO_COMMANDS, ...args], { cwd: folder, env: { ...env, ...settings }, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
       (err, stdout) => resolve({ code: err ? err.code ?? 'stopped' : 0, out: stdout }));
   });
   return (async () => {

@@ -11,7 +11,7 @@ function make() {
   const seen: string[] = [];
   events.subscribe((e) => seen.push(e.type));
   const onLimitsChanged = vi.fn();
-  const s = createSettings({ store, events, claude, providers: () => [], onLimitsChanged });
+  const s = createSettings({ store, events, claude, providers: () => [], github: () => ({ state: 'unknown', login: null, code: null, url: null, error: null }), onLimitsChanged });
   return { store, s, seen, onLimitsChanged };
 }
 
