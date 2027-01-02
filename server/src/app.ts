@@ -22,8 +22,11 @@ import { GitHubAccount } from './github/account.js';
 import type { GitHub } from './github/client.js';
 import { FakeGitHub } from './github/fake.js';
 import { GhClient } from './github/gh.js';
+import { repoOf } from './github/repo.js';
 import { Jobs } from './jobs/jobs.js';
 import { Projects } from './projects/projects.js';
+import { Copies } from './reviews/copy.js';
+import { Reviews } from './reviews/reviews.js';
 import { Roster } from './roster/roster.js';
 import { ClaudeAgentEngine } from './runner/claude-engine.js';
 import type { AgentEngine } from './runner/engine.js';
@@ -52,6 +55,9 @@ export interface AppDeps {
   scheduler: TaskScheduler;
   automations: Automations;
   jobs: Jobs;
+  reviews: Reviews;
+  /** The folders that hold a pull request while an agent reviews it. */
+  copies: Copies;
   /** Whether a clock starts automations on time. */
   schedulesRun: boolean;
   /** Whether a run without internet keeps its commands on this computer. */
@@ -135,6 +141,7 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
   };
   let automations: Automations | undefined;
   let jobs: Jobs | undefined;
+  let reviews: Reviews | undefined;
   const approvals = new Approvals({
     store,
     events,
@@ -167,7 +174,13 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
   });
   const signInHold = new SignInHold({ claude, announce: () => settingsRef?.announce(), kick: () => sched().kick() });
   const github = pickGitHub(o, paths);
-  const githubAccount = new GitHubAccount({ github, onChange: () => settingsRef?.announce() });
+  const githubAccount = new GitHubAccount({
+    github,
+    onChange: () => {
+      settingsRef?.announce();
+      automations?.announce(); // a sign-in solves what a review automation waits for
+    },
+  });
   const settings = createSettings({
     store,
     events,
@@ -222,6 +235,10 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
     signedIn: (p) => (p === 'claude' ? signInHold.open() : providerStatuses.signedIn(p)),
     onSignInFailed: (message) => signInHold.failed(message),
     beforeRequeue: (row) => jobs?.beforeRequeue(row),
+    workplace: (task, signal) => {
+      if (!reviews) throw new Error('The reviews are not ready yet');
+      return reviews.workplace(task, signal);
+    },
   });
   automations = new Automations({
     store, scheduler, projects, events,
@@ -229,10 +246,16 @@ export function createApp(o: { home?: string; realHome?: string; bundledRosterDi
       if (!jobs) throw new Error('The jobs are not ready yet');
       return jobs;
     },
+    reviews: () => {
+      if (!reviews) throw new Error('The reviews are not ready yet');
+      return reviews;
+    },
   });
+  const copies = new Copies({ root: paths.reviewsDir, github });
+  reviews = new Reviews({ store, github, account: githubAccount, repoOf, projects, automations, copies });
   jobs = new Jobs({ store, scheduler, team, projects, events, roster });
 
-  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, jobs, schedulesRun: o.schedulesRun ?? false, offlineCommands: keepsCommands(findings), settings, plan, claude, providerStatuses, providerAuth, signInHold, github, githubAccount };
+  return { paths, home: realHome, store, events, roster, team, projects, approvals, runner, scheduler, automations, jobs, reviews, copies, schedulesRun: o.schedulesRun ?? false, offlineCommands: keepsCommands(findings), settings, plan, claude, providerStatuses, providerAuth, signInHold, github, githubAccount };
 }
 
 /** Clones (`ensure`) or pulls (`update`) the roster, then tells clients: the roster and the team's persona flags. */

@@ -88,7 +88,7 @@ The pull request is marked as reviewed by the run in the same database step that
 **Just before a review's first step** the app asks GitHub once more. A review that waited hours for its turn or for the plan is skipped if the pull request has been merged or closed by then, unless the owner started it.
 
 **By hand**
-- **Run now** reviews the newest open pull request of the chosen authors that has no review yet. Pressing it again goes on with the next. With none it answers 409: "Every open pull request already has a review."
+- **Run now** reviews the newest open pull request of the chosen authors that has no review yet. Pressing it again goes on with the next. With none it answers 409: "Every open pull request already has a review." It says so too when those that are left are drafts, or when none is open.
 - **Review**, **Review anyway** and **Review again** start one for that pull request, whatever its state.
 - All of them work whether the automation is on or off, and are refused while a run is going.
 

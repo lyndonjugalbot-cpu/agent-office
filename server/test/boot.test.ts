@@ -1,5 +1,6 @@
 import type { StateSnapshot } from '@agent-office/shared';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -110,6 +111,30 @@ describe('startOfficeServer', () => {
       await vi.waitFor(() => expect(automations.runs(id)).toMatchObject([{ trigger: 'files', files: ['invoice 12.pdf'] }]), { timeout: 3_000 });
       for (let i = 0; i < 200; i++) writeFileSync(join(folderPath, 'Inbox', `more ${i}.pdf`), 'x'); // so a check is likely under way
       await wait(15);
+      await srv.close();
+      await wait(50);
+      expect(errors.mock.calls).toEqual([]);
+      vi.restoreAllMocks();
+    });
+
+    it('reviews a new pull request, and close() ends the looking', async () => {
+      const errors = vi.spyOn(console, 'error');
+      const home = mkdtempSync(join(tmpdir(), 'ao-boot-'));
+      const folderPath = mkdtempSync(join(tmpdir(), 'ao-boot-project-'));
+      execFileSync('git', ['init', '-q'], { cwd: folderPath });
+      execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:acme/shop.git'], { cwd: folderPath });
+      mkdirSync(join(home, '.agent-office-reviews', '9', 'code'), { recursive: true }); // what a crash left
+      const calls: { cwd: string }[] = [];
+      const { srv } = await withOverdue({ home, automationClock: { tickMs: 10, pauseMs: 20, pullsMs: 20 }, engine: { async *run(p) { calls.push(p); } } });
+      expect(existsSync(join(home, '.agent-office-reviews', '9'))).toBe(false);
+      const { store, automations } = srv.deps;
+      const projectId = store.projects.insert({ name: 'Q', folderPath, brief: '', createdAt: T }).id;
+      const agentId = store.agents.list().find((a) => a.nickname === 'Ada')!.id;
+      const { id } = automations.create({ name: 'Reviews', enabled: true, start: { kind: 'pull_request', authors: 'mine' }, steps: [{ agentId, projectId, instructions: 'x' }] });
+      const pull = { number: 7, title: 'Add a cart', createdAt: new Date(Date.now() + 1_000).toISOString(), code: { 'a.ts': 'x' } };
+      writeFileSync(join(home, '.agent-office', 'fake-github.json'), JSON.stringify({ login: 'ada', repos: { 'acme/shop': { pulls: [pull] } } }));
+      await vi.waitFor(() => expect(automations.runs(id)).toMatchObject([{ trigger: 'pull_request', pull: { number: 7, title: 'Add a cart' } }]), { timeout: 3_000 });
+      await vi.waitFor(() => expect(calls.some((c) => c.cwd.startsWith(join(home, '.agent-office-reviews')))).toBe(true), { timeout: 3_000 });
       await srv.close();
       await wait(50);
       expect(errors.mock.calls).toEqual([]);

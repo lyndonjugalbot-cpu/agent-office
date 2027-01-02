@@ -1,11 +1,14 @@
 import type { ServerEvent, TaskStatus } from '@agent-office/shared';
 import type { EventBus } from '../events/bus.js';
+import type { Reviews } from '../reviews/reviews.js';
 import type { AutomationRunRow, Store } from '../store/types.js';
 import type { TaskScheduler } from '../tasks/scheduler.js';
 import type { Automations } from './automations.js';
 
 /** How often it looks for work. Many short checks rather than one long timer, so it recovers by itself after sleep. */
 export const CLOCK_MS = 30_000;
+/** How often it looks for pull requests: every minute, with some slack, because a check is never exactly on time. */
+export const PULLS_MS = 55_000;
 /** A longer gap between two checks means the computer slept. */
 export const SLEEP_GAP_MS = 90_000;
 /** After a start or a wake nothing starts for this long, so the network can come back. */
@@ -26,11 +29,13 @@ function rereadTimeZone(): void {
   else process.env.TZ = TZ;
 }
 
-/** Starts automations when they are due or files arrive for them, and resumes runs that a restart or sleep broke (automations spec §5.2, §6.2). */
+/** Starts automations when they are due or something arrives for them, and resumes runs that a restart or sleep broke (automations spec §5.2, §6.2). */
 export class AutomationClock {
   private readonly now: () => number;
   private readonly tickMs: number;
   private readonly pauseMs: number;
+  private readonly pullsMs: number;
+  private pullsAt = -Infinity;
   private interval: NodeJS.Timeout | null = null;
   private unsubscribe: (() => void) | null = null;
   private lastTick = 0;
@@ -50,12 +55,16 @@ export class AutomationClock {
       now?: () => Date;
       tickMs?: number;
       pauseMs?: number;
+      /** Looks for pull requests (GitHub trigger spec §6). */
+      reviews?: Pick<Reviews, 'check'>;
+      pullsMs?: number;
     },
   ) {
     const now = d.now ?? (() => new Date());
     this.now = () => now().getTime();
     this.tickMs = d.tickMs ?? CLOCK_MS;
     this.pauseMs = d.pauseMs ?? WAKE_PAUSE_MS;
+    this.pullsMs = d.pullsMs ?? PULLS_MS;
   }
 
   start(): void {
@@ -96,6 +105,12 @@ export class AutomationClock {
       // Last, and not waited for: a folder can be slow to list (file triggers spec §6).
       for (const a of this.d.store.automations.list()) {
         if (a.enabled && a.filesPath !== null) void this.d.automations.checkFiles(a.id);
+      }
+      if (this.d.reviews && Math.abs(this.now() - this.pullsAt) >= this.pullsMs) {
+        this.pullsAt = this.now();
+        for (const a of this.d.store.automations.list()) {
+          if (a.enabled && a.pullsSince !== null) void this.d.reviews.check(a.id);
+        }
       }
     } catch (e) {
       console.error('AutomationClock: a check failed:', e);

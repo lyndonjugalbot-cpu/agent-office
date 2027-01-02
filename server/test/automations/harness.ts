@@ -7,11 +7,15 @@ import { Automations, type ReviewInfo } from '../../src/automations/automations.
 import { PlanUsageStore } from '../../src/claude/plan-usage.js';
 import { appPaths } from '../../src/config/paths.js';
 import { EventBus } from '../../src/events/bus.js';
+import { GitHubAccount } from '../../src/github/account.js';
+import { FakeGitHub, type FakePull } from '../../src/github/fake.js';
 import { Jobs } from '../../src/jobs/jobs.js';
 import { SPIKE_FINDINGS } from '../../src/gate/findings.js';
 import { Projects } from '../../src/projects/projects.js';
 import type { AgentEngine, EngineRunParams } from '../../src/runner/engine.js';
 import { FakeEngine, type FakeStep } from '../../src/runner/fake-engine.js';
+import { Copies } from '../../src/reviews/copy.js';
+import { Reviews } from '../../src/reviews/reviews.js';
 import { Runner } from '../../src/runner/runner.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store, TaskRow } from '../../src/store/types.js';
@@ -49,9 +53,14 @@ export class Harness {
   team!: Team;
   automations!: Automations;
   jobs!: Jobs;
-  /** What the reviews say about an automation, and where a review works. A test may replace both. */
-  reviewInfo: ReviewInfo = { problem: () => null, newReviews: () => 0 };
-  place: (task: TaskRow, signal: AbortSignal) => Promise<Workplace> = async () => ({ folder: this.folder, release: async () => {} });
+  /** GitHub as a test's file says it is, and the repo of any project's folder. */
+  readonly github = new FakeGitHub(join(this.base, 'github.json'));
+  repo: string | null = 'acme/shop';
+  account!: GitHubAccount;
+  reviews!: Reviews;
+  /** What a test puts in place of the reviews' own answers, and of where a review works. */
+  reviewInfo: ReviewInfo | null = null;
+  place: ((task: TaskRow, signal: AbortSignal) => Promise<Workplace>) | null = null;
   /** The next runs' scripts, in order. Until some are given, every run holds until it is stopped. */
   private engine: AgentEngine = new FakeEngine([{ match: '', steps: HOLD }]);
 
@@ -71,6 +80,7 @@ export class Harness {
   wire(): void {
     this.automations?.dispose();
     this.jobs?.stop();
+    this.reviews?.dispose();
     const { store } = this;
     const home = join(this.base, 'home');
     const now = () => this.now;
@@ -90,10 +100,15 @@ export class Harness {
     this.sched = new TaskScheduler({
       store, runner, approvals: this.approvals, events: bus, team: this.team, projects, plan, now, signedIn: () => this.signedIn,
       settings: () => ({ concurrency: this.concurrency, providerOrder: [] }),
-      beforeRequeue: (row) => this.jobs.beforeRequeue(row), workplace: (t, signal) => this.place(t, signal),
+      beforeRequeue: (row) => this.jobs.beforeRequeue(row), workplace: (t, signal) => (this.place ? this.place(t, signal) : this.reviews.workplace(t, signal)),
     });
     this.automations = new Automations({
-      store, scheduler: this.sched, projects, events: bus, now, pipelines: () => this.jobs, reviews: () => this.reviewInfo,
+      store, scheduler: this.sched, projects, events: bus, now, pipelines: () => this.jobs, reviews: () => this.reviewInfo ?? this.reviews,
+    });
+    this.account = new GitHubAccount({ github: this.github, now });
+    this.reviews = new Reviews({
+      store, github: this.github, account: this.account, repoOf: async () => this.repo, projects, automations: this.automations,
+      copies: new Copies({ root: join(this.base, 'reviews'), github: this.github }), now,
     });
     this.jobs = new Jobs({ store, scheduler: this.sched, team: this.team, projects, events: bus, roster, now });
   }
@@ -122,6 +137,11 @@ export class Harness {
     writeFileSync(join(this.folder, 'Inbox', name), text);
   }
 
+  /** What GitHub holds from now on: `ada` is signed in, and acme/shop has these. */
+  hub(pulls: FakePull[], o: object = {}): void {
+    writeFileSync(join(this.base, 'github.json'), JSON.stringify({ login: 'ada', repos: { 'acme/shop': { pulls } }, ...o }));
+  }
+
   /** The newest run's task. */
   task(automationId: number): TaskRow {
     return this.store.automationRuns.latestTask(automationId)!;
@@ -140,6 +160,8 @@ export class Harness {
   }
 
   async close(): Promise<void> {
+    this.reviews.dispose();
+    this.account.stop();
     this.automations.dispose();
     this.jobs.stop();
     for (const t of this.store.tasks.list({ statuses: ['queued', 'working', 'waiting_for_you', 'waiting_for_plan'] })) this.sched.stop(t.id);

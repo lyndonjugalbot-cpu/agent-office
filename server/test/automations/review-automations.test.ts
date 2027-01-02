@@ -5,7 +5,11 @@ import type { AutomationPullRow } from '../../src/store/types.js';
 import { DAILY, DONE, EVERYONE, FAIL, FILES, Harness, HOLD, MINE } from './harness.js';
 
 let h: Harness;
-beforeEach(() => void (h = new Harness()));
+beforeEach(() => {
+  h = new Harness();
+  h.place = async () => ({ folder: h.folder, release: async () => {} });
+  h.reviewInfo = { problem: () => null, newReviews: () => 0 };
+});
 afterEach(() => h.close());
 
 const create = (o: Parameters<Harness['body']>[0] = {}): Automation => h.automations.create(h.body({ name: 'Reviews', start: MINE, ...o }));

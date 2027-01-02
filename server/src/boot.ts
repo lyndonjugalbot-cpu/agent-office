@@ -26,7 +26,7 @@ export interface StartServerOptions {
    * Starts automations on time and resumes their interrupted runs. Off by default: it starts agents by itself, and a
    * development server shares the owner's data folder. An object sets shorter times, for tests.
    */
-  automationClock?: boolean | { tickMs: number; pauseMs: number };
+  automationClock?: boolean | { tickMs: number; pauseMs: number; pullsMs?: number };
   /** The gh the app ships. Without it, the one on PATH. */
   ghBin?: string;
   /** Test-only engine override (fake mode). */
@@ -71,6 +71,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
       ...(o.ghBin !== undefined ? { ghBin: o.ghBin } : {}),
       schedulesRun: Boolean(o.automationClock),
     });
+    deps.copies.wipe(); // what a crash left; only with the lock held, as another copy of the app may be using them
     deps.scheduler.recoverOnStartup();
     deps.jobs.recover(); // after interrupted tasks are marked (CEO spec §6.5)
     if (o.syncRosterOnStart !== false) {
@@ -89,7 +90,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
 
     const clock = o.automationClock
       ? new AutomationClock({
-          automations: deps.automations, store: deps.store, scheduler: deps.scheduler, events: deps.events,
+          automations: deps.automations, store: deps.store, scheduler: deps.scheduler, events: deps.events, reviews: deps.reviews,
           ...(o.automationClock === true ? {} : o.automationClock),
         })
       : null;
@@ -103,6 +104,7 @@ export async function startOfficeServer(o: StartServerOptions = {}): Promise<Run
       process.off('exit', onExit);
       clock?.stop(); // first: nothing new may start while the rest closes
       deps.automations.dispose(); // a folder still being listed then touches nothing
+      deps.reviews.dispose(); // nor does an answer from GitHub still on its way
       deps.claude.stop();
       deps.providerStatuses.stop();
       deps.githubAccount.stop();
