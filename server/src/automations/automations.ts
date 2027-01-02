@@ -104,7 +104,7 @@ export class Automations {
   constructor(
     private readonly d: {
       store: Store;
-      scheduler: Pick<TaskScheduler, 'create' | 'stop'>;
+      scheduler: Pick<TaskScheduler, 'create' | 'stop' | 'isPreparing'>;
       projects: Pick<Projects, 'get'>;
       events: EventBus;
       now?: () => Date;
@@ -594,14 +594,16 @@ export class Automations {
   }
 
   /**
-   * Off means nothing more starts by itself: a run the owner didn't start, still waiting for its turn or the plan, never starts.
+   * Off means nothing more starts by itself: a run the owner didn't start, still waiting for its turn or the plan, never
+   * starts, and neither does a review that is still getting its pull request.
    * A multi-step run ends while its first step hasn't started; one that started goes on (CEO spec §8).
    */
   private stopWaitingRun(id: number): void {
     const started = this.d.store.automationRuns.list(id, { limit: 20 }).find((r) => r.skipReason === null);
     if (started && started.trigger !== 'manual' && started.unattended && this.d.pipelines?.().endUnstarted(started.id)) return;
     const task = this.d.store.automationRuns.latestTask(id);
-    if (!task || task.startedAt !== null || !LIVE.includes(task.status)) return;
+    if (!task || !LIVE.includes(task.status)) return;
+    if (task.startedAt !== null && !this.d.scheduler.isPreparing(task.id)) return;
     const run = this.runOf(task.id);
     if (run && run.trigger !== 'manual' && run.unattended) this.d.scheduler.stop(task.id);
   }

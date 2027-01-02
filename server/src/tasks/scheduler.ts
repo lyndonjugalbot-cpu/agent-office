@@ -230,6 +230,11 @@ export class TaskScheduler {
     return this.view(taskId);
   }
 
+  /** A review whose folder is being prepared: it is working, but no agent has started. */
+  isPreparing(taskId: number): boolean {
+    return this.preparing.has(taskId);
+  }
+
   /** Stops a running task's agent, or the preparing of its folder. */
   private halt(taskId: number): void {
     this.preparing.get(taskId)?.abort();

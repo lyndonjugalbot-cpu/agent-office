@@ -1,6 +1,7 @@
 import { REVIEW_NEEDS_CLAUDE, type Automation } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AutomationClock } from '../../src/automations/clock.js';
+import { AbortError } from '../../src/errors.js';
 import type { AutomationPullRow } from '../../src/store/types.js';
 import { DAILY, DONE, EVERYONE, FAIL, FILES, Harness, HOLD, MINE } from './harness.js';
 
@@ -167,6 +168,23 @@ describe('a review as one of its runs', () => {
       review(a.id, add(a.id), trigger);
       h.automations.edit(a.id, { enabled: false });
       expect([trigger, h.task(a.id).status]).toEqual([trigger, status]);
+    }
+  });
+  it('turning off also stops one that is still getting its pull request, but not one the owner started', async () => {
+    for (const [trigger, aborted, status] of [['pull_request', true, 'stopped'], ['manual', false, 'working']] as const) {
+      let signal!: AbortSignal;
+      h.place = (_task, s) => new Promise((_resolve, reject) => {
+        signal = s;
+        s.addEventListener('abort', () => reject(new AbortError('Stopped')), { once: true });
+      });
+      const a = create();
+      review(a.id, add(a.id), trigger);
+      const { id } = h.task(a.id);
+      await h.until(() => h.sched.view(id).currentAction === 'Getting the pull request');
+      h.automations.edit(a.id, { enabled: false });
+      expect([trigger, signal.aborted]).toEqual([trigger, aborted]);
+      if (aborted) await h.ended(id);
+      expect([trigger, h.task(a.id).status, h.calls.length]).toEqual([trigger, status, 0]);
     }
   });
   it('starts once when the app stopped between recording and starting it', async () => {
