@@ -5,10 +5,12 @@ import { Approvals } from '../../src/approvals/approvals.js';
 import { AbortError } from '../../src/errors.js';
 import { EventBus } from '../../src/events/bus.js';
 import { SPIKE_FINDINGS, type SpikeFindings } from '../../src/gate/findings.js';
-import { createPermissionHandlers, PRE_TOOL_USE_TIMEOUT_MESSAGE, STOPPED_MESSAGE } from '../../src/gate/handlers.js';
+import { createPermissionHandlers, PRE_TOOL_USE_TIMEOUT_MESSAGE, READ_ONLY_MESSAGE, STOPPED_MESSAGE } from '../../src/gate/handlers.js';
 import { offlineFileRefusal, OFFLINE_MESSAGE, OFFLINE_SETTINGS_MESSAGE } from '../../src/gate/offline.js';
 import { openStore } from '../../src/store/store.js';
 import type { Store } from '../../src/store/types.js';
+import { appPaths, blockedRoots } from '../../src/config/paths.js';
+import { makeGateContext } from '../../src/gate/types.js';
 import { makeGateFixture } from './fixture.js';
 
 const T = '2026-12-01T00:00:00.000Z';
@@ -250,5 +252,51 @@ describe('an offline run (file triggers spec §8.1)', () => {
     expect(answer('\\\\nas\\work\\project\\..\\other\\a.pdf')).toBe(OFFLINE_MESSAGE);
     expect(answer('\\\\other\\work\\a.pdf')).toBe(OFFLINE_MESSAGE);
     expect(offlineFileRefusal({ toolName: 'Grep', input: { pattern: '\\\\\\\\host' } }, share, SPIKE_FINDINGS, 'win32')).toBeNull();
+  });
+});
+
+describe('a read-only run (GitHub trigger spec §9)', () => {
+  const OTHERS: [string, Record<string, unknown>][] = [
+    ['Write', { file_path: 'a.txt', content: 'x' }], ['Edit', { file_path: 'a.txt', old_string: 'a', new_string: 'b' }], ['NotebookEdit', { notebook_path: 'a.ipynb' }],
+    ['Bash', { command: 'ls' }], ['Bash', { command: 'echo hi > a.txt' }], ['WebFetch', { url: 'https://example.com' }], ['WebSearch', { query: 'x' }],
+    ['Task', { prompt: 'x' }], ['Agent', { prompt: 'x' }], ['TodoWrite', { todos: [] }], ['mcp__x__y', {}], ['SomethingNew', { file_path: 'a.txt' }], ['read', { file_path: 'a.txt' }],
+  ];
+  it.each([false, true])('has the three reading tools and no other, whatever it is called (offline: %s)', async (offline) => {
+    const ro = createPermissionHandlers({ ctx, approvals, taskId: 1, findings: SPIKE_FINDINGS, readOnly: true, offline });
+    for (const [tool, input] of OTHERS) {
+      expect([tool, (await ro.canUseTool(tool, input, { signal })).behavior]).toEqual([tool, 'deny']);
+      expect([tool, (await ro.preToolUse(tool, input, { signal }))?.behavior]).toEqual([tool, 'deny']);
+    }
+    for (const [tool, input] of [['Read', { file_path: 'a.txt' }], ['Glob', { pattern: '**/*.ts' }], ['Grep', { pattern: 'x' }]] as const) {
+      expect([tool, (await ro.canUseTool(tool, input, { signal })).behavior]).toEqual([tool, 'allow']);
+      expect([tool, await ro.preToolUse(tool, input, { signal })]).toEqual([tool, null]);
+    }
+    expect(approvals.pending()).toHaveLength(0);
+  });
+  it('says so', async () => {
+    const ro = createPermissionHandlers({ ctx, approvals, taskId: 1, findings: SPIKE_FINDINGS, readOnly: true });
+    expect(await ro.canUseTool('Write', { file_path: 'a.txt' }, { signal })).toEqual({ behavior: 'deny', message: READ_ONLY_MESSAGE });
+  });
+  it('reads its own copy, and nothing beside it', async () => {
+    const { home } = makeGateFixture();
+    const reviews = appPaths(home).reviewsDir;
+    for (const n of ['7', '70']) {
+      mkdirSync(join(reviews, n, 'code'), { recursive: true });
+      fs.writeFileSync(join(reviews, n, 'code', 'a.ts'), 'x');
+    }
+    const copy = makeGateContext({ projectFolder: join(reviews, '7'), home, blockedRoots: blockedRoots(appPaths(home), home), findings: SPIKE_FINDINGS });
+    const ro = createPermissionHandlers({ ctx: copy, approvals, taskId: 1, findings: SPIKE_FINDINGS, readOnly: true, offline: true });
+    const may = async (tool: string, input: Record<string, unknown>) =>
+      [(await ro.canUseTool(tool, input, { signal })).behavior, (await ro.preToolUse(tool, input, { signal }))?.behavior ?? 'allow'].join();
+    for (const p of ['pull-request.md', 'code/a.ts', join(reviews, '7', 'code', 'a.ts')]) expect([p, await may('Read', { file_path: p })]).toEqual([p, 'allow,allow']);
+    expect(await may('Grep', { pattern: 'x', path: 'code' })).toBe('allow,allow');
+    const beside = ['../70/code/a.ts', join(reviews, '70', 'code', 'a.ts'), join(home, '.agent-office', 'config.json'), join(home, 'proj', 'a.txt'), join(home, '.claude.json'), '~/outside/a.txt', '/etc/hosts'];
+    for (const p of beside) expect([p, await may('Read', { file_path: p })]).toEqual([p, 'deny,deny']);
+    for (const p of ['..', reviews, home]) {
+      expect([p, await may('Grep', { pattern: 'x', path: p })]).toEqual([p, 'deny,deny']);
+      expect([p, await may('Glob', { pattern: '**/*', path: p })]).toEqual([p, 'deny,deny']);
+    }
+    expect(await may('Glob', { pattern: '../**/*' })).toBe('deny,deny');
+    expect(approvals.pending()).toHaveLength(0);
   });
 });

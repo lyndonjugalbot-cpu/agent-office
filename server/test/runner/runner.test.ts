@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { NOT_SIGNED_IN_MESSAGE, RATE_LIMIT_MESSAGE, SIGN_IN_EXPIRED_MESSAGE, SUBSCRIPTION_ONLY_MESSAGE } from '../../src/runner/explain-error.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CEO_DIVISION, RUN_STEP_LIMIT, type ServerEvent } from '@agent-office/shared';
+import { CEO_DIVISION, REVIEW_NEEDS_CLAUDE, RUN_STEP_LIMIT, type ServerEvent } from '@agent-office/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Approvals } from '../../src/approvals/approvals.js';
 import { appPaths } from '../../src/config/paths.js';
@@ -148,6 +148,36 @@ describe('Runner', () => {
     build([[{ result: { costUsd: 0 } }]]);
     await runner.run({ ...req, agent: ceo, task: fellBack });
     expect(engine.calls[0]!.readOnly).toBe(true);
+  });
+
+  it('runs a review read-only, offline and in the folder it is given, on every turn (GitHub trigger spec §9)', async () => {
+    const automation = store.automations.insert({
+      name: 'A', enabled: true, startJson: '{"kind":"pull_request","authors":"mine"}', nextRunAt: null, offReason: null, createdAt: T, updatedAt: T, deletedAt: null,
+    });
+    const run = store.automationRuns.insert({
+      automationId: automation.id, trigger: 'pull_request', dueAt: T, createdAt: T, skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false, internet: false,
+      pullJson: JSON.stringify({ repo: 'acme/shop', number: 93, title: 'T', sha: null }),
+    });
+    const copy = join(home, '.agent-office-reviews', '7');
+    mkdirSync(copy, { recursive: true });
+    const review = (over: Partial<TaskRow>) => ({ ...req, task: store.tasks.update(task.id, { automationRunId: run.id, ...over }), project: { ...project, folderPath: copy } });
+    for (const sessionId of [null, 'fake-session-1']) { // the first turn, then a reply or Continue
+      build([[{ tool: 'Write', input: { file_path: 'a.txt', content: 'x' } }, { say: 'The review' }, { result: { costUsd: 0 } }]]);
+      expect((await runner.run(review({ sessionId, sessionProvider: 'claude' }))).status).toBe('done');
+      const call = engine.calls[0]!;
+      expect(call).toMatchObject({ readOnly: true, offline: true, cwd: copy });
+      expect(call.resumeSessionId).toBe(sessionId ?? undefined);
+      expect(call.systemPromptAppend).toContain('- Your final message is the review itself, nothing else.');
+      expect(call.systemPromptAppend).not.toContain('short summary');
+      expect(await call.permissions.canUseTool('Write', { file_path: 'a.txt' }, { signal: new AbortController().signal })).toMatchObject({ behavior: 'deny' });
+    }
+    // ChatGPT's read-only mode still runs commands, so no review starts there: not on its agent, and not as a fallback.
+    const chatgpt = store.agents.update(agent.id, { provider: 'chatgpt' });
+    for (const [a, runProvider] of [[chatgpt, null], [agent, 'chatgpt']] as const) {
+      build([[{ result: { costUsd: 0 } }]]);
+      expect(await runner.run({ ...review({ sessionId: null, runProvider }), agent: a })).toEqual({ status: 'failed', costUsd: 0, error: REVIEW_NEEDS_CLAUDE });
+      expect(engine.calls).toHaveLength(0);
+    }
   });
 
   it("refuses the CEO's reads outside the project without asking the owner", async () => {

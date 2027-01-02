@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { DEFAULT_MODELS, PROVIDER_LABELS, RUN_STEP_LIMIT, isCeo, type Provider, type TaskEventKind } from '@agent-office/shared';
+import { DEFAULT_MODELS, PROVIDER_LABELS, REVIEW_NEEDS_CLAUDE, RUN_STEP_LIMIT, isCeo, type Provider, type TaskEventKind } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
 import { isLimitText, limitResetAt, otherResetAt } from '../claude/limits.js';
 import { blockedRoots, type AppPaths } from '../config/paths.js';
@@ -9,6 +9,7 @@ import { createPermissionHandlers } from '../gate/handlers.js';
 import { isOffline } from '../gate/offline.js';
 import { makeGateContext } from '../gate/types.js';
 import { redactSecrets } from '../redact.js';
+import { isReview } from '../reviews/run-pull.js';
 import type { AgentRow, ProjectRow, Store, TaskRow } from '../store/types.js';
 import type { AgentEngine, RateLimitMessage } from './engine.js';
 import { LIMIT_RE } from '../providers/codex-translate.js';
@@ -138,6 +139,9 @@ export class Runner {
     const provider = asProvider(task.runProvider ?? agent.provider);
     const model = provider === asProvider(agent.provider) ? agent.model : DEFAULT_MODELS[provider];
     const claude = provider === 'claude';
+    // Another provider's read-only mode still runs commands that can read the whole disk (GitHub trigger spec §9).
+    const review = isReview(d.store, task);
+    if (review && !claude) return { status: 'failed', costUsd: 0, error: REVIEW_NEEDS_CLAUDE };
     // A session is only ever resumed on the provider that made it (Review Focus 1). NULL is Claude's.
     const resumable = task.sessionId !== null && (task.sessionProvider ?? 'claude') === provider;
     if (this.controllers.has(task.id)) return { status: 'failed', costUsd: 0, error: 'This task is already running.' };
@@ -192,8 +196,8 @@ export class Runner {
         findings: d.findings,
         ...(claude ? { claudeConfigDir: d.paths.claudeConfigDir, sessionId: () => sessionId } : {}),
       });
-      // The CEO only reads, whichever provider it runs on (CEO spec §4).
-      const readOnly = isCeo(agent);
+      // The CEO only reads, whichever provider it runs on (CEO spec §4), and so does a review.
+      const readOnly = isCeo(agent) || review;
       // Read from the run at every start, so a continued, answered or moved task stays as its run began (file triggers spec §8.1).
       const offline = isOffline(d.store, task);
       const permissions = createPermissionHandlers({ ctx, approvals: d.approvals, taskId: task.id, findings: d.findings, readOnly, offline });
@@ -201,7 +205,7 @@ export class Runner {
         taskId: task.id,
         prompt: r.prompt,
         cwd: project.folderPath,
-        systemPromptAppend: buildPersonaBlock(agent, r.departmentLabel),
+        systemPromptAppend: buildPersonaBlock(agent, r.departmentLabel, review),
         model,
         stepLimit,
         resumeSessionId: resumable ? task.sessionId! : undefined,

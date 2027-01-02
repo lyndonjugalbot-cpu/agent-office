@@ -13,6 +13,7 @@ import { redactSecrets } from '../redact.js';
 import { explainError } from '../runner/explain-error.js';
 import { buildFirstPrompt, taskInstructions } from '../runner/persona.js';
 import { filesNote } from '../automations/files-note.js';
+import { reviewNote } from '../reviews/note.js';
 import { isOffline } from '../gate/offline.js';
 import { buildHandoff, gitChanges } from './handoff.js';
 import { isSignInFailure, type RunOutcome, type Runner } from '../runner/runner.js';
@@ -106,7 +107,8 @@ export class TaskScheduler {
   /** What the task's agent is asked to do. What its automation run adds is read from the run each time, so it is always there. */
   private told(t: Pick<TaskRow, 'instructions' | 'automationRunId' | 'handover' | 'jobStep'>): string {
     const run = t.automationRunId === null ? undefined : this.d.store.automationRuns.get(t.automationRunId);
-    return taskInstructions(t, run ? filesNote(run, t.jobStep) : null);
+    const review = run ? reviewNote(run) : null;
+    return review ? taskInstructions(t, review, true) : taskInstructions(t, run ? filesNote(run, t.jobStep) : null);
   }
 
   /** Starts waiting and queued tasks. Call when concurrency rises or the Claude sign-in turns up. */

@@ -30,7 +30,10 @@ export function createPermissionHandlers(a: {
   approvals: Approvals;
   taskId: number;
   findings: SpikeFindings;
-  /** A read-only run never asks the owner: whatever would be asked is refused (the CEO, CEO spec §4). */
+  /**
+   * A read-only run has the three reading tools and no other, and never asks the owner: whatever would be asked is
+   * refused (the CEO, CEO spec §4; a review, GitHub trigger spec §9).
+   */
   readOnly?: boolean;
   /** A run with no internet access: what it was not given is refused, and the owner is not asked (file triggers spec §8.1). */
   offline?: boolean;
@@ -43,6 +46,9 @@ export function createPermissionHandlers(a: {
   const decide = (r: { approved: boolean; note: string | null }): PermissionDecision =>
     r.approved ? { behavior: 'allow' } : deny(r.note?.trim() || DENY_DEFAULT_MESSAGE);
 
+  const reading = [findings.toolNames.read, findings.toolNames.glob, findings.toolNames.grep];
+  const refusedReadOnly = (toolName: string): string | null => (readOnly && !reading.includes(toolName) ? READ_ONLY_MESSAGE : null);
+
   // First of all, so a request for network access is refused whatever its name is, and no path is looked at before.
   const refusedOffline = (toolName: string, input: Record<string, unknown>): string | null => {
     if (!offline) return null;
@@ -51,7 +57,7 @@ export function createPermissionHandlers(a: {
 
   return {
     async canUseTool(toolName, input, o) {
-      const refused = refusedOffline(toolName, input);
+      const refused = refusedReadOnly(toolName) ?? refusedOffline(toolName, input);
       if (refused) return deny(refused);
       const call = { toolName, input };
       const c = classify(call, ctx);
@@ -64,7 +70,7 @@ export function createPermissionHandlers(a: {
 
     async preToolUse(toolName, input, o) {
       try {
-        const refused = refusedOffline(toolName, input);
+        const refused = refusedReadOnly(toolName) ?? refusedOffline(toolName, input);
         if (refused) return deny(refused);
         const call = { toolName, input };
         const c = classify(call, ctx);
