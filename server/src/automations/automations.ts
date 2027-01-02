@@ -1,12 +1,13 @@
 import { join } from 'node:path';
 import {
-  AUTOMATION_RUNS_PAGE, FOLLOW_ONS_MAX, isCeo, nextRun, REPLYABLE_STATUSES, Start, type Automation, type AutomationRun, type AutomationStep,
+  AUTOMATION_RUNS_PAGE, FOLLOW_ONS_MAX, isCeo, isTimed, nextRun, REPLYABLE_STATUSES, Start, type Automation, type AutomationRun, type AutomationStep,
   type CreateAutomationBody, type EditAutomationBody, type Job, type ServerEvent, type SkipReason, type TaskStatus,
 } from '@agent-office/shared';
 import type { UnattendedRun } from '../approvals/approvals.js';
 import { ConflictError, NotFoundError, ValidationError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
+import { runPull } from '../reviews/run-pull.js';
 import type { AutomationRow, AutomationRunRow, Store, TaskRow } from '../store/types.js';
 import { FIRED_MESSAGE, LIVE, type TaskScheduler } from '../tasks/scheduler.js';
 import { compare, isFollowOn, readyFiles, runFiles, runNowOrder, take, type RunFiles } from './files.js';
@@ -55,8 +56,8 @@ const loopProblem = (folder: string): string =>
 /** A step with exactly what an automation shows and runs of it: the stored row's unused budget stays behind (no-budgets spec §7). */
 const plain = ({ agentId, projectId, instructions, checkAfter }: AutomationStep): AutomationStep => ({ agentId, projectId, instructions, checkAfter });
 
-/** Files never have a next time. */
-const firstRun = (s: Start, after: Date): string | null => (s.kind === 'files' ? null : nextRun(s, after).toISOString());
+/** Only a schedule has a next time. */
+const firstRun = (s: Start, after: Date): string | null => (isTimed(s) ? nextRun(s, after).toISOString() : null);
 
 const ended = (t: TaskRow | undefined): boolean => t === undefined || REPLYABLE_STATUSES.includes(t.status);
 
@@ -632,7 +633,8 @@ export class Automations {
       id: a.id, name: a.name, enabled: a.enabled, start: this.start(a), nextRunAt: a.nextRunAt,
       steps: automations.steps(a.id).map(plain),
       offReason: offReason(a.offReason),
-      lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, waitingFiles: this.waitingFiles(a), problem: this.problem(a, last, lastTask),
+      lastRun: last ? this.runView(last) : null, lastTaskId: lastTask?.id ?? null, waitingFiles: this.waitingFiles(a),
+      repo: a.pullsRepo, waitingPulls: 0, newReviews: 0, problem: this.problem(a, last, lastTask),
     };
   }
 
@@ -662,6 +664,7 @@ export class Automations {
     const task = tasks.at(-1);
     const job = r.skipReason === null ? this.d.pipelines?.().ofRun(r.id) ?? null : null;
     const said = task ? store.events.lastSaid(task.id)?.trim() : undefined;
+    const pull = runPull(r);
     return {
       id: r.id, automationId: r.automationId, trigger: r.trigger, dueAt: r.dueAt, createdAt: r.createdAt,
       skipReason: r.skipReason, skipCount: r.skipCount, taskId: task?.id ?? null, status: task?.status ?? null,
@@ -669,6 +672,7 @@ export class Automations {
       declined: tasks.reduce((n, t) => n + store.approvals.list({ status: 'denied', taskId: t.id }).length, 0),
       result: said ? said.slice(0, RESULT_MAX_CHARS) : null,
       files: runFiles(r)?.names ?? [],
+      pull: pull && { number: pull.number, title: pull.title },
       jobId: job?.id ?? null,
       jobStatus: job?.status ?? null,
       steps: job?.steps ?? [],

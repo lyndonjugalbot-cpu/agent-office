@@ -1,5 +1,5 @@
 import {
-  AUTOMATION_NAME_MAX, FilesStart, FOLDER_MESSAGE, isCeo, JOB_STEPS_MAX, nextRun, Schedule, WATCHED_FOLDER_MAX, type Automation, type Start,
+  AUTOMATION_NAME_MAX, FilesStart, FOLDER_MESSAGE, isCeo, isTimed, JOB_STEPS_MAX, nextRun, Schedule, WATCHED_FOLDER_MAX, type Automation, type Start,
 } from '@agent-office/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../api';
@@ -129,7 +129,7 @@ export function AutomationForm({ automation, start, onDone }: { automation?: Aut
             <input data-testid="automation-folder" required maxLength={WATCHED_FOLDER_MAX} value={starts.folder} onChange={(e) => set({ start: { ...starts, folder: e.target.value } })} className={field} />
           </label>
         )}
-        {starts.kind !== 'hours' && starts.kind !== 'files' && (
+        {isTimed(starts) && starts.kind !== 'hours' && (
           <label className="block flex-1">Time
             <input data-testid="automation-time" type="time" required value={starts.time} onChange={(e) => set({ start: { ...starts, time: e.target.value } })} className={field} />
           </label>

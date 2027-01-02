@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
-  AUTOMATION_NAME_MAX, CLAUDE_STATES, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, JOB_HOLDS,
-  JOB_PHASES, JOB_STATUSES, JOB_STEPS_MAX, JOB_TEXT_MAX, PROVIDERS, SKIP_REASONS, TASK_STATUSES, isModelOf, isProviderOrder,
+  AUTOMATION_NAME_MAX, CLAUDE_STATES, CONCURRENCY_MAX, CONCURRENCY_MIN, DEPARTMENT_TEMPLATES, GITHUB_STATES, JOB_HOLDS,
+  JOB_PHASES, JOB_STATUSES, JOB_STEPS_MAX, JOB_TEXT_MAX, PROVIDERS, PULL_STATUSES, REVIEW_TEXT_MAX, SKIP_REASONS, TASK_STATUSES, isModelOf, isProviderOrder,
 } from './constants.js';
 import { Start } from './schedule.js';
 
@@ -202,7 +202,7 @@ export type AutomationStep = z.infer<typeof AutomationStep>;
 export const AutomationRun = z.object({
   id: z.number(),
   automationId: z.number(),
-  trigger: z.enum(['schedule', 'manual', 'files']),
+  trigger: z.enum(['schedule', 'manual', 'files', 'pull_request']),
   /** When it should have started. */
   dueAt: z.string(),
   createdAt: z.string(),
@@ -218,6 +218,8 @@ export const AutomationRun = z.object({
   result: z.string().nullable(),
   /** The names of the files it was given; empty for a run that wasn't started for files. */
   files: z.array(z.string()),
+  /** The pull request it reviews; null for any other run. */
+  pull: z.object({ number: z.number(), title: z.string() }).nullable(),
   /** A multi-step run's job, its status and its steps; null, null and empty for a one-step run. */
   jobId: z.number().nullable(),
   jobStatus: z.enum(JOB_STATUSES).nullable(),
@@ -238,11 +240,55 @@ export const Automation = z.object({
   lastTaskId: z.number().nullable(),
   /** Files in its folder that no run has been given yet; 0 on a schedule. */
   waitingFiles: z.number(),
+  /** The GitHub repo it looks for pull requests in ("owner/name"); null until it has looked, and for other starts. */
+  repo: z.string().nullable(),
+  /** Pull requests waiting for their turn. */
+  waitingPulls: z.number(),
+  /** Finished reviews the owner hasn't opened. */
+  newReviews: z.number(),
   /** One plain sentence about what needs the owner's attention, or null. */
   problem: z.string().nullable(),
 });
 export type Automation = z.infer<typeof Automation>;
 
+/** A pull request an automation knows, with its newest review (GitHub trigger spec §10). */
+export const PullView = z.object({
+  id: z.number(),
+  repo: z.string(),
+  number: z.number(),
+  title: z.string(),
+  author: z.string(),
+  url: z.string(),
+  createdAt: z.string(),
+  state: z.enum(['open', 'merged', 'closed']),
+  status: z.enum(PULL_STATUSES),
+  /** Its newest version. Posting names it, so a review isn't posted on a version the owner hasn't heard of. */
+  headSha: z.string(),
+  /** It has new commits since its newest review. */
+  changed: z.boolean(),
+  seen: z.boolean(),
+  taskId: z.number().nullable(),
+  taskStatus: TaskStatusSchema.nullable(),
+  postedAt: z.string().nullable(),
+  postedUrl: z.string().nullable(),
+});
+export type PullView = z.infer<typeof PullView>;
+
+/** `text`: the review as Post would send it; null until there is one. */
+export const PullReview = PullView.extend({ text: z.string().nullable() });
+export type PullReview = z.infer<typeof PullReview>;
+
+/** The app's GitHub sign-in. */
+export const GitHubStatus = z.object({
+  state: z.enum(GITHUB_STATES),
+  login: z.string().nullable(),
+  /** While signing in: the one-time code, and the page to type it on. */
+  code: z.string().nullable(),
+  url: z.string().nullable(),
+  /** Why the last sign-in didn't work. */
+  error: z.string().nullable(),
+});
+export type GitHubStatus = z.infer<typeof GitHubStatus>;
 
 export const Job = z.object({
   id: z.number(),
@@ -380,6 +426,9 @@ export const EditAutomationBody = z
   })
   .strict();
 export type EditAutomationBody = z.infer<typeof EditAutomationBody>;
+
+export const PostReviewBody = z.object({ text: words(REVIEW_TEXT_MAX), headSha: z.string().min(1) });
+export type PostReviewBody = z.infer<typeof PostReviewBody>;
 
 export const CreateJobBody = z.object({ projectId: z.number().int(), text: words(JOB_TEXT_MAX) });
 export type CreateJobBody = z.infer<typeof CreateJobBody>;

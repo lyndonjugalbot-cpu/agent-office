@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
+import { PostReviewBody,
   CreateJobBody,
   JobStepsBody,
   ContinueJobBody,
@@ -148,5 +148,15 @@ describe('no budgets', () => {
     expect(TASK_STATUSES).toContain('limit_reached');
     expect((TASK_STATUSES as readonly string[]).includes('budget_reached')).toBe(false);
     expect(RESUMABLE_STATUSES).toEqual(['failed', 'stopped', 'limit_reached', 'interrupted']);
+  });
+});
+
+describe('reviews', () => {
+  it('a review to post has words, at most what GitHub takes, and the version it was written for', () => {
+    expect(PostReviewBody.parse({ text: 'Looks good.', headSha: 'abc' })).toEqual({ text: 'Looks good.', headSha: 'abc' });
+    expect(PostReviewBody.safeParse({ text: '  ', headSha: 'abc' }).success).toBe(false);
+    expect(PostReviewBody.safeParse({ text: 'x'.repeat(65_536), headSha: 'abc' }).success).toBe(true);
+    expect(PostReviewBody.safeParse({ text: 'x'.repeat(65_537), headSha: 'abc' }).success).toBe(false);
+    expect(PostReviewBody.safeParse({ text: 'x' }).success).toBe(false);
   });
 });

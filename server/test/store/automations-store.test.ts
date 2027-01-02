@@ -10,11 +10,11 @@ import type { AutomationFileRow, AutomationRow, AutomationRunRow, Store, TaskIns
 const AT = '2026-12-29T09:00:00.000Z';
 const automation = (o: Partial<AutomationRow> = {}): Omit<AutomationRow, 'id'> => ({
   name: 'Daily report', enabled: true, startJson: '{"kind":"daily","time":"09:00"}', nextRunAt: AT, offReason: null,
-  createdAt: AT, updatedAt: AT, deletedAt: null, filesPath: null, followOns: 0, ...o,
+  createdAt: AT, updatedAt: AT, deletedAt: null, filesPath: null, followOns: 0, pullsSince: null, pullsRepo: null, pullsSyncedAt: null, ...o,
 });
 const run = (automationId: number, o: Partial<AutomationRunRow> = {}): Omit<AutomationRunRow, 'id'> => ({
   automationId, trigger: 'schedule', dueAt: AT, createdAt: AT, skipReason: null, skipCount: 0, resumed: false, unattended: true, asksClosed: false,
-  filesJson: null, internet: true, ...o,
+  filesJson: null, internet: true, pullJson: null, ...o,
 });
 const task = (o: Partial<TaskInsert> = {}): TaskInsert => ({
   projectId: 1, agentId: 1, instructions: 'do', status: 'done', budgetUsd: 1, costUsd: 0, sessionId: null,

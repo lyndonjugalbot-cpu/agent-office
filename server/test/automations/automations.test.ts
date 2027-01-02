@@ -23,7 +23,7 @@ describe('create and edit', () => {
     expect(a).toEqual({
       id: a.id, name: 'Daily report', enabled: true, start: DAILY, nextRunAt: nextRun(DAILY, h.now).toISOString(), offReason: null,
       steps: [{ agentId: h.agents[0], projectId: h.projectId, instructions: 'Write the report', checkAfter: false }],
-      lastRun: null, lastTaskId: null, waitingFiles: 0, problem: null,
+      lastRun: null, lastTaskId: null, waitingFiles: 0, repo: null, waitingPulls: 0, newReviews: 0, problem: null,
     });
     expect(h.automations.list()).toEqual([a]);
     expect(h.events.at(-1)).toEqual({ type: 'automation.updated', automations: [a] });

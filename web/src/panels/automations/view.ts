@@ -1,5 +1,5 @@
 import {
-  AUTOMATION_NAME_MAX, REPLYABLE_STATUSES, runsPerDay, Start,
+  AUTOMATION_NAME_MAX, isTimed, REPLYABLE_STATUSES, runsPerDay, Start,
   type Automation, type AutomationRun, type CreateAutomationBody, type EditAutomationBody, type JobStatus, type SkipReason,
 } from '@agent-office/shared';
 import { planDraft, type StepDraft } from '../ceo/view';
@@ -21,6 +21,7 @@ export interface AutomationDraft {
 const DEFAULT_TIME = '09:00';
 const MONDAY = 1;
 const INBOX: Start = { kind: 'files', folder: 'Inbox', internet: false };
+const MY_PULLS: Start = { kind: 'pull_request', authors: 'mine' };
 
 export const emptyDraft = (): AutomationDraft => ({
   name: '', agentId: null, projectId: null, instructions: '', start: { kind: 'daily', time: DEFAULT_TIME },
@@ -86,14 +87,15 @@ export function editBody(d: AutomationDraft): EditAutomationBody | null {
 export function withKind(s: Start, kind: Start['kind']): Start {
   if (kind === s.kind) return s;
   if (kind === 'files') return INBOX;
+  if (kind === 'pull_request') return MY_PULLS;
   if (kind === 'hours') return { kind, every: 6 };
-  const time = s.kind === 'hours' || s.kind === 'files' ? DEFAULT_TIME : s.time;
+  const time = isTimed(s) && s.kind !== 'hours' ? s.time : DEFAULT_TIME;
   return kind === 'weekly' ? { kind, day: MONDAY, time } : { kind, time };
 }
 
 /** A schedule that runs more than once a day says what that means for the plan. */
 export function planNote(s: Start): string | null {
-  if (s.kind === 'files') return null;
+  if (!isTimed(s)) return null;
   const n = runsPerDay(s);
   return n > 1 ? `This runs ${n} times a day and counts against your plan's limits.` : null;
 }
@@ -138,6 +140,7 @@ const SKIPPED: Record<SkipReason, (count: number) => string> = {
   still_running: (n) => `Skipped${times(n)}: an earlier run was still going`,
   folder_missing: (n) => `Skipped${times(n)}: the project folder wasn't found`,
   could_not_start: (n) => `Couldn't start${times(n)}`,
+  pull_closed: () => 'Skipped: the pull request was merged or closed first',
 };
 
 /** What a run's row says. `result` is empty while the run is going and when it never started. */

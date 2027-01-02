@@ -29,9 +29,16 @@ export const WatchedFolder = z
 export const FilesStart = z.object({ kind: z.literal('files'), folder: WatchedFolder, internet: z.boolean() });
 export type FilesStart = z.infer<typeof FilesStart>;
 
+/** Starts when a pull request is opened in the repo of the project's folder: the owner's own, or anyone's (GitHub trigger spec §5). */
+export const PullRequestStart = z.object({ kind: z.literal('pull_request'), authors: z.enum(['mine', 'everyone']) });
+export type PullRequestStart = z.infer<typeof PullRequestStart>;
+
 /** What starts an automation. */
-export const Start = z.discriminatedUnion('kind', [...Schedule.options, FilesStart]);
+export const Start = z.discriminatedUnion('kind', [...Schedule.options, FilesStart, PullRequestStart]);
 export type Start = z.infer<typeof Start>;
+
+/** Starts at set times. The other kinds wait for something to happen. */
+export const isTimed = (s: Start): s is Schedule => s.kind !== 'files' && s.kind !== 'pull_request';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -71,8 +78,11 @@ export function scheduleText(s: Schedule, locale?: string): string {
 }
 
 /** Any start in words. */
-export const startText = (s: Start, locale?: string): string =>
-  s.kind === 'files' ? `When files arrive in ${s.folder}` : scheduleText(s, locale);
+export function startText(s: Start, locale?: string): string {
+  if (s.kind === 'files') return `When files arrive in ${s.folder}`;
+  if (s.kind === 'pull_request') return s.authors === 'mine' ? 'When I open a pull request' : 'When anyone opens a pull request';
+  return scheduleText(s, locale);
+}
 
 /** Runs on a day the schedule is active. */
 export const runsPerDay = (s: Schedule): number => (s.kind === 'hours' ? 24 / s.every : 1);

@@ -50,7 +50,7 @@ export const REPLYABLE_STATUSES: TaskStatus[] = ['done', ...RESUMABLE_STATUSES];
 export const RESUME_PROMPT = 'Continue the task from where you stopped.';
 export const DENY_DEFAULT_MESSAGE = 'The owner denied this action.';
 /** Why an automation's run didn't start. */
-export const SKIP_REASONS = ['still_running', 'folder_missing', 'could_not_start'] as const;
+export const SKIP_REASONS = ['still_running', 'folder_missing', 'could_not_start', 'pull_closed'] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 export const AUTOMATION_NAME_MAX = 80;
 export const AUTOMATION_RUNS_PAGE = 50;
@@ -61,6 +61,22 @@ export const RUN_FILES_MAX = 50;
 export const RUN_FILE_NAMES_MAX = 6_000;
 /** Runs in a row that only files from working runs may start before the automation turns off. */
 export const FOLLOW_ONS_MAX = 5;
+/** Pull requests an automation keeps a record of (GitHub trigger spec §5). */
+export const PULLS_KEPT = 100;
+/** The longest comment GitHub takes. */
+export const REVIEW_TEXT_MAX = 65_536;
+/** The last line of a review as it is offered for posting. The owner can remove it. */
+export const REVIEW_SIGNATURE = 'Written with an AI agent in Agent Office.';
+export const REVIEW_NEEDS_CLAUDE = 'Reviews need a Claude agent. Choose another agent, or switch this one back to Claude.';
+/** `unknown`: not asked yet. `missing`: the app's GitHub tool isn't there. */
+export const GITHUB_STATES = ['unknown', 'missing', 'signed_out', 'signing_in', 'signed_in', 'unreachable'] as const;
+export type GitHubState = (typeof GITHUB_STATES)[number];
+/**
+ * What a pull request shows. `outsider`: by someone outside the repo's team, so it waits for the owner. `skipped`: no
+ * longer open before it had a review. `ended`: its review stopped without being finished.
+ */
+export const PULL_STATUSES = ['waiting', 'draft', 'outsider', 'skipped', 'reviewing', 'ready', 'posted', 'ended'] as const;
+export type PullStatus = (typeof PULL_STATUSES)[number];
 /** What the agent hears when an automation's risky step went unanswered. */
 export const AWAY_MESSAGE =
   "The owner is away, so this action was declined. Carry on without it, and say in your final message what you couldn't do.";

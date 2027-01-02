@@ -8,11 +8,11 @@ import {
 const automation = (over: Partial<Automation> = {}): Automation => ({
   id: 1, name: 'Tidy up', enabled: true, start: { kind: 'weekly', day: 1, time: '18:30' },
   steps: [{ agentId: 2, projectId: 3, instructions: 'Tidy the notes', checkAfter: false }],
-  nextRunAt: null, offReason: null, lastRun: null, lastTaskId: null, waitingFiles: 0, problem: null, ...over,
+  nextRunAt: null, offReason: null, lastRun: null, lastTaskId: null, waitingFiles: 0, repo: null, waitingPulls: 0, newReviews: 0, problem: null, ...over,
 });
 const run = (over: Partial<AutomationRun> = {}): AutomationRun => ({
   id: 1, automationId: 1, trigger: 'schedule', dueAt: '2026-12-29T09:00:00.000Z', createdAt: '2026-12-29T09:00:00.000Z',
-  skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', files: [], jobId: null, jobStatus: null, steps: [], ...over,
+  skipReason: null, skipCount: 0, taskId: 7, status: 'done', costUsd: 0, declined: 0, result: 'All good.', files: [], pull: null, jobId: null, jobStatus: null, steps: [], ...over,
 });
 const FILES: Start = { kind: 'files', folder: 'Inbox', internet: false };
 const full: AutomationDraft = { ...emptyDraft(), name: 'Tidy up', agentId: 2, projectId: 3, instructions: 'Tidy the notes' };

@@ -48,7 +48,7 @@ export interface JobRow {
   createdAt: string; approvedAt: string | null; endedAt: string | null;
 }
 
-/** `startJson` is a `Start`. `nextRunAt` is null while the automation is off, and always when it starts from files. */
+/** `startJson` is a `Start`. `nextRunAt` is null while the automation is off, and always when it doesn't start at set times. */
 export interface AutomationRow {
   id: number; name: string; enabled: boolean; startJson: string; nextRunAt: string | null; offReason: string | null;
   createdAt: string; updatedAt: string; deletedAt: string | null;
@@ -56,8 +56,14 @@ export interface AutomationRow {
   filesPath: string | null;
   /** Runs in a row started only by files that appeared while a run was working (file triggers spec §8.3). */
   followOns: number;
+  /** Only pull requests created after this are new (GitHub trigger spec §5); null for other starts and until it is first on. */
+  pullsSince: string | null;
+  /** The repo its pull requests are looked up in; null until the first check. */
+  pullsRepo: string | null;
+  /** The newest change seen on GitHub. */
+  pullsSyncedAt: string | null;
 }
-type AutomationExtras = 'filesPath' | 'followOns';
+type AutomationExtras = 'filesPath' | 'followOns' | 'pullsSince' | 'pullsRepo' | 'pullsSyncedAt';
 export type AutomationInsert = Omit<AutomationRow, 'id' | AutomationExtras> & Partial<Pick<AutomationRow, AutomationExtras>>;
 export type AutomationStepRow = AutomationStep & {
   id: number; automationId: number; position: number;
@@ -69,14 +75,16 @@ export type AutomationStepRow = AutomationStep & {
  * owner hasn't taken the run over. `asksClosed`: an approval timed out, so later ones are declined at once.
  */
 export interface AutomationRunRow {
-  id: number; automationId: number; trigger: 'schedule' | 'manual' | 'files'; dueAt: string; createdAt: string;
+  id: number; automationId: number; trigger: 'schedule' | 'manual' | 'files' | 'pull_request'; dueAt: string; createdAt: string;
   skipReason: SkipReason | null; skipCount: number; resumed: boolean; unattended: boolean; asksClosed: boolean;
   /** The folder and names of the files the run was given, as JSON; null for other runs. */
   filesJson: string | null;
   /** False: none of its tasks may go online, however they are continued (file triggers spec §8.1). */
   internet: boolean;
+  /** The pull request the run reviews, as JSON (`RunPull`); null for other runs. */
+  pullJson: string | null;
 }
-type RunExtras = 'filesJson' | 'internet';
+type RunExtras = 'filesJson' | 'internet' | 'pullJson';
 export type AutomationRunInsert = Omit<AutomationRunRow, 'id' | RunExtras> & Partial<Pick<AutomationRunRow, RunExtras>>;
 
 /** What an automation knows about a file in its folder: one record for each name (file triggers spec §4). */
@@ -88,6 +96,20 @@ export interface AutomationFileRow {
   runId: number | null;
   /** It appeared while a run of an automation in the project was going. */
   duringRun: boolean;
+}
+
+/** What an automation knows about a pull request (GitHub trigger spec §4). */
+export interface AutomationPullRow {
+  id: number; automationId: number; repo: string; number: number; title: string; author: string; draft: boolean;
+  state: 'open' | 'merged' | 'closed'; createdAt: string; headSha: string;
+  /** By the owner or the repo's team. Otherwise it waits for the owner. */
+  trusted: boolean;
+  /** Its newest review; null while it has none. That run may have been deleted since. */
+  runId: number | null;
+  /** The owner has opened that review. */
+  seen: boolean;
+  postedAt: string | null;
+  postedUrl: string | null;
 }
 
 export interface Store {
@@ -151,7 +173,7 @@ export interface Store {
     latestTask(automationId: number): TaskRow | undefined;
     /** Permanently deletes all but the newest `keep` runs with their tasks and activity, never one whose task is unfinished. */
     prune(automationId: number, keep: number): number;
-    /** Whether a run of any automation in the project was going at some point since `since`. */
+    /** Whether a run of any automation worked in the project's folder at some point since `since`. Reviews work elsewhere. */
     workedSince(projectId: number, since: string): boolean;
   };
   automationFiles: {
@@ -161,6 +183,17 @@ export interface Store {
     put(automationId: number, f: Omit<AutomationFileRow, 'id' | 'automationId'>): void;
     /** Forgets these files, or all of the automation's. */
     remove(automationId: number, names?: string[]): void;
+  };
+  automationPulls: {
+    /** Newest first. */
+    list(automationId: number): AutomationPullRow[];
+    get(id: number): AutomationPullRow | undefined;
+    /** The pull request whose newest review is this run. */
+    ofRun(runId: number): AutomationPullRow | undefined;
+    insert(p: Omit<AutomationPullRow, 'id'>): AutomationPullRow;
+    update(id: number, patch: Partial<Omit<AutomationPullRow, 'id'>>): AutomationPullRow;
+    /** Forgets these, or all of the automation's. */
+    remove(automationId: number, ids?: number[]): void;
   };
   approvals: {
     insert(a: Omit<Approval, 'id'>): Approval;

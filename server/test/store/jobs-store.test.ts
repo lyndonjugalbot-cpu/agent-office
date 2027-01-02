@@ -89,7 +89,7 @@ it('008 upgrades a version 7 database and its tasks belong to no job', async () 
     expect(up.jobs.list()).toEqual([]);
     up.close();
     const db = new Database(file);
-    expect(db.pragma('user_version', { simple: true })).toBe(12);
+    expect(db.pragma('user_version', { simple: true })).toBe(13);
     db.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

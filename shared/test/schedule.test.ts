@@ -1,6 +1,6 @@
 process.env.TZ = 'America/New_York';
 import { describe, expect, it } from 'vitest';
-import { FilesStart, nextRun, runsPerDay, Schedule, scheduleText, Start, startText, WatchedFolder } from '../src/schedule.js';
+import { isTimed, FilesStart, nextRun, runsPerDay, Schedule, scheduleText, Start, startText, WatchedFolder } from '../src/schedule.js';
 
 type Local = [number, number, number, number, number];
 const next = (s: Schedule, local: Local) => nextRun(s, new Date(...local)).toISOString();
@@ -102,5 +102,27 @@ describe('a start from files (file triggers spec §4, §5)', () => {
     expect(startText(files)).toBe('When files arrive in Inbox');
     expect(startText({ ...files, folder: 'Clients/Inbox' })).toBe('When files arrive in Clients/Inbox');
     expect(startText(nine, 'en-US')).toBe(scheduleText(nine, 'en-US'));
+  });
+});
+
+describe('a start from a new pull request (GitHub trigger spec §4)', () => {
+  const mine = { kind: 'pull_request', authors: 'mine' } as const;
+  const everyone = { kind: 'pull_request', authors: 'everyone' } as const;
+
+  it('is one of the starts, for the owner\'s own or everyone\'s', () => {
+    expect(Start.parse(mine)).toEqual(mine);
+    expect(Start.parse(everyone)).toEqual(everyone);
+    expect(Start.safeParse({ kind: 'pull_request' }).success).toBe(false);
+    expect(Start.safeParse({ kind: 'pull_request', authors: 'team' }).success).toBe(false);
+    expect(Schedule.safeParse(mine).success).toBe(false);
+  });
+  it('says who in words', () => {
+    expect(startText(mine)).toBe('When I open a pull request');
+    expect(startText(everyone)).toBe('When anyone opens a pull request');
+  });
+  it('isTimed is true only for a schedule', () => {
+    expect([nine, { kind: 'hours', every: 6 } as const].every(isTimed)).toBe(true);
+    expect(isTimed(mine)).toBe(false);
+    expect(isTimed({ kind: 'files', folder: 'Inbox', internet: false })).toBe(false);
   });
 });
