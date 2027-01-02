@@ -1,12 +1,12 @@
 import { statSync } from 'node:fs';
 import {
-  ACTIVE_STATUSES, CEO_DIVISION, LOBBY_DIVISION, PROVIDERS, PROVIDER_LABELS, REPLYABLE_STATUSES, RUNNABLE_PROVIDERS, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
+  ACTIVE_STATUSES, CEO_DIVISION, LOBBY_DIVISION, PROVIDERS, PROVIDER_LABELS, REPLYABLE_STATUSES, REVIEW_NEEDS_CLAUDE, RUNNABLE_PROVIDERS, RESUMABLE_STATUSES, RESUME_PROMPT, TASK_STATUSES,
   formatResetTime, isCeo, type CreateTaskBody, type Provider, type Task, type TaskStatus,
 } from '@agent-office/shared';
 import type { Approvals } from '../approvals/approvals.js';
 import { LIMIT_FALLBACK_MS, RESET_GRACE_MS } from '../claude/limits.js';
 import type { PlanUsageStore } from '../claude/plan-usage.js';
-import { ConflictError, NotFoundError } from '../errors.js';
+import { AppError, ConflictError, NotFoundError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { Projects } from '../projects/projects.js';
 import { redactSecrets } from '../redact.js';
@@ -14,6 +14,7 @@ import { explainError } from '../runner/explain-error.js';
 import { buildFirstPrompt, taskInstructions } from '../runner/persona.js';
 import { filesNote } from '../automations/files-note.js';
 import { reviewNote } from '../reviews/note.js';
+import { isReview } from '../reviews/run-pull.js';
 import { isOffline } from '../gate/offline.js';
 import { buildHandoff, gitChanges } from './handoff.js';
 import { isSignInFailure, type RunOutcome, type Runner } from '../runner/runner.js';
@@ -26,6 +27,7 @@ const SNAPSHOT_RECENT = 50;
 export const LIVE: TaskStatus[] = ['queued', 'waiting_for_plan', ...ACTIVE_STATUSES];
 const NOT_LIVE = TASK_STATUSES.filter((s) => !LIVE.includes(s));
 export const FIRED_MESSAGE = 'This agent has left the team.';
+const PREPARING = 'Getting the pull request';
 /** setTimeout's longest delay: a later reset re-arms when this one fires. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -36,6 +38,9 @@ const isDir = (p: string): boolean => {
     return false;
   }
 };
+
+/** Where a review works, for one turn (GitHub trigger spec §7). `skipped`: it isn't needed any more, and its run already says why. */
+export type Workplace = { folder: string; release(): Promise<void> } | { skipped: true };
 
 /** Queues agent tasks and runs them through the Runner: a concurrency limit, one task per agent (spec §6.2, §12). */
 export class TaskScheduler {
@@ -52,6 +57,8 @@ export class TaskScheduler {
   private interrupts = new Set<number>();
   /** Running tasks stopped because another run went into paid extra usage: they wait for the plan (R21). */
   private parks = new Set<number>();
+  /** Reviews whose folder is being prepared: no agent runs yet, and this stops it. */
+  private preparing = new Map<number, AbortController>();
   /** Tasks being moved to another provider (spec §6): no pump starts them until the handoff is ready. */
   private switching = new Set<number>();
   /** Fires a minute after the earliest provider's reset (`limitedUntil`, M1) and starts the work again. At most one. */
@@ -75,6 +82,8 @@ export class TaskScheduler {
       plan: PlanUsageStore;
       /** Before the owner's Reply or Resume requeues a task: may refuse it (throw) or update what the task belongs to. */
       beforeRequeue?: (row: TaskRow) => void;
+      /** Prepares the folder a review works in. It rejects when that fails, and with an AbortError once `signal` aborts. */
+      workplace?: (task: TaskRow, signal: AbortSignal) => Promise<Workplace>;
       now?: () => Date;
     },
   ) {
@@ -95,9 +104,12 @@ export class TaskScheduler {
 
   /**
    * Continue a resumable session, use a stopped handoff that has not run yet, or start from the brief.
-   * An owner reply follows the saved context when there is no session.
+   * An owner reply follows the saved context when there is no session. A review that stopped before its agent started
+   * still has the prompt the agent never got, such as an earlier reply.
    */
   private promptFor(row: TaskRow, text?: string): string {
+    const unsent = isReview(this.d.store, row) && row.nextPrompt !== RESUME_PROMPT ? row.nextPrompt : null;
+    if (unsent !== null) return text === undefined ? unsent : `${unsent}\n\n${text}`;
     if (row.sessionId && !this.sessionElsewhere(row)) return text ?? RESUME_PROMPT;
     const pending = row.status === 'stopped' && row.sessionId === null ? row.nextPrompt : null;
     const first = pending ?? buildFirstPrompt(this.d.store.projects.get(row.projectId)?.brief ?? '', this.told(row));
@@ -118,7 +130,7 @@ export class TaskScheduler {
 
   view(taskId: number): Task {
     const { nextPrompt: _n, sessionCostUsd: _s, sessionProvider: _p, handover: _h, budgetUsd: _b, stepsUsed: _u, runProvider, ...rest } = this.get(taskId);
-    return { ...rest, currentAction: this.d.runner.currentAction(taskId), runningOn: runProvider ?? null };
+    return { ...rest, currentAction: this.preparing.has(taskId) ? PREPARING : this.d.runner.currentAction(taskId), runningOn: runProvider ?? null };
   }
 
   /** `automated`: only tasks an automation started, or only the owner's own. */
@@ -154,8 +166,8 @@ export class TaskScheduler {
     const agentId = this.activeAgent(b.agentId);
     if (isCeo(this.d.team.getRow(agentId)) && o.jobId === undefined) throw new ConflictError('Give the CEO a job instead.');
     const project = this.d.projects.get(b.projectId);
-    if (!project.folderExists) throw new ConflictError('Project folder not found');
     const automationRunId = o.automationRunId ?? null;
+    if (!project.folderExists && !isReview(store, { automationRunId })) throw new ConflictError('Project folder not found');
     const handover = o.handover ?? null;
     const row = store.tasks.insert({
       projectId: project.id, agentId, instructions: b.instructions, status: 'queued',
@@ -208,14 +220,20 @@ export class TaskScheduler {
       // Both directions of a handoff clear the session. Replies can follow the provider event before dispatch.
       const pendingHandoff = row.status === 'queued' && row.sessionId === null && row.nextPrompt !== null
         && this.d.store.events.list(taskId).findLast((e) => e.kind !== 'replied')?.kind === 'provider';
-      const nextPrompt = pendingHandoff ? row.nextPrompt : null;
+      const nextPrompt = pendingHandoff || isReview(this.d.store, row) ? row.nextPrompt : null;
       this.d.store.tasks.update(taskId, { status: 'stopped', nextPrompt, finishedAt: this.now().toISOString() });
       this.changed(taskId);
     } else if (this.active.has(taskId)) {
       if (!this.interrupts.has(taskId)) this.ownerStops.add(taskId);
-      this.d.runner.stop(taskId);
+      this.halt(taskId);
     }
     return this.view(taskId);
+  }
+
+  /** Stops a running task's agent, or the preparing of its folder. */
+  private halt(taskId: number): void {
+    this.preparing.get(taskId)?.abort();
+    this.d.runner.stop(taskId);
   }
 
   /** Number of tasks whose run is in flight. */
@@ -232,7 +250,7 @@ export class TaskScheduler {
     this.clearResetTimer();
     for (const taskId of [...this.active.keys()]) {
       if (!this.ownerStops.has(taskId)) this.interrupts.add(taskId);
-      this.d.runner.stop(taskId);
+      this.halt(taskId);
     }
   }
 
@@ -316,8 +334,12 @@ export class TaskScheduler {
     return t.sessionId !== null && (t.sessionProvider ?? 'claude') !== this.providerOf(t);
   }
 
-  /** The provider the task runs on: its fallback while it has one, else its agent's (spec §6). */
+  /**
+   * The provider the task runs on: its fallback while it has one, else its agent's (spec §6). A review only ever runs
+   * on Claude: on an agent that was switched away from it, it ends at once instead (GitHub trigger spec §9).
+   */
   private providerOf(t: TaskRow): Provider {
+    if (isReview(this.d.store, t)) return 'claude';
     return asProvider(t.runProvider ?? this.ownProvider(t));
   }
 
@@ -392,7 +414,7 @@ export class TaskScheduler {
     for (const t of store.tasks.list({ statuses: ['queued', 'waiting_for_plan'] })) {
       if (this.active.has(t.id) || this.switching.has(t.id)) continue;
       // Only retry on an external kick. The pump in switchProvider's finally must not spin on a failed read.
-      if (retryHandoffs && t.status === 'waiting_for_plan' && t.nextPrompt === null) {
+      if (retryHandoffs && t.status === 'waiting_for_plan' && t.nextPrompt === null && !isReview(store, t)) {
         const from = this.providerOf(t);
         const to = limited.includes(from) ? this.nextProvider(from) : null;
         if (to) {
@@ -415,7 +437,8 @@ export class TaskScheduler {
       const next = store.tasks.list({ statuses: ['waiting_for_plan'] }).find(free) ?? store.tasks.list({ statuses: ['queued'] }).find(free);
       if (!next) return;
       const project = store.projects.get(next.projectId);
-      if (!project || !isDir(project.folderPath)) {
+      const review = isReview(store, next);
+      if (!project || (!review && !isDir(project.folderPath))) {
         store.tasks.update(next.id, { status: 'failed', error: 'Project folder not found.', nextPrompt: null, finishedAt: this.now().toISOString() });
         this.changed(next.id);
         continue;
@@ -426,7 +449,10 @@ export class TaskScheduler {
         this.changed(next.id);
         continue;
       }
-      const started = store.tasks.update(next.id, { status: 'working', startedAt: this.now().toISOString(), nextPrompt: null });
+      const started = store.tasks.update(next.id, {
+        status: 'working', startedAt: this.now().toISOString(),
+        ...(review ? {} : { nextPrompt: null }), // a review's agent starts later, and may not start at all
+      });
       this.active.set(next.id, next.agentId);
       this.activeProvider.set(next.id, this.providerOf(next));
       this.changed(next.id);
@@ -450,13 +476,46 @@ export class TaskScheduler {
         const agent = this.d.team.getRow(task.agentId);
         const project = this.d.store.projects.get(task.projectId);
         if (!project) throw new NotFoundError('Project not found');
-        outcome = await this.d.runner.run({ task, agent, project, departmentLabel: this.departmentLabel(agent.division), prompt });
+        const run = (p: typeof project): Promise<RunOutcome> =>
+          this.d.runner.run({ task, agent, project: p, departmentLabel: this.departmentLabel(agent.division), prompt });
+        outcome = isReview(this.d.store, task)
+          ? await this.inItsFolder(task, agent.provider, (folderPath) => run({ ...project, folderPath }))
+          : await run(project);
       } catch (err) {
         const text = explainError(err) || 'The agent stopped with an unexpected error.';
         outcome = { status: 'failed', costUsd: 0, error: redactSecrets(text) };
       }
       this.finish(task.id, outcome);
     })();
+  }
+
+  /** Prepares a review's folder, runs its agent there, and gives the folder back before the task ends. */
+  private async inItsFolder(task: TaskRow, provider: string, run: (folder: string) => Promise<RunOutcome>): Promise<RunOutcome> {
+    const stopped: RunOutcome = { status: 'stopped', costUsd: 0, error: null };
+    const failed = (error: string): RunOutcome => ({ status: 'failed', costUsd: 0, error });
+    if (asProvider(provider) !== 'claude') return failed(REVIEW_NEEDS_CLAUDE);
+    if (!this.d.workplace) return failed("Reviews can't run here.");
+    const stop = new AbortController();
+    this.preparing.set(task.id, stop);
+    let place: Workplace;
+    try {
+      this.changed(task.id);
+      place = await this.d.workplace(task, stop.signal);
+    } catch (err) {
+      if (stop.signal.aborted) return stopped;
+      return failed(redactSecrets(err instanceof AppError ? err.message : `The pull request couldn't be prepared: ${err instanceof Error ? err.message : String(err)}`));
+    } finally {
+      this.preparing.delete(task.id);
+    }
+    if ('skipped' in place) return stopped;
+    try {
+      if (stop.signal.aborted) return stopped;
+      this.d.store.tasks.update(task.id, { nextPrompt: null }); // the agent gets it now
+      this.changed(task.id);
+      return await run(place.folder);
+    } finally {
+      await place.release().catch((err: unknown) => console.error("TaskScheduler: a review's folder could not be deleted:", err));
+    }
   }
 
   /** The run reached the plan's limit: the task waits, keeping its session, to resume by itself at `until` (spec §6.2). */
@@ -485,7 +544,7 @@ export class TaskScheduler {
     for (const taskId of this.active.keys()) {
       if ((this.activeProvider.get(taskId) ?? 'claude') !== provider) continue; // another plan: not paid extra usage
       this.parks.add(taskId);
-      this.d.runner.stop(taskId);
+      this.halt(taskId);
     }
   }
 
@@ -510,7 +569,7 @@ export class TaskScheduler {
       const until = run.status === 'waiting_for_plan'
         ? this.d.plan.limit(run.resetsAt ?? fallback(), provider)
         : outcome.status === 'waiting_for_plan' ? (this.d.plan.limitedUntil(provider) ?? this.d.plan.limit(fallback(), provider)) : null;
-      const to = row && until && outcome.status === 'waiting_for_plan' && !this.halted ? this.nextProvider(provider) : null;
+      const to = row && until && outcome.status === 'waiting_for_plan' && !this.halted && !isReview(this.d.store, row) ? this.nextProvider(provider) : null;
       if (row && to) {
         // Another provider can take it now: it waits only until the handoff is ready (spec §6).
         this.d.store.tasks.update(taskId, { status: 'waiting_for_plan', costUsd: row.costUsd + outcome.costUsd, error: null, finishedAt: null });
